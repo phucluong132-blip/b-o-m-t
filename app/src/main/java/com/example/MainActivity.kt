@@ -1,0 +1,523 @@
+package com.example
+
+import android.Manifest
+import android.app.Activity
+import android.content.pm.PackageManager
+import android.net.VpnService
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.VpnKey
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.ui.screens.AppsScreen
+import com.example.ui.screens.SecurityAuditSettingsScreen
+import com.example.ui.screens.ServersScreen
+import com.example.ui.screens.ShieldScreen
+import com.example.ui.strings.LocalAppStrings
+import com.example.ui.strings.stringsFor
+import com.example.ui.theme.AegisGuardTheme
+import com.example.ui.viewmodel.AegisViewModel
+import com.example.vpn.VpnConnectionState
+import kotlinx.coroutines.launch
+
+private const val ROUTE_SHIELD = "shield"
+private const val ROUTE_SERVERS = "servers"
+private const val ROUTE_APPS = "apps"
+private const val ROUTE_SECURITY = "security"
+
+private data class NavDestinationItem(
+    val route: String,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+class MainActivity : ComponentActivity() {
+    private val viewModel: AegisViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            AegisGuardTheme {
+                AegisRootApp(viewModel = viewModel)
+            }
+        }
+    }
+}
+
+@Composable
+fun AegisRootApp(viewModel: AegisViewModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    var showDisclosureDialog by remember { mutableStateOf(false) }
+
+    val vpnState by viewModel.vpnState.collectAsStateWithLifecycle()
+    val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    val servers by viewModel.serverProfiles.collectAsStateWithLifecycle()
+    val filterRules by viewModel.filterRules.collectAsStateWithLifecycle()
+    val threatLogs by viewModel.threatLogs.collectAsStateWithLifecycle()
+    val totalBlockedEver by viewModel.totalBlockedEver.collectAsStateWithLifecycle()
+    val publicIp by viewModel.publicIp.collectAsStateWithLifecycle()
+    val isFetchingIp by viewModel.isFetchingIp.collectAsStateWithLifecycle()
+    val filteredApps by viewModel.filteredApps.collectAsStateWithLifecycle()
+    val appSearchQuery by viewModel.appSearchQuery.collectAsStateWithLifecycle()
+    val selectedSplitCount by viewModel.selectedSplitCount.collectAsStateWithLifecycle()
+    val auditReport by viewModel.auditReport.collectAsStateWithLifecycle()
+    val isAuditing by viewModel.isAuditing.collectAsStateWithLifecycle()
+    val isPinging by viewModel.isPingingServers.collectAsStateWithLifecycle()
+    val rotationCountdownSeconds by viewModel.rotationCountdownSeconds.collectAsStateWithLifecycle()
+    val nextRotationServer by viewModel.nextRotationServer.collectAsStateWithLifecycle()
+    val wireGuardPoolCount = remember(servers) {
+        servers.count { !it.isLocalDnsOnly && it.rawConfig.isNotBlank() }
+    }
+
+    val strings = stringsFor(preferences.language)
+
+    val notificationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        viewModel.startVpnService()
+    }
+
+    val startVpnAfterPermission = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                viewModel.startVpnService()
+            } else {
+                notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        } else {
+            viewModel.startVpnService()
+        }
+    }
+
+    val vpnPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            startVpnAfterPermission()
+        } else {
+            scope.launch {
+                snackbarHostState.showSnackbar(strings.vpnPermissionDenied)
+            }
+        }
+    }
+
+    val launchSystemPermissionChain: () -> Unit = {
+        val prepareIntent = runCatching {
+            com.wireguard.android.backend.GoBackend.VpnService.prepare(context)
+        }.getOrNull() ?: runCatching { VpnService.prepare(context) }.getOrNull()
+        if (prepareIntent != null) {
+            runCatching { vpnPermissionLauncher.launch(prepareIntent) }
+        } else {
+            startVpnAfterPermission()
+        }
+    }
+
+    val requestToggleVpn: () -> Unit = {
+        if (vpnState.connectionState == VpnConnectionState.CONNECTED ||
+            vpnState.connectionState == VpnConnectionState.CONNECTING
+        ) {
+            viewModel.stopVpnService()
+        } else {
+            val needsVpnPrepare = (runCatching {
+                com.wireguard.android.backend.GoBackend.VpnService.prepare(context)
+            }.getOrNull() ?: runCatching { VpnService.prepare(context) }.getOrNull()) != null
+            val needsNotifPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+
+            if (!preferences.hasAcceptedDisclosure || needsVpnPrepare || needsNotifPermission) {
+                showDisclosureDialog = true
+            } else {
+                launchSystemPermissionChain()
+            }
+        }
+    }
+
+    val requestRotateIpNow: () -> Unit = {
+        val needsVpnPrepare = (runCatching {
+            com.wireguard.android.backend.GoBackend.VpnService.prepare(context)
+        }.getOrNull() ?: runCatching { VpnService.prepare(context) }.getOrNull()) != null
+        val needsNotifPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+
+        if (!preferences.hasAcceptedDisclosure || needsVpnPrepare || needsNotifPermission) {
+            nextRotationServer?.let { viewModel.selectServer(it) }
+            showDisclosureDialog = true
+        } else {
+            viewModel.rotateIpNow()
+        }
+    }
+
+    CompositionLocalProvider(LocalAppStrings provides strings) {
+        val navController = rememberNavController()
+        val backStackEntry by navController.currentBackStackEntryAsState()
+        val currentRoute = backStackEntry?.destination?.route ?: ROUTE_SHIELD
+
+        val navItems = listOf(
+            NavDestinationItem(ROUTE_SHIELD, strings.navShield, Icons.Filled.Shield, Icons.Outlined.Shield, "nav_shield"),
+            NavDestinationItem(ROUTE_SERVERS, strings.navServers, Icons.Filled.Dns, Icons.Outlined.Dns, "nav_servers"),
+            NavDestinationItem(ROUTE_APPS, strings.navApps, Icons.Filled.Apps, Icons.Outlined.Apps, "nav_apps"),
+            NavDestinationItem(ROUTE_SECURITY, strings.navSecurity, Icons.Filled.Security, Icons.Outlined.Security, "nav_security")
+        )
+
+        val navigateTo: (String) -> Unit = { route ->
+            navController.navigate(route) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isWideScreen = maxWidth >= 600.dp
+
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                containerColor = MaterialTheme.colorScheme.background,
+                contentWindowInsets = WindowInsets.safeDrawing,
+                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                bottomBar = {
+                    if (!isWideScreen) {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 0.dp
+                        ) {
+                            navItems.forEach { item ->
+                                val selected = currentRoute == item.route
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { navigateTo(item.route) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                            contentDescription = item.label
+                                        )
+                                    },
+                                    label = { Text(item.label) },
+                                    modifier = Modifier.testTag(item.testTag),
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    if (isWideScreen) {
+                        NavigationRail(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        ) {
+                            navItems.forEach { item ->
+                                val selected = currentRoute == item.route
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { navigateTo(item.route) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                            contentDescription = item.label
+                                        )
+                                    },
+                                    label = { Text(item.label) },
+                                    modifier = Modifier.testTag(item.testTag),
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    val selectedServer = servers.firstOrNull { it.isSelected } ?: servers.firstOrNull()
+
+                    NavHost(
+                        navController = navController,
+                        startDestination = ROUTE_SHIELD,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        composable(ROUTE_SHIELD) {
+                            ShieldScreen(
+                                vpnState = vpnState,
+                                preferences = preferences,
+                                selectedServer = selectedServer,
+                                publicIp = publicIp,
+                                isFetchingIp = isFetchingIp,
+                                customRules = filterRules,
+                                threatLogs = threatLogs,
+                                totalBlockedEver = totalBlockedEver,
+                                rotationCountdownSeconds = rotationCountdownSeconds,
+                                wireGuardPoolCount = wireGuardPoolCount,
+                                nextRotationServer = nextRotationServer,
+                                onToggleVpn = requestToggleVpn,
+                                onRefreshIp = viewModel::refreshPublicIp,
+                                onOpenServers = { navigateTo(ROUTE_SERVERS) },
+                                onToggleAutoRotate = viewModel::setAutoIpRotationEnabled,
+                                onSelectRotateInterval = viewModel::setAutoIpRotationInterval,
+                                onRotateIpNow = requestRotateIpNow,
+                                onToggleLanguage = viewModel::setLanguage,
+                                onToggleAdBlock = viewModel::setAdBlockEnabled,
+                                onToggleTrackerBlock = viewModel::setTrackerBlockEnabled,
+                                onToggleMalwareBlock = viewModel::setMalwareBlockEnabled,
+                                onAddRule = viewModel::addCustomRule,
+                                onDeleteRule = viewModel::deleteRule,
+                                onTestFilter = viewModel::verifyFilterWithSampleDomain,
+                                onClearLogs = viewModel::clearThreatLogs
+                            )
+                        }
+
+                        composable(ROUTE_SERVERS) {
+                            ServersScreen(
+                                servers = servers,
+                                vpnState = vpnState,
+                                autoRotateEnabled = preferences.autoIpRotationEnabled,
+                                rotateIntervalMinutes = preferences.autoIpRotationIntervalMinutes,
+                                rotationCountdownSeconds = rotationCountdownSeconds,
+                                nextRotationServer = nextRotationServer,
+                                isPinging = isPinging,
+                                onSelectServer = viewModel::selectServer,
+                                onPingAll = viewModel::pingAllServers,
+                                onToggleAutoRotate = viewModel::setAutoIpRotationEnabled,
+                                onSelectRotateInterval = viewModel::setAutoIpRotationInterval,
+                                onRotateIpNow = requestRotateIpNow,
+                                onImportWireGuardConf = viewModel::importWireGuardConfig,
+                                onShowMessage = { msg ->
+                                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                                },
+                                onDeleteServer = viewModel::deleteCustomServer
+                            )
+                        }
+
+                        composable(ROUTE_APPS) {
+                            AppsScreen(
+                                apps = filteredApps,
+                                searchQuery = appSearchQuery,
+                                splitMode = preferences.splitTunnelMode,
+                                selectedCount = selectedSplitCount,
+                                pendingApply = vpnState.splitTunnelPendingApply,
+                                onSearchChange = viewModel::updateAppSearchQuery,
+                                onModeChange = viewModel::setSplitTunnelMode,
+                                onToggleApp = viewModel::toggleSplitApp,
+                                onApplyVpnChanges = viewModel::restartVpnIfConnected
+                            )
+                        }
+
+                        composable(ROUTE_SECURITY) {
+                            SecurityAuditSettingsScreen(
+                                preferences = preferences,
+                                auditReport = auditReport,
+                                isAuditing = isAuditing,
+                                onRunAudit = viewModel::runNetworkAudit,
+                                onSelectLanguage = viewModel::setLanguage,
+                                onSelectDnsProvider = viewModel::setDnsProvider,
+                                onToggleKillSwitchAlert = viewModel::setKillSwitchAlert,
+                                onToggleIpv6Protection = viewModel::setIpv6Protection
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showDisclosureDialog) {
+            PermissionDisclosureDialog(
+                onDismiss = { showDisclosureDialog = false },
+                onAgree = {
+                    showDisclosureDialog = false
+                    viewModel.acceptPermissionDisclosure()
+                    launchSystemPermissionChain()
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun PermissionDisclosureDialog(
+    onDismiss: () -> Unit,
+    onAgree: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.Shield,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(32.dp)
+            )
+        },
+        title = {
+            Text(
+                text = strings.disclosureTitle,
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = strings.disclosureIntro,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(verticalAlignment = Alignment.Top) {
+                    Icon(
+                        imageVector = Icons.Filled.VpnKey,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = strings.disclosureVpnTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = strings.disclosureVpnBody,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.Top) {
+                    Icon(
+                        imageVector = Icons.Filled.NotificationsActive,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = strings.disclosureNotifTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = strings.disclosureNotifBody,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onAgree,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                modifier = Modifier.testTag("disclosure_accept_button")
+            ) {
+                Text(strings.disclosureAgreeButton)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("disclosure_decline_button")
+            ) {
+                Text(strings.disclosureDeclineButton)
+            }
+        }
+    )
+}

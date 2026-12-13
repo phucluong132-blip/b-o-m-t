@@ -1,0 +1,146 @@
+package com.example.data.preferences
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.aegisDataStore: DataStore<Preferences> by preferencesDataStore(name = "aegis_prefs")
+
+enum class AppLanguage(val code: String, val label: String) {
+    VI("vi", "Tiếng Việt"),
+    EN("en", "English");
+
+    companion object {
+        fun fromCode(code: String?): AppLanguage = entries.firstOrNull { it.code == code } ?: VI
+    }
+}
+
+enum class SplitTunnelMode {
+    EXCLUDE_SELECTED,
+    INCLUDE_ONLY_SELECTED
+}
+
+enum class DnsProvider(val label: String, val dohUrl: String, val ipAddress: String) {
+    CLOUDFLARE("Cloudflare 1.1.1.1", "https://cloudflare-dns.com/dns-query", "1.1.1.1"),
+    QUAD9("Quad9 Malware Shield", "https://dns.quad9.net/dns-query", "9.9.9.9"),
+    ADGUARD("AdGuard Encrypted DNS", "https://dns.adguard-dns.com/dns-query", "94.140.14.14")
+}
+
+data class UserSecurityPreferences(
+    val language: AppLanguage = AppLanguage.VI,
+    val adBlockEnabled: Boolean = true,
+    val trackerBlockEnabled: Boolean = true,
+    val malwareBlockEnabled: Boolean = true,
+    val splitTunnelMode: SplitTunnelMode = SplitTunnelMode.EXCLUDE_SELECTED,
+    val dnsProvider: DnsProvider = DnsProvider.QUAD9,
+    val killSwitchAlertEnabled: Boolean = true,
+    val ipv6LeakProtection: Boolean = true,
+    val hasAcceptedDisclosure: Boolean = false,
+    val hasSeededBundledWg: Boolean = false,
+    val bundledWgSeedVersion: Int = 0,
+    val autoIpRotationEnabled: Boolean = false,
+    val autoIpRotationIntervalMinutes: Int = 5
+)
+
+class UserPreferencesRepository(private val context: Context) {
+    private object Keys {
+        val LANGUAGE = stringPreferencesKey("language")
+        val AD_BLOCK = booleanPreferencesKey("ad_block_enabled")
+        val TRACKER_BLOCK = booleanPreferencesKey("tracker_block_enabled")
+        val MALWARE_BLOCK = booleanPreferencesKey("malware_block_enabled")
+        val SPLIT_MODE = stringPreferencesKey("split_tunnel_mode")
+        val DNS_PROVIDER = stringPreferencesKey("dns_provider")
+        val KILL_SWITCH_ALERT = booleanPreferencesKey("kill_switch_alert")
+        val IPV6_PROTECTION = booleanPreferencesKey("ipv6_leak_protection")
+        val ACCEPTED_DISCLOSURE = booleanPreferencesKey("accepted_disclosure")
+        val SEEDED_BUNDLED_WG = booleanPreferencesKey("seeded_bundled_wg_ca34")
+        val BUNDLED_WG_SEED_VERSION = intPreferencesKey("bundled_wg_seed_version")
+        val AUTO_IP_ROTATION_ENABLED = booleanPreferencesKey("auto_ip_rotation_enabled")
+        val AUTO_IP_ROTATION_INTERVAL = intPreferencesKey("auto_ip_rotation_interval_min")
+    }
+
+    val preferencesFlow: Flow<UserSecurityPreferences> = context.aegisDataStore.data.map { prefs ->
+        val savedInterval = prefs[Keys.AUTO_IP_ROTATION_INTERVAL] ?: 5
+        val validInterval = if (savedInterval in listOf(1, 3, 5, 15)) savedInterval else 5
+        val legacySeeded = prefs[Keys.SEEDED_BUNDLED_WG] ?: false
+        val seedVersion = prefs[Keys.BUNDLED_WG_SEED_VERSION] ?: if (legacySeeded) 1 else 0
+        UserSecurityPreferences(
+            language = AppLanguage.fromCode(prefs[Keys.LANGUAGE]),
+            adBlockEnabled = prefs[Keys.AD_BLOCK] ?: true,
+            trackerBlockEnabled = prefs[Keys.TRACKER_BLOCK] ?: true,
+            malwareBlockEnabled = prefs[Keys.MALWARE_BLOCK] ?: true,
+            splitTunnelMode = prefs[Keys.SPLIT_MODE]?.let {
+                runCatching { SplitTunnelMode.valueOf(it) }.getOrNull()
+            } ?: SplitTunnelMode.EXCLUDE_SELECTED,
+            dnsProvider = prefs[Keys.DNS_PROVIDER]?.let {
+                runCatching { DnsProvider.valueOf(it) }.getOrNull()
+            } ?: DnsProvider.QUAD9,
+            killSwitchAlertEnabled = prefs[Keys.KILL_SWITCH_ALERT] ?: true,
+            ipv6LeakProtection = prefs[Keys.IPV6_PROTECTION] ?: true,
+            hasAcceptedDisclosure = prefs[Keys.ACCEPTED_DISCLOSURE] ?: false,
+            hasSeededBundledWg = legacySeeded,
+            bundledWgSeedVersion = seedVersion,
+            autoIpRotationEnabled = prefs[Keys.AUTO_IP_ROTATION_ENABLED] ?: false,
+            autoIpRotationIntervalMinutes = validInterval
+        )
+    }
+
+    suspend fun setLanguage(language: AppLanguage) {
+        context.aegisDataStore.edit { it[Keys.LANGUAGE] = language.code }
+    }
+
+    suspend fun setAdBlockEnabled(enabled: Boolean) {
+        context.aegisDataStore.edit { it[Keys.AD_BLOCK] = enabled }
+    }
+
+    suspend fun setTrackerBlockEnabled(enabled: Boolean) {
+        context.aegisDataStore.edit { it[Keys.TRACKER_BLOCK] = enabled }
+    }
+
+    suspend fun setMalwareBlockEnabled(enabled: Boolean) {
+        context.aegisDataStore.edit { it[Keys.MALWARE_BLOCK] = enabled }
+    }
+
+    suspend fun setSplitTunnelMode(mode: SplitTunnelMode) {
+        context.aegisDataStore.edit { it[Keys.SPLIT_MODE] = mode.name }
+    }
+
+    suspend fun setDnsProvider(provider: DnsProvider) {
+        context.aegisDataStore.edit { it[Keys.DNS_PROVIDER] = provider.name }
+    }
+
+    suspend fun setKillSwitchAlertEnabled(enabled: Boolean) {
+        context.aegisDataStore.edit { it[Keys.KILL_SWITCH_ALERT] = enabled }
+    }
+
+    suspend fun setIpv6LeakProtection(enabled: Boolean) {
+        context.aegisDataStore.edit { it[Keys.IPV6_PROTECTION] = enabled }
+    }
+
+    suspend fun setDisclosureAccepted(accepted: Boolean) {
+        context.aegisDataStore.edit { it[Keys.ACCEPTED_DISCLOSURE] = accepted }
+    }
+
+    suspend fun setBundledWgSeedVersion(version: Int) {
+        context.aegisDataStore.edit {
+            it[Keys.SEEDED_BUNDLED_WG] = true
+            it[Keys.BUNDLED_WG_SEED_VERSION] = version
+        }
+    }
+
+    suspend fun setAutoIpRotationEnabled(enabled: Boolean) {
+        context.aegisDataStore.edit { it[Keys.AUTO_IP_ROTATION_ENABLED] = enabled }
+    }
+
+    suspend fun setAutoIpRotationIntervalMinutes(minutes: Int) {
+        val valid = if (minutes in listOf(1, 3, 5, 15)) minutes else 5
+        context.aegisDataStore.edit { it[Keys.AUTO_IP_ROTATION_INTERVAL] = valid }
+    }
+}

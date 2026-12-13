@@ -1,0 +1,1154 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.GppBad
+import androidx.compose.material.icons.filled.GppGood
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.TrackChanges
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.local.FilterRuleEntity
+import com.example.data.local.RuleCategory
+import com.example.data.local.ThreatLogEntity
+import com.example.data.local.VpnServerProfile
+import com.example.data.preferences.AppLanguage
+import com.example.data.preferences.UserSecurityPreferences
+import com.example.ui.components.AutoIpRotationCard
+import com.example.ui.strings.LocalAppStrings
+import com.example.ui.theme.CyberAmber
+import com.example.ui.theme.CyberEmerald
+import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.vpn.VpnConnectionState
+import com.example.vpn.VpnRuntimeState
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun ShieldScreen(
+    vpnState: VpnRuntimeState,
+    preferences: UserSecurityPreferences,
+    selectedServer: VpnServerProfile?,
+    publicIp: String,
+    isFetchingIp: Boolean,
+    customRules: List<FilterRuleEntity>,
+    threatLogs: List<ThreatLogEntity>,
+    totalBlockedEver: Int,
+    rotationCountdownSeconds: Int,
+    wireGuardPoolCount: Int,
+    nextRotationServer: VpnServerProfile?,
+    onToggleVpn: () -> Unit,
+    onRefreshIp: () -> Unit,
+    onOpenServers: () -> Unit,
+    onToggleAutoRotate: (Boolean) -> Unit,
+    onSelectRotateInterval: (Int) -> Unit,
+    onRotateIpNow: () -> Unit,
+    onToggleLanguage: (AppLanguage) -> Unit,
+    onToggleAdBlock: (Boolean) -> Unit,
+    onToggleTrackerBlock: (Boolean) -> Unit,
+    onToggleMalwareBlock: (Boolean) -> Unit,
+    onAddRule: (String, Boolean) -> Unit,
+    onDeleteRule: (Long) -> Unit,
+    onTestFilter: () -> Unit,
+    onClearLogs: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val strings = LocalAppStrings.current
+    val haptic = LocalHapticFeedback.current
+    var showAddRuleDialog by remember { mutableStateOf(false) }
+
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(vpnState.connectionState, vpnState.connectedSinceMillis) {
+        while (vpnState.connectionState == VpnConnectionState.CONNECTED) {
+            nowMillis = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
+
+    val elapsedSeconds = if (vpnState.connectionState == VpnConnectionState.CONNECTED && vpnState.connectedSinceMillis > 0L) {
+        ((nowMillis - vpnState.connectedSinceMillis) / 1000L).coerceAtLeast(0L)
+    } else 0L
+
+    val isLocalDns = selectedServer?.isLocalDnsOnly ?: vpnState.isLocalDnsOnly
+
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 680.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Shield,
+                                contentDescription = strings.appTitle,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = strings.appTitle,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = if (isLocalDns) preferences.dnsProvider.label else "WireGuard GoBackend",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable {
+                                val next = if (preferences.language == AppLanguage.VI) AppLanguage.EN else AppLanguage.VI
+                                onToggleLanguage(next)
+                            }
+                            .testTag("quick_language_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Language,
+                                contentDescription = strings.languageSettingTitle,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = preferences.language.code.uppercase(),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+
+            item {
+                HeroShieldCard(
+                    vpnState = vpnState,
+                    selectedIsLocalDnsOnly = isLocalDns,
+                    elapsedSeconds = elapsedSeconds,
+                    onToggle = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onToggleVpn()
+                    }
+                )
+            }
+
+            item {
+                IpAndNodeCard(
+                    vpnState = vpnState,
+                    selectedServer = selectedServer,
+                    publicIp = publicIp,
+                    isFetchingIp = isFetchingIp,
+                    onRefreshIp = onRefreshIp,
+                    onOpenServers = onOpenServers
+                )
+            }
+
+            item {
+                AutoIpRotationCard(
+                    autoRotateEnabled = preferences.autoIpRotationEnabled,
+                    intervalMinutes = preferences.autoIpRotationIntervalMinutes,
+                    countdownSeconds = rotationCountdownSeconds,
+                    wireGuardPoolCount = wireGuardPoolCount,
+                    nextServer = nextRotationServer,
+                    vpnState = vpnState,
+                    onToggleAutoRotate = onToggleAutoRotate,
+                    onSelectInterval = onSelectRotateInterval,
+                    onRotateNow = onRotateIpNow
+                )
+            }
+
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TelemetryStatTile(
+                        label = strings.adsBlockedLabel,
+                        value = "${vpnState.adsBlockedSession}",
+                        accent = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
+                    TelemetryStatTile(
+                        label = strings.threatsBlockedLabel,
+                        value = "${vpnState.threatsBlockedSession + totalBlockedEver}",
+                        accent = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
+                    TelemetryStatTile(
+                        label = if (!isLocalDns && vpnState.connectionState == VpnConnectionState.CONNECTED) {
+                            strings.wireguardTrafficLabel
+                        } else {
+                            strings.trafficLabel
+                        },
+                        value = if (!isLocalDns && vpnState.connectionState == VpnConnectionState.CONNECTED) {
+                            formatBytes(vpnState.rxBytes + vpnState.txBytes)
+                        } else {
+                            "${vpnState.queriesInspectedSession}"
+                        },
+                        accent = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
+                }
+            }
+
+            item {
+                Text(
+                    text = strings.protectionPillarsTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ShieldToggleRow(
+                        icon = Icons.Filled.Block,
+                        title = strings.adBlockerTitle,
+                        description = strings.adBlockerDesc,
+                        checked = preferences.adBlockEnabled,
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        testTag = "toggle_ad_block",
+                        onCheckedChange = onToggleAdBlock
+                    )
+                    ShieldToggleRow(
+                        icon = Icons.Filled.TrackChanges,
+                        title = strings.trackerBlockerTitle,
+                        description = strings.trackerBlockerDesc,
+                        checked = preferences.trackerBlockEnabled,
+                        accentColor = MaterialTheme.colorScheme.secondary,
+                        testTag = "toggle_tracker_block",
+                        onCheckedChange = onToggleTrackerBlock
+                    )
+                    ShieldToggleRow(
+                        icon = Icons.Filled.Security,
+                        title = strings.malwareBlockerTitle,
+                        description = strings.malwareBlockerDesc,
+                        checked = preferences.malwareBlockEnabled,
+                        accentColor = MaterialTheme.colorScheme.error,
+                        testTag = "toggle_malware_block",
+                        onCheckedChange = onToggleMalwareBlock
+                    )
+                }
+            }
+
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    shape = MaterialTheme.shapes.large
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = strings.domainRulesTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            TextButton(
+                                onClick = { showAddRuleDialog = true },
+                                modifier = Modifier.testTag("add_domain_rule_button")
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = strings.addDomainRule, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(strings.addAction)
+                            }
+                        }
+
+                        val userRules = remember(customRules) {
+                            customRules.filter {
+                                it.category == RuleCategory.CUSTOM_BLOCK.name || it.category == RuleCategory.ALLOWLIST.name
+                            }
+                        }
+
+                        if (userRules.isEmpty()) {
+                            Text(
+                                text = strings.noRulesYet,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            userRules.take(5).forEach { rule ->
+                                val isAllow = rule.category == RuleCategory.ALLOWLIST.name
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (isAllow) "ALLOW" else "BLOCK",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isAllow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = rule.domain,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(onClick = { onDeleteRule(rule.id) }) {
+                                        Icon(
+                                            imageVector = Icons.Filled.DeleteOutline,
+                                            contentDescription = strings.deleteServer,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onTestFilter,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("test_threat_filter_button"),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.BugReport,
+                                contentDescription = strings.testThreatSample,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(strings.testThreatSample)
+                        }
+                    }
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = strings.threatLogTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    if (threatLogs.isNotEmpty()) {
+                        TextButton(onClick = onClearLogs) {
+                            Text(strings.clearLogs)
+                        }
+                    }
+                }
+            }
+
+            if (threatLogs.isEmpty()) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.VerifiedUser,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = strings.threatLogEmpty,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(threatLogs.take(10), key = { it.id }) { log ->
+                    ThreatLogRow(log = log)
+                }
+            }
+
+            item { Spacer(modifier = Modifier.height(12.dp)) }
+        }
+    }
+
+    if (showAddRuleDialog) {
+        AddDomainRuleDialog(
+            onDismiss = { showAddRuleDialog = false },
+            onConfirm = { domain, isAllow ->
+                onAddRule(domain, isAllow)
+                showAddRuleDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun HeroShieldCard(
+    vpnState: VpnRuntimeState,
+    selectedIsLocalDnsOnly: Boolean,
+    elapsedSeconds: Long,
+    onToggle: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val isConnected = vpnState.connectionState == VpnConnectionState.CONNECTED
+    val isConnecting = vpnState.connectionState == VpnConnectionState.CONNECTING
+    val isError = vpnState.connectionState == VpnConnectionState.ERROR
+
+    val coreColor by animateColorAsState(
+        targetValue = when (vpnState.connectionState) {
+            VpnConnectionState.CONNECTED -> CyberEmerald
+            VpnConnectionState.CONNECTING -> ElectricCyan
+            VpnConnectionState.ERROR -> MaterialTheme.colorScheme.error
+            VpnConnectionState.DISCONNECTED -> Color(0xFF475569)
+        },
+        animationSpec = spring(),
+        label = "coreColor"
+    )
+
+    val infiniteTransition = rememberInfiniteTransition(label = "radarPulse")
+    val pulseRadius by infiniteTransition.animateFloat(
+        initialValue = 0.55f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (isConnecting) 900 else 2200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "pulseRadius"
+    )
+    val sweepAngle by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "sweepAngle"
+    )
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isConnected) CyberEmerald.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline
+        ),
+        shape = MaterialTheme.shapes.extraLarge
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            coreColor.copy(alpha = if (isConnected) 0.14f else 0.06f),
+                            Color.Transparent
+                        ),
+                        radius = 650f
+                    )
+                )
+                .padding(vertical = 24.dp, horizontal = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier.size(196.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val maxR = size.minDimension / 2f
+
+                    drawCircle(
+                        color = coreColor.copy(alpha = 0.16f),
+                        radius = maxR * 0.92f,
+                        center = center,
+                        style = Stroke(width = 1.5.dp.toPx())
+                    )
+
+                    if (isConnected || isConnecting) {
+                        val alphaPulse = (1f - pulseRadius).coerceIn(0f, 0.5f)
+                        drawCircle(
+                            color = coreColor.copy(alpha = alphaPulse),
+                            radius = maxR * pulseRadius,
+                            center = center,
+                            style = Stroke(width = 2.dp.toPx())
+                        )
+
+                        drawArc(
+                            color = coreColor.copy(alpha = 0.75f),
+                            startAngle = sweepAngle,
+                            sweepAngle = 72f,
+                            useCenter = false,
+                            style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = if (isConnected) CyberEmerald else MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(
+                        width = 2.dp,
+                        color = coreColor
+                    ),
+                    shadowElevation = if (isConnected) 16.dp else 4.dp,
+                    modifier = Modifier
+                        .size(124.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onToggle)
+                        .testTag("vpn_toggle_button")
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isConnected) Icons.Filled.GppGood else Icons.Filled.PowerSettingsNew,
+                            contentDescription = if (isConnected) strings.tapToDisconnect else strings.tapToConnect,
+                            tint = if (isConnected) MaterialTheme.colorScheme.onPrimary else coreColor,
+                            modifier = Modifier.size(44.dp)
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = if (isConnected) "ON" else if (isConnecting) "..." else "OFF",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = if (isConnected) MaterialTheme.colorScheme.onPrimary else coreColor
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Text(
+                text = when (vpnState.connectionState) {
+                    VpnConnectionState.CONNECTED -> strings.statusProtected
+                    VpnConnectionState.CONNECTING -> strings.statusConnecting
+                    VpnConnectionState.ERROR -> strings.statusError
+                    VpnConnectionState.DISCONNECTED -> strings.statusUnprotected
+                },
+                style = MaterialTheme.typography.headlineSmall,
+                color = coreColor,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Text(
+                text = when (vpnState.connectionState) {
+                    VpnConnectionState.CONNECTED -> if (selectedIsLocalDnsOnly) strings.protectedLocalDnsSubtitle else strings.protectedSubtitle
+                    VpnConnectionState.CONNECTING -> strings.connectingSubtitle
+                    VpnConnectionState.ERROR -> vpnState.errorMessage ?: strings.unprotectedSubtitle
+                    VpnConnectionState.DISCONNECTED -> strings.unprotectedSubtitle
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+
+            AnimatedVisibility(visible = isConnected) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                    modifier = Modifier.padding(top = 12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = null,
+                            tint = CyberEmerald,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "${strings.durationLabel}: ${formatElapsed(elapsedSeconds)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CyberEmerald
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Text(
+                text = if (isConnected) strings.tapToDisconnect else strings.tapToConnect,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun IpAndNodeCard(
+    vpnState: VpnRuntimeState,
+    selectedServer: VpnServerProfile?,
+    publicIp: String,
+    isFetchingIp: Boolean,
+    onRefreshIp: () -> Unit,
+    onOpenServers: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val isConnected = vpnState.connectionState == VpnConnectionState.CONNECTED
+    val isLocalDns = selectedServer?.isLocalDnsOnly ?: vpnState.isLocalDnsOnly
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        shape = MaterialTheme.shapes.large
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (isLocalDns) strings.localDnsTunnelLabel else strings.maskedIpLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = if (isConnected) {
+                            if (isLocalDns) vpnState.dnsServer else (selectedServer?.virtualIp ?: vpnState.virtualIp)
+                        } else {
+                            "--.--.--.--"
+                        },
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp
+                        ),
+                        color = if (isConnected) CyberEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = if (isConnected) {
+                            if (isLocalDns) "DoH Port 53" else "WireGuard TUN"
+                        } else {
+                            "---"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = strings.realIpLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = strings.realIpLabel,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clickable(enabled = !isFetchingIp, onClick = onRefreshIp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    val ipCaption = when {
+                        isConnected && isLocalDns -> strings.originalIpKept
+                        isConnected -> strings.hiddenValue
+                        else -> "---"
+                    }
+                    Text(
+                        text = when {
+                            isFetchingIp -> strings.detectingIp
+                            publicIp.isNotBlank() -> publicIp
+                            else -> "---"
+                        },
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp
+                        ),
+                        color = if (isConnected && !isLocalDns) CyberEmerald else if (isConnected) MaterialTheme.colorScheme.secondary else CyberAmber,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = ipCaption,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                    .clickable(onClick = onOpenServers)
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .testTag("selected_server_row"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Public,
+                    contentDescription = strings.selectedNodeLabel,
+                    tint = MaterialTheme.colorScheme.secondary
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = selectedServer?.name ?: vpnState.activeProfileName,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (isLocalDns) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = if (isLocalDns) strings.keepOriginalIpBadge else strings.maskIpBadge,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isLocalDns) CyberEmerald else ElectricCyan,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = selectedServer?.regionLabel ?: vpnState.activeRegionLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (selectedServer != null && selectedServer.latencyMs > 0) {
+                    Text(
+                        text = "${selectedServer.latencyMs}ms",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CyberEmerald,
+                        modifier = Modifier.padding(end = 6.dp)
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = strings.navServers,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TelemetryStatTile(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        shape = MaterialTheme.shapes.medium
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(lineHeight = 15.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShieldToggleRow(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    checked: Boolean,
+    accentColor: Color,
+    testTag: String,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (checked) accentColor.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outline
+        ),
+        shape = MaterialTheme.shapes.medium
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onCheckedChange(!checked) }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accentColor.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = accentColor,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                modifier = Modifier.testTag(testTag),
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                    checkedTrackColor = accentColor
+                )
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThreatLogRow(log: ThreatLogEntity) {
+    val timeText = remember(log.timestamp) {
+        SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(log.timestamp))
+    }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        shape = MaterialTheme.shapes.medium
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Filled.GppBad,
+                contentDescription = log.actionTaken,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = log.domain,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${log.category} • $timeText",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Icon(
+                imageVector = Icons.Filled.CheckCircle,
+                contentDescription = log.actionTaken,
+                tint = CyberEmerald,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun AddDomainRuleDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (String, Boolean) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    var domain by remember { mutableStateOf("") }
+    var isAllowlist by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings.addDomainRule) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = domain,
+                    onValueChange = { domain = it },
+                    label = { Text(strings.domainHint) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("domain_rule_input")
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !isAllowlist,
+                        onClick = { isAllowlist = false },
+                        label = { Text(strings.blockOption) }
+                    )
+                    FilterChip(
+                        selected = isAllowlist,
+                        onClick = { isAllowlist = true },
+                        label = { Text(strings.allowOption) }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(domain, isAllowlist) },
+                enabled = domain.isNotBlank() && domain.contains("."),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+            ) {
+                Text(strings.addAction)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.cancelAction)
+            }
+        }
+    )
+}
+
+private fun formatElapsed(totalSeconds: Long): String {
+    val hours = totalSeconds / 3600
+    val minutes = (totalSeconds % 3600) / 60
+    val seconds = totalSeconds % 60
+    return String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, seconds)
+}
+
+private fun formatBytes(bytes: Long): String {
+    return when {
+        bytes < 1024L -> "${bytes} B"
+        bytes < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+        bytes < 1024L * 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+        else -> String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+    }
+}
