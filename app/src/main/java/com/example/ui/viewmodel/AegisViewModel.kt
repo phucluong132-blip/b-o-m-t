@@ -1,11 +1,14 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.PowerManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.AegisApplication
+import com.example.BuildConfig
 import com.example.data.local.FilterRuleEntity
 import com.example.data.local.RuleCategory
 import com.example.data.local.ThreatLogEntity
@@ -15,12 +18,18 @@ import com.example.data.preferences.DnsProvider
 import com.example.data.preferences.SplitTunnelMode
 import com.example.data.preferences.UserSecurityPreferences
 import com.example.data.repository.InstalledAppItem
+import com.example.update.AppReleaseInfo
+import com.example.update.AppUpdateManager
+import com.example.update.AppUpdateStatus
+import com.example.update.ReleaseCheckResult
 import com.example.vpn.AegisVpnService
 import com.example.vpn.DomainFilterEngine
 import com.example.vpn.NetworkAuditReport
+import com.example.vpn.PublicIpInfo
 import com.example.vpn.VpnConnectionState
 import com.example.vpn.VpnRuntimeState
 import com.example.vpn.WireGuardConfigParser
+import com.example.vpn.WireGuardTunnelManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -29,11 +38,14 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.File
 
 class AegisViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as AegisApplication
@@ -41,6 +53,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     private val stateHolder = app.vpnStateHolder
     private val auditEngine = app.networkAuditEngine
     private val wgManager = app.wireGuardTunnelManager
+    private val updateManager = app.appUpdateManager
 
     val vpnState: StateFlow<VpnRuntimeState> = stateHolder.state
 
@@ -59,11 +72,18 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     val totalBlockedEver: StateFlow<Int> = repository.blockedCountFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
-    private val _publicIp = MutableStateFlow("")
-    val publicIp: StateFlow<String> = _publicIp.asStateFlow()
+    private val _publicIpInfo = MutableStateFlow(PublicIpInfo(""))
+    val publicIpInfo: StateFlow<PublicIpInfo> = _publicIpInfo.asStateFlow()
+
+    val publicIp: StateFlow<String> = _publicIpInfo
+        .map { it.ip }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
 
     private val _isFetchingIp = MutableStateFlow(false)
     val isFetchingIp: StateFlow<Boolean> = _isFetchingIp.asStateFlow()
+
+    private val _isIgnoringBatteryOptimizations = MutableStateFlow(checkIgnoringBatteryOptimizations())
+    val isIgnoringBatteryOptimizations: StateFlow<Boolean> = _isIgnoringBatteryOptimizations.asStateFlow()
 
     private val _appSearchQuery = MutableStateFlow("")
     val appSearchQuery: StateFlow<String> = _appSearchQuery.asStateFlow()
@@ -108,7 +128,14 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         pickNextWireGuardProfile(profiles, selectedId)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
-    private val vpnControlMutex = Mutex()
+    private val _appUpdateStatus = MutableStateFlow<AppUpdateStatus>(AppUpdateStatus.Idle)
+    val appUpdateStatus: StateFlow<AppUpdateStatus> = _appUpdateStatus.asStateFlow()
+
+    private val _pendingInstallApk = MutableStateFlow<File?>(null)
+    val pendingInstallApk: StateFlow<File?> = _pendingInstallApk.asStateFlow()
+
+    private val vpnControlMutex = app.vpnControlMutex
+    private val updateMutex = Mutex()
     private var ipRefreshJob: Job? = null
 
     init {
@@ -116,6 +143,10 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { repository.ensureSeeded() }
             refreshPublicIp()
             loadInstalledApps()
+            refreshBatteryOptimizationStatus()
+            val repo = runCatching { repository.preferencesFlow.first().updateRepo }
+                .getOrDefault(AppUpdateManager.DEFAULT_UPDATE_REPO)
+            checkForAppUpdateInternal(repoSlugInput = repo, isAutoCheck = true)
         }
         startRotationTicker()
     }
@@ -168,16 +199,26 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun refreshPublicIp() {
+    fun refreshBatteryOptimizationStatus() {
+        _isIgnoringBatteryOptimizations.value = checkIgnoringBatteryOptimizations()
+    }
+
+    private fun checkIgnoringBatteryOptimizations(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+        return runCatching { pm.isIgnoringBatteryOptimizations(app.packageName) }.getOrDefault(false)
+    }
+
+    fun refreshPublicIp(preferVpnNetwork: Boolean = wgManager.isTunnelRunning) {
         viewModelScope.launch {
             _isFetchingIp.value = true
             try {
-                _publicIp.value = auditEngine.fetchPublicIpQuick()
+                _publicIpInfo.value = auditEngine.fetchPublicIpInfo(preferVpnNetwork = preferVpnNetwork)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Throwable) {
-                if (_publicIp.value.isBlank()) {
-                    _publicIp.value = "Unavailable"
+                if (_publicIpInfo.value.ip.isBlank()) {
+                    _publicIpInfo.value = PublicIpInfo(ip = "Unavailable")
                 }
             } finally {
                 _isFetchingIp.value = false
@@ -209,17 +250,32 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun startVpnServiceLocked() {
         try {
             val profile = repository.getSelectedServer()
-            val prefs = preferences.value
+            val prefs = repository.preferencesFlow.first()
             val splitPackages = repository.getSplitTunnelPackages()
 
+            runCatching { repository.setVpnDesiredActive(true) }
+
             if (profile != null && !profile.isLocalDnsOnly && profile.rawConfig.isNotBlank()) {
+                val preVpnIp = _publicIpInfo.value.ip
+                _publicIpInfo.value = PublicIpInfo("")
+                _isFetchingIp.value = true
                 stopLocalDnsServiceAndAwait()
+                val adDns = WireGuardTunnelManager.resolveAdBlockDns(
+                    adBlockEnabled = prefs.adBlockEnabled,
+                    trackerBlockEnabled = prefs.trackerBlockEnabled,
+                    malwareBlockEnabled = prefs.malwareBlockEnabled,
+                    preferredDnsProvider = prefs.dnsProvider
+                )
                 wgManager.connect(
                     profile = profile,
                     splitMode = prefs.splitTunnelMode,
-                    splitPackages = splitPackages
+                    splitPackages = splitPackages,
+                    adBlockDnsServers = adDns
                 ) {
-                    schedulePublicIpRefreshAfterConnect()
+                    schedulePublicIpRefreshAfterConnect(
+                        expectVpnNetwork = true,
+                        previousIpToReplace = preVpnIp
+                    )
                 }
             } else {
                 if (wgManager.isTunnelRunning) {
@@ -227,11 +283,12 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                     delay(300L)
                 }
                 startLocalDnsServiceOnly()
-                schedulePublicIpRefreshAfterConnect()
+                schedulePublicIpRefreshAfterConnect(expectVpnNetwork = false, previousIpToReplace = "")
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
+            _isFetchingIp.value = false
             stateHolder.setError(t.message ?: "Unable to start VPN service")
         }
     }
@@ -247,14 +304,15 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun stopVpnServiceLocked() {
         try {
             ipRefreshJob?.cancel()
+            runCatching { repository.setVpnDesiredActive(false) }
             if (wgManager.isTunnelRunning) {
                 wgManager.disconnect()
             }
             stopLocalDnsServiceAndAwait()
             stateHolder.setDisconnected()
             _rotationCountdownSeconds.value = preferences.value.autoIpRotationIntervalMinutes * 60
-            delay(350L)
-            refreshPublicIp()
+            delay(450L)
+            refreshPublicIp(preferVpnNetwork = false)
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Throwable) {
@@ -292,6 +350,27 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun switchToWireGuardAndConnect(onNeedPermissionOrEmpty: () -> Unit) {
+        viewModelScope.launch {
+            val nextWg = pickNextWireGuardProfile(serverProfiles.value, null)
+            if (nextWg == null) {
+                onNeedPermissionOrEmpty()
+                return@launch
+            }
+            vpnControlMutex.withLock {
+                runCatching { repository.selectServer(nextWg.id) }
+                val needsConsent = (runCatching {
+                    com.wireguard.android.backend.GoBackend.VpnService.prepare(app)
+                }.getOrNull() ?: runCatching { android.net.VpnService.prepare(app) }.getOrNull()) != null
+                if (needsConsent) {
+                    onNeedPermissionOrEmpty()
+                } else {
+                    startVpnServiceLocked()
+                }
+            }
+        }
+    }
+
     private suspend fun performRotateIpLocked() {
         val profiles = serverProfiles.value
         val currentSelectedId = profiles.firstOrNull { it.isSelected }?.id
@@ -299,27 +378,42 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         val nextProfile = pickNextWireGuardProfile(profiles, currentSelectedId)
             ?: return
 
-        val prefs = preferences.value
+        val prefs = repository.preferencesFlow.first()
         val splitPackages = runCatching { repository.getSplitTunnelPackages() }.getOrDefault(emptyList())
         val wasProtected = vpnState.value.connectionState == VpnConnectionState.CONNECTED
+        val preRotateIp = _publicIpInfo.value.ip
 
         _rotationCountdownSeconds.value = prefs.autoIpRotationIntervalMinutes * 60
+        _publicIpInfo.value = PublicIpInfo("")
+        _isFetchingIp.value = true
         stateHolder.setRotatingIp(true)
 
         try {
+            runCatching { repository.setVpnDesiredActive(true) }
             stopLocalDnsServiceAndAwait()
             repository.selectServer(nextProfile.id)
+            val adDns = WireGuardTunnelManager.resolveAdBlockDns(
+                adBlockEnabled = prefs.adBlockEnabled,
+                trackerBlockEnabled = prefs.trackerBlockEnabled,
+                malwareBlockEnabled = prefs.malwareBlockEnabled,
+                preferredDnsProvider = prefs.dnsProvider
+            )
             wgManager.connect(
                 profile = nextProfile,
                 splitMode = prefs.splitTunnelMode,
                 splitPackages = splitPackages,
+                adBlockDnsServers = adDns,
                 isRotation = wasProtected
             ) {
-                schedulePublicIpRefreshAfterConnect()
+                schedulePublicIpRefreshAfterConnect(
+                    expectVpnNetwork = true,
+                    previousIpToReplace = preRotateIp
+                )
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
+            _isFetchingIp.value = false
             stateHolder.setError(t.message ?: "IP rotation error")
         } finally {
             if (vpnState.value.connectionState != VpnConnectionState.CONNECTED) {
@@ -328,21 +422,31 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun schedulePublicIpRefreshAfterConnect() {
+    private fun schedulePublicIpRefreshAfterConnect(
+        expectVpnNetwork: Boolean,
+        previousIpToReplace: String
+    ) {
         ipRefreshJob?.cancel()
         ipRefreshJob = viewModelScope.launch {
+            _isFetchingIp.value = true
             try {
-                val previousIp = _publicIp.value
-                delay(1200L)
-                refreshPublicIp()
-                if (_publicIp.value == previousIp || _publicIp.value == "Unavailable") {
-                    delay(1800L)
-                    refreshPublicIp()
+                // Wait 1500ms after GoBackend.setState(UP) so WireGuard handshake completes cleanly
+                delay(1500L)
+                var latest = auditEngine.fetchPublicIpInfo(preferVpnNetwork = expectVpnNetwork)
+                val shouldRetry = latest.ip == "Unavailable" ||
+                    (expectVpnNetwork && previousIpToReplace.isNotBlank() &&
+                        previousIpToReplace != "Unavailable" && latest.ip == previousIpToReplace)
+                if (shouldRetry) {
+                    delay(1500L)
+                    latest = auditEngine.fetchPublicIpInfo(preferVpnNetwork = expectVpnNetwork)
                 }
+                _publicIpInfo.value = latest
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Throwable) {
-                // Non-fatal IP probe
+                _publicIpInfo.value = PublicIpInfo("Unavailable")
+            } finally {
+                _isFetchingIp.value = false
             }
         }
     }
@@ -466,22 +570,40 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAdBlockEnabled(enabled: Boolean) {
         viewModelScope.launch {
+            val prev = preferences.value
+            val prevAny = prev.adBlockEnabled || prev.trackerBlockEnabled || prev.malwareBlockEnabled
             runCatching { repository.setAdBlockEnabled(enabled) }
-            notifyServiceReloadRules()
+            val nextAny = enabled || prev.trackerBlockEnabled || prev.malwareBlockEnabled
+            handleFilterShieldToggleChanged(prevAny != nextAny)
         }
     }
 
     fun setTrackerBlockEnabled(enabled: Boolean) {
         viewModelScope.launch {
+            val prev = preferences.value
+            val prevAny = prev.adBlockEnabled || prev.trackerBlockEnabled || prev.malwareBlockEnabled
             runCatching { repository.setTrackerBlockEnabled(enabled) }
-            notifyServiceReloadRules()
+            val nextAny = prev.adBlockEnabled || enabled || prev.malwareBlockEnabled
+            handleFilterShieldToggleChanged(prevAny != nextAny)
         }
     }
 
     fun setMalwareBlockEnabled(enabled: Boolean) {
         viewModelScope.launch {
+            val prev = preferences.value
+            val prevAny = prev.adBlockEnabled || prev.trackerBlockEnabled || prev.malwareBlockEnabled
             runCatching { repository.setMalwareBlockEnabled(enabled) }
-            notifyServiceReloadRules()
+            val nextAny = prev.adBlockEnabled || prev.trackerBlockEnabled || enabled
+            handleFilterShieldToggleChanged(prevAny != nextAny)
+        }
+    }
+
+    private suspend fun handleFilterShieldToggleChanged(wgDnsModeChanged: Boolean) {
+        notifyServiceReloadRules()
+        if (wgDnsModeChanged && wgManager.isTunnelRunning && vpnState.value.connectionState == VpnConnectionState.CONNECTED) {
+            vpnControlMutex.withLock {
+                startVpnServiceLocked()
+            }
         }
     }
 
@@ -560,7 +682,8 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                     isVietnamese = prefs.language == AppLanguage.VI
                 )
                 _auditReport.value = report
-                _publicIp.value = report.publicIp
+                val refreshed = auditEngine.fetchPublicIpInfo(preferVpnNetwork = isVpn && wgManager.isTunnelRunning)
+                _publicIpInfo.value = refreshed
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Throwable) {
@@ -601,6 +724,117 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             runCatching { repository.setDisclosureAccepted(true) }
         }
+    }
+
+    fun saveUpdateRepoAndCheck(rawRepo: String) {
+        viewModelScope.launch {
+            val normalized = AppUpdateManager.normalizeRepoSlug(rawRepo)
+            if (normalized == null) {
+                val isVi = preferences.value.language == AppLanguage.VI
+                _appUpdateStatus.value = AppUpdateStatus.Error(
+                    if (isVi) "Định dạng kho lưu trữ không hợp lệ (ví dụ: owner/repo)."
+                    else "Invalid repository format (expected owner/repo)."
+                )
+                return@launch
+            }
+            runCatching { repository.setUpdateRepo(normalized) }
+            checkForAppUpdateInternal(repoSlugInput = normalized, isAutoCheck = false)
+        }
+    }
+
+    fun checkForAppUpdate(repoOverride: String? = null) {
+        viewModelScope.launch {
+            val candidate = repoOverride?.takeIf { it.isNotBlank() } ?: preferences.value.updateRepo
+            val normalized = AppUpdateManager.normalizeRepoSlug(candidate)
+            if (normalized == null) {
+                val isVi = preferences.value.language == AppLanguage.VI
+                _appUpdateStatus.value = AppUpdateStatus.Error(
+                    if (isVi) "Định dạng kho lưu trữ không hợp lệ (ví dụ: owner/repo)."
+                    else "Invalid repository format (expected owner/repo)."
+                )
+                return@launch
+            }
+            if (normalized != preferences.value.updateRepo) {
+                runCatching { repository.setUpdateRepo(normalized) }
+            }
+            checkForAppUpdateInternal(repoSlugInput = normalized, isAutoCheck = false)
+        }
+    }
+
+    private suspend fun checkForAppUpdateInternal(repoSlugInput: String, isAutoCheck: Boolean) {
+        updateMutex.withLock {
+            val current = _appUpdateStatus.value
+            if (current is AppUpdateStatus.Downloading) return@withLock
+            if (!isAutoCheck) {
+                _appUpdateStatus.value = AppUpdateStatus.Checking
+            }
+            val isVi = preferences.value.language == AppLanguage.VI
+            when (val result = updateManager.checkLatestRelease(repoSlugInput, BuildConfig.VERSION_NAME)) {
+                is ReleaseCheckResult.Available -> {
+                    _appUpdateStatus.value = AppUpdateStatus.UpdateAvailable(result.release)
+                }
+                ReleaseCheckResult.UpToDate -> {
+                    _appUpdateStatus.value = AppUpdateStatus.UpToDate(BuildConfig.VERSION_NAME)
+                }
+                ReleaseCheckResult.NoReleaseFound -> {
+                    _appUpdateStatus.value = if (isAutoCheck) {
+                        AppUpdateStatus.Idle
+                    } else {
+                        AppUpdateStatus.Error(
+                            if (isVi) "Kho lưu trữ chưa có bản phát hành (Release) chứa tệp APK."
+                            else "No published GitHub Release with an APK asset was found yet."
+                        )
+                    }
+                }
+                is ReleaseCheckResult.Failure -> {
+                    _appUpdateStatus.value = if (isAutoCheck) {
+                        AppUpdateStatus.Idle
+                    } else {
+                        AppUpdateStatus.Error(result.reason)
+                    }
+                }
+            }
+        }
+    }
+
+    fun downloadAndInstallUpdate(release: AppReleaseInfo) {
+        viewModelScope.launch {
+            updateMutex.withLock {
+                if (_appUpdateStatus.value is AppUpdateStatus.Downloading) return@withLock
+                _appUpdateStatus.value = AppUpdateStatus.Downloading(release, 0)
+                val downloadResult = updateManager.downloadApk(release) { pct ->
+                    _appUpdateStatus.value = AppUpdateStatus.Downloading(release, pct)
+                }
+                downloadResult.fold(
+                    onSuccess = { apkFile ->
+                        _appUpdateStatus.value = AppUpdateStatus.ReadyToInstall(release, apkFile.absolutePath)
+                        _pendingInstallApk.value = apkFile
+                    },
+                    onFailure = { error ->
+                        _appUpdateStatus.value = AppUpdateStatus.Error(
+                            error.localizedMessage ?: error.message ?: "APK download failed"
+                        )
+                    }
+                )
+            }
+        }
+    }
+
+    fun requestInstallCachedApk(filePath: String) {
+        val file = File(filePath)
+        if (file.exists() && file.length() > 0L) {
+            _pendingInstallApk.value = file
+        } else {
+            val isVi = preferences.value.language == AppLanguage.VI
+            _appUpdateStatus.value = AppUpdateStatus.Error(
+                if (isVi) "Tệp APK không còn trong bộ nhớ đệm. Hãy tải lại."
+                else "Cached APK file missing. Please download again."
+            )
+        }
+    }
+
+    fun consumePendingInstallApk() {
+        _pendingInstallApk.value = null
     }
 
     private fun notifyServiceReloadRules() {

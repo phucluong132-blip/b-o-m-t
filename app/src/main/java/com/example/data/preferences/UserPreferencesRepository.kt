@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.update.AppUpdateManager
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -27,10 +28,11 @@ enum class SplitTunnelMode {
     INCLUDE_ONLY_SELECTED
 }
 
-enum class DnsProvider(val label: String, val dohUrl: String, val ipAddress: String) {
-    CLOUDFLARE("Cloudflare 1.1.1.1", "https://cloudflare-dns.com/dns-query", "1.1.1.1"),
-    QUAD9("Quad9 Malware Shield", "https://dns.quad9.net/dns-query", "9.9.9.9"),
-    ADGUARD("AdGuard Encrypted DNS", "https://dns.adguard-dns.com/dns-query", "94.140.14.14")
+enum class DnsProvider(val label: String, val dohUrl: String, val ipAddress: String, val secondaryIp: String) {
+    CLOUDFLARE("Cloudflare 1.1.1.1", "https://cloudflare-dns.com/dns-query", "1.1.1.1", "1.0.0.1"),
+    QUAD9("Quad9 Malware Shield", "https://dns.quad9.net/dns-query", "9.9.9.9", "149.112.112.112"),
+    ADGUARD("AdGuard DNS (Ad + Malware)", "https://dns.adguard-dns.com/dns-query", "94.140.14.14", "94.140.15.15"),
+    MULLVAD("Mullvad Adblock DNS", "https://adblock.dns.mullvad.net/dns-query", "194.242.2.4", "94.140.14.14")
 }
 
 data class UserSecurityPreferences(
@@ -39,14 +41,17 @@ data class UserSecurityPreferences(
     val trackerBlockEnabled: Boolean = true,
     val malwareBlockEnabled: Boolean = true,
     val splitTunnelMode: SplitTunnelMode = SplitTunnelMode.EXCLUDE_SELECTED,
-    val dnsProvider: DnsProvider = DnsProvider.QUAD9,
+    val dnsProvider: DnsProvider = DnsProvider.ADGUARD,
     val killSwitchAlertEnabled: Boolean = true,
     val ipv6LeakProtection: Boolean = true,
     val hasAcceptedDisclosure: Boolean = false,
     val hasSeededBundledWg: Boolean = false,
     val bundledWgSeedVersion: Int = 0,
+    val filterSeedVersion: Int = 0,
+    val vpnDesiredActive: Boolean = false,
     val autoIpRotationEnabled: Boolean = false,
-    val autoIpRotationIntervalMinutes: Int = 5
+    val autoIpRotationIntervalMinutes: Int = 5,
+    val updateRepo: String = AppUpdateManager.DEFAULT_UPDATE_REPO
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -62,8 +67,11 @@ class UserPreferencesRepository(private val context: Context) {
         val ACCEPTED_DISCLOSURE = booleanPreferencesKey("accepted_disclosure")
         val SEEDED_BUNDLED_WG = booleanPreferencesKey("seeded_bundled_wg_ca34")
         val BUNDLED_WG_SEED_VERSION = intPreferencesKey("bundled_wg_seed_version")
+        val FILTER_SEED_VERSION = intPreferencesKey("filter_seed_version")
+        val VPN_DESIRED_ACTIVE = booleanPreferencesKey("vpn_desired_active")
         val AUTO_IP_ROTATION_ENABLED = booleanPreferencesKey("auto_ip_rotation_enabled")
         val AUTO_IP_ROTATION_INTERVAL = intPreferencesKey("auto_ip_rotation_interval_min")
+        val GITHUB_UPDATE_REPO = stringPreferencesKey("github_update_repo")
     }
 
     val preferencesFlow: Flow<UserSecurityPreferences> = context.aegisDataStore.data.map { prefs ->
@@ -81,14 +89,19 @@ class UserPreferencesRepository(private val context: Context) {
             } ?: SplitTunnelMode.EXCLUDE_SELECTED,
             dnsProvider = prefs[Keys.DNS_PROVIDER]?.let {
                 runCatching { DnsProvider.valueOf(it) }.getOrNull()
-            } ?: DnsProvider.QUAD9,
+            } ?: DnsProvider.ADGUARD,
             killSwitchAlertEnabled = prefs[Keys.KILL_SWITCH_ALERT] ?: true,
             ipv6LeakProtection = prefs[Keys.IPV6_PROTECTION] ?: true,
             hasAcceptedDisclosure = prefs[Keys.ACCEPTED_DISCLOSURE] ?: false,
             hasSeededBundledWg = legacySeeded,
             bundledWgSeedVersion = seedVersion,
+            filterSeedVersion = prefs[Keys.FILTER_SEED_VERSION] ?: 0,
+            vpnDesiredActive = prefs[Keys.VPN_DESIRED_ACTIVE] ?: false,
             autoIpRotationEnabled = prefs[Keys.AUTO_IP_ROTATION_ENABLED] ?: false,
-            autoIpRotationIntervalMinutes = validInterval
+            autoIpRotationIntervalMinutes = validInterval,
+            updateRepo = prefs[Keys.GITHUB_UPDATE_REPO]?.let {
+                AppUpdateManager.normalizeRepoSlug(it)
+            } ?: AppUpdateManager.DEFAULT_UPDATE_REPO
         )
     }
 
@@ -142,5 +155,18 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setAutoIpRotationIntervalMinutes(minutes: Int) {
         val valid = if (minutes in listOf(1, 3, 5, 15)) minutes else 5
         context.aegisDataStore.edit { it[Keys.AUTO_IP_ROTATION_INTERVAL] = valid }
+    }
+
+    suspend fun setUpdateRepo(repo: String) {
+        val normalized = AppUpdateManager.normalizeRepoSlug(repo) ?: AppUpdateManager.DEFAULT_UPDATE_REPO
+        context.aegisDataStore.edit { it[Keys.GITHUB_UPDATE_REPO] = normalized }
+    }
+
+    suspend fun setFilterSeedVersion(version: Int) {
+        context.aegisDataStore.edit { it[Keys.FILTER_SEED_VERSION] = version }
+    }
+
+    suspend fun setVpnDesiredActive(desired: Boolean) {
+        context.aegisDataStore.edit { it[Keys.VPN_DESIRED_ACTIVE] = desired }
     }
 }

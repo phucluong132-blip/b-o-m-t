@@ -102,8 +102,22 @@ class SecurityDataRepository(
                     }
                     prefsRepo.setBundledWgSeedVersion(currentSeedVersion)
                 }
+                val currentFilterVersion = 2
                 if (ruleDao.countRules() == 0) {
                     ruleDao.insertAll(DefaultSecuritySeed.defaultFilterRules())
+                    prefsRepo.setFilterSeedVersion(currentFilterVersion)
+                } else if (prefs.filterSeedVersion < currentFilterVersion) {
+                    ruleDao.deleteDomainByCategory("graph.facebook.com", RuleCategory.TRACKER.name)
+                    val existingDomains = ruleDao.observeRules().first()
+                        .map { it.domain.lowercase() }
+                        .toSet()
+                    val missingRules = DefaultSecuritySeed.defaultFilterRules().filter {
+                        !existingDomains.contains(it.domain.lowercase())
+                    }
+                    if (missingRules.isNotEmpty()) {
+                        ruleDao.insertAll(missingRules)
+                    }
+                    prefsRepo.setFilterSeedVersion(currentFilterVersion)
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -229,4 +243,6 @@ class SecurityDataRepository(
     suspend fun setDisclosureAccepted(accepted: Boolean) = prefsRepo.setDisclosureAccepted(accepted)
     suspend fun setAutoIpRotationEnabled(enabled: Boolean) = prefsRepo.setAutoIpRotationEnabled(enabled)
     suspend fun setAutoIpRotationIntervalMinutes(minutes: Int) = prefsRepo.setAutoIpRotationIntervalMinutes(minutes)
+    suspend fun setUpdateRepo(repo: String) = prefsRepo.setUpdateRepo(repo)
+    suspend fun setVpnDesiredActive(desired: Boolean) = prefsRepo.setVpnDesiredActive(desired)
 }

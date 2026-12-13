@@ -2,10 +2,13 @@ package com.example
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -35,6 +38,8 @@ import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -46,12 +51,16 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +73,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -78,8 +91,11 @@ import com.example.ui.strings.LocalAppStrings
 import com.example.ui.strings.stringsFor
 import com.example.ui.theme.AegisGuardTheme
 import com.example.ui.viewmodel.AegisViewModel
+import com.example.update.ApkInstallLaunchResult
+import com.example.update.AppUpdateStatus
 import com.example.vpn.VpnConnectionState
 import kotlinx.coroutines.launch
+import java.io.File
 
 private const val ROUTE_SHIELD = "shield"
 private const val ROUTE_SERVERS = "servers"
@@ -121,8 +137,9 @@ fun AegisRootApp(viewModel: AegisViewModel) {
     val filterRules by viewModel.filterRules.collectAsStateWithLifecycle()
     val threatLogs by viewModel.threatLogs.collectAsStateWithLifecycle()
     val totalBlockedEver by viewModel.totalBlockedEver.collectAsStateWithLifecycle()
-    val publicIp by viewModel.publicIp.collectAsStateWithLifecycle()
+    val publicIpInfo by viewModel.publicIpInfo.collectAsStateWithLifecycle()
     val isFetchingIp by viewModel.isFetchingIp.collectAsStateWithLifecycle()
+    val isIgnoringBatteryOptimizations by viewModel.isIgnoringBatteryOptimizations.collectAsStateWithLifecycle()
     val filteredApps by viewModel.filteredApps.collectAsStateWithLifecycle()
     val appSearchQuery by viewModel.appSearchQuery.collectAsStateWithLifecycle()
     val selectedSplitCount by viewModel.selectedSplitCount.collectAsStateWithLifecycle()
@@ -131,11 +148,100 @@ fun AegisRootApp(viewModel: AegisViewModel) {
     val isPinging by viewModel.isPingingServers.collectAsStateWithLifecycle()
     val rotationCountdownSeconds by viewModel.rotationCountdownSeconds.collectAsStateWithLifecycle()
     val nextRotationServer by viewModel.nextRotationServer.collectAsStateWithLifecycle()
+    val appUpdateStatus by viewModel.appUpdateStatus.collectAsStateWithLifecycle()
+    val pendingInstallApk by viewModel.pendingInstallApk.collectAsStateWithLifecycle()
     val wireGuardPoolCount = remember(servers) {
         servers.count { !it.isLocalDnsOnly && it.rawConfig.isNotBlank() }
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshBatteryOptimizationStatus()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val batteryOptLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.refreshBatteryOptimizationStatus()
+    }
+
+    val requestIgnoreBatteryOptimization: () -> Unit = {
+        val packageUri = "package:${context.packageName}".toUri()
+        val directIntent = if (!isIgnoringBatteryOptimizations && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)
+        }
+        val launched = runCatching { batteryOptLauncher.launch(directIntent) }.isSuccess
+        if (!launched) {
+            val fallback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)
+            }
+            runCatching { batteryOptLauncher.launch(fallback) }
+        }
+    }
+
     val strings = stringsFor(preferences.language)
+    val appUpdateManager = remember(context) {
+        (context.applicationContext as AegisApplication).appUpdateManager
+    }
+    var awaitingInstallPermissionFile by remember { mutableStateOf<File?>(null) }
+
+    val unknownSourcesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        val queuedFile = awaitingInstallPermissionFile
+        awaitingInstallPermissionFile = null
+        if (queuedFile != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val granted = runCatching {
+                context.packageManager.canRequestPackageInstalls()
+            }.getOrDefault(false)
+            if (granted) {
+                when (val launchRes = appUpdateManager.launchApkInstaller(context, queuedFile)) {
+                    is ApkInstallLaunchResult.Failed -> {
+                        scope.launch { snackbarHostState.showSnackbar(launchRes.reason) }
+                    }
+                    else -> Unit
+                }
+            } else {
+                scope.launch { snackbarHostState.showSnackbar(strings.appUpdateUnknownSourcesHint) }
+            }
+        }
+    }
+
+    LaunchedEffect(pendingInstallApk) {
+        val apkFile = pendingInstallApk ?: return@LaunchedEffect
+        viewModel.consumePendingInstallApk()
+        when (val result = appUpdateManager.launchApkInstaller(context, apkFile)) {
+            ApkInstallLaunchResult.Launched -> Unit
+            is ApkInstallLaunchResult.NeedsInstallPermission -> {
+                awaitingInstallPermissionFile = result.apkFile
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val settingsIntent = Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:${context.packageName}")
+                    )
+                    runCatching { unknownSourcesLauncher.launch(settingsIntent) }
+                        .onFailure {
+                            scope.launch { snackbarHostState.showSnackbar(strings.appUpdateUnknownSourcesHint) }
+                        }
+                }
+            }
+            is ApkInstallLaunchResult.Failed -> {
+                snackbarHostState.showSnackbar(result.reason)
+            }
+        }
+    }
 
     val notificationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -245,6 +351,24 @@ fun AegisRootApp(viewModel: AegisViewModel) {
             }
         }
 
+        val hasPendingUpdate = appUpdateStatus is AppUpdateStatus.UpdateAvailable ||
+            appUpdateStatus is AppUpdateStatus.ReadyToInstall
+        var notifiedTag by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(appUpdateStatus) {
+            val available = appUpdateStatus as? AppUpdateStatus.UpdateAvailable ?: return@LaunchedEffect
+            if (notifiedTag != available.release.tagName && currentRoute != ROUTE_SECURITY) {
+                notifiedTag = available.release.tagName
+                val res = snackbarHostState.showSnackbar(
+                    message = "${strings.appUpdateAvailableTitle}: ${available.release.tagName}",
+                    actionLabel = strings.navSecurity,
+                    duration = SnackbarDuration.Long
+                )
+                if (res == SnackbarResult.ActionPerformed) {
+                    navigateTo(ROUTE_SECURITY)
+                }
+            }
+        }
+
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val isWideScreen = maxWidth >= 600.dp
 
@@ -265,10 +389,19 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                     selected = selected,
                                     onClick = { navigateTo(item.route) },
                                     icon = {
-                                        Icon(
-                                            imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                            contentDescription = item.label
-                                        )
+                                        if (item.route == ROUTE_SECURITY && hasPendingUpdate) {
+                                            BadgedBox(badge = { Badge() }) {
+                                                Icon(
+                                                    imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                                    contentDescription = item.label
+                                                )
+                                            }
+                                        } else {
+                                            Icon(
+                                                imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                                contentDescription = item.label
+                                            )
+                                        }
                                     },
                                     label = { Text(item.label) },
                                     modifier = Modifier.testTag(item.testTag),
@@ -300,10 +433,19 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                     selected = selected,
                                     onClick = { navigateTo(item.route) },
                                     icon = {
-                                        Icon(
-                                            imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                            contentDescription = item.label
-                                        )
+                                        if (item.route == ROUTE_SECURITY && hasPendingUpdate) {
+                                            BadgedBox(badge = { Badge() }) {
+                                                Icon(
+                                                    imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                                    contentDescription = item.label
+                                                )
+                                            }
+                                        } else {
+                                            Icon(
+                                                imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                                contentDescription = item.label
+                                            )
+                                        }
                                     },
                                     label = { Text(item.label) },
                                     modifier = Modifier.testTag(item.testTag),
@@ -331,7 +473,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 vpnState = vpnState,
                                 preferences = preferences,
                                 selectedServer = selectedServer,
-                                publicIp = publicIp,
+                                publicIpInfo = publicIpInfo,
                                 isFetchingIp = isFetchingIp,
                                 customRules = filterRules,
                                 threatLogs = threatLogs,
@@ -340,8 +482,17 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 wireGuardPoolCount = wireGuardPoolCount,
                                 nextRotationServer = nextRotationServer,
                                 onToggleVpn = requestToggleVpn,
-                                onRefreshIp = viewModel::refreshPublicIp,
+                                onRefreshIp = { viewModel.refreshPublicIp() },
                                 onOpenServers = { navigateTo(ROUTE_SERVERS) },
+                                onQuickSwitchToWireGuard = {
+                                    viewModel.switchToWireGuardAndConnect {
+                                        if (wireGuardPoolCount == 0) {
+                                            navigateTo(ROUTE_SERVERS)
+                                        } else {
+                                            requestToggleVpn()
+                                        }
+                                    }
+                                },
                                 onToggleAutoRotate = viewModel::setAutoIpRotationEnabled,
                                 onSelectRotateInterval = viewModel::setAutoIpRotationInterval,
                                 onRotateIpNow = requestRotateIpNow,
@@ -397,11 +548,18 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 preferences = preferences,
                                 auditReport = auditReport,
                                 isAuditing = isAuditing,
+                                appUpdateStatus = appUpdateStatus,
+                                isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
                                 onRunAudit = viewModel::runNetworkAudit,
                                 onSelectLanguage = viewModel::setLanguage,
                                 onSelectDnsProvider = viewModel::setDnsProvider,
                                 onToggleKillSwitchAlert = viewModel::setKillSwitchAlert,
-                                onToggleIpv6Protection = viewModel::setIpv6Protection
+                                onToggleIpv6Protection = viewModel::setIpv6Protection,
+                                onRequestIgnoreBatteryOptimization = requestIgnoreBatteryOptimization,
+                                onSaveUpdateRepo = viewModel::saveUpdateRepoAndCheck,
+                                onCheckForUpdates = viewModel::checkForAppUpdate,
+                                onDownloadAndInstallUpdate = viewModel::downloadAndInstallUpdate,
+                                onInstallDownloadedApk = viewModel::requestInstallCachedApk
                             )
                         }
                     }

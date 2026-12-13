@@ -272,4 +272,66 @@ class VpnEngineUnitTest {
         assertEquals(0.toByte(), responseIpPacket[18])
         assertEquals(2.toByte(), responseIpPacket[19])
     }
+
+    @Test
+    fun wireGuardTunnel_overridesDnsWithAdGuardWhenFilteringEnabled() {
+        val protonConf = """
+            [Interface]
+            PrivateKey = EKdPVahuL1VGrVZ9v9UsP9pBtO0w2r79ds5VdXxavnc=
+            Address = 10.2.0.2/32, 2a07:b944::2:2/128
+            DNS = 10.2.0.1, 2a07:b944::2:1
+
+            [Peer]
+            PublicKey = iKGECV5NZgXQ8mDSvupfeStGXBHDiO8VOOLs5U7KpGc=
+            AllowedIPs = 0.0.0.0/0, ::/0
+            Endpoint = 195.242.214.210:51820
+        """.trimIndent()
+
+        val adDns = com.example.vpn.WireGuardTunnelManager.resolveAdBlockDns(
+            adBlockEnabled = true,
+            trackerBlockEnabled = true,
+            malwareBlockEnabled = true,
+            preferredDnsProvider = com.example.data.preferences.DnsProvider.ADGUARD
+        )
+        assertEquals("94.140.14.14, 94.140.15.15", adDns)
+
+        val routed = com.example.vpn.WireGuardTunnelManager.buildRoutedConfigText(
+            rawConfig = protonConf,
+            splitMode = com.example.data.preferences.SplitTunnelMode.EXCLUDE_SELECTED,
+            splitPackages = emptyList(),
+            appPackageName = "com.aistudio.aegisguard.vxkptm",
+            adBlockDnsServers = adDns
+        )
+        assertTrue(routed.contains("DNS = 94.140.14.14, 94.140.15.15"))
+        assertFalse(routed.contains("10.2.0.1"))
+
+        val official = com.wireguard.config.Config.parse(
+            java.io.ByteArrayInputStream(routed.toByteArray(Charsets.UTF_8))
+        )
+        val dnsHostStrings = official.`interface`.dnsServers.map { it.hostAddress }
+        assertTrue(dnsHostStrings.contains("94.140.14.14"))
+        assertTrue(dnsHostStrings.contains("94.140.15.15"))
+        assertFalse(dnsHostStrings.contains("10.2.0.1"))
+    }
+
+    @Test
+    fun defaultSecuritySeed_containsExpandedVietnamAndGlobalBlocklist() {
+        val rules = com.example.data.local.DefaultSecuritySeed.defaultFilterRules()
+        assertTrue("Expected at least 180 default rules, got ${rules.size}", rules.size >= 180)
+        val domains = rules.map { it.domain }.toSet()
+        assertTrue(domains.contains("admicro.vn"))
+        assertTrue(domains.contains("eclick.vn"))
+        assertTrue(domains.contains("vietcombank-xacthuc.xyz"))
+        assertTrue(domains.contains("doubleclick.net"))
+        assertFalse("Should not break Facebook core graph API", domains.contains("graph.facebook.com"))
+    }
+
+    @Test
+    fun networkAuditEngine_validatesIpLiteralsSafely() {
+        assertTrue(com.example.vpn.NetworkAuditEngine.isValidIpLiteral("195.242.214.210"))
+        assertTrue(com.example.vpn.NetworkAuditEngine.isValidIpLiteral("2606:4700:4700::1111"))
+        assertFalse(com.example.vpn.NetworkAuditEngine.isValidIpLiteral("<html>error</html>"))
+        assertFalse(com.example.vpn.NetworkAuditEngine.isValidIpLiteral("999.1.1.1"))
+        assertFalse(com.example.vpn.NetworkAuditEngine.isValidIpLiteral(""))
+    }
 }

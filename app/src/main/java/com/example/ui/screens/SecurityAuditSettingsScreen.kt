@@ -19,12 +19,16 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PublicOff
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Language
@@ -35,18 +39,29 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.data.preferences.AppLanguage
 import com.example.data.preferences.DnsProvider
 import com.example.data.preferences.UserSecurityPreferences
@@ -55,20 +70,30 @@ import com.example.ui.theme.CyberAmber
 import com.example.ui.theme.CyberEmerald
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.update.AppReleaseInfo
+import com.example.update.AppUpdateStatus
 import com.example.vpn.AuditCheckItem
 import com.example.vpn.AuditSeverity
 import com.example.vpn.NetworkAuditReport
+import java.util.Locale
 
 @Composable
 fun SecurityAuditSettingsScreen(
     preferences: UserSecurityPreferences,
     auditReport: NetworkAuditReport?,
     isAuditing: Boolean,
+    appUpdateStatus: AppUpdateStatus,
+    isIgnoringBatteryOptimizations: Boolean,
     onRunAudit: () -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
     onSelectDnsProvider: (DnsProvider) -> Unit,
     onToggleKillSwitchAlert: (Boolean) -> Unit,
     onToggleIpv6Protection: (Boolean) -> Unit,
+    onRequestIgnoreBatteryOptimization: () -> Unit,
+    onSaveUpdateRepo: (String) -> Unit,
+    onCheckForUpdates: (String) -> Unit,
+    onDownloadAndInstallUpdate: (AppReleaseInfo) -> Unit,
+    onInstallDownloadedApk: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -355,6 +380,26 @@ fun SecurityAuditSettingsScreen(
                 }
             }
 
+            // Xiaomi HyperOS / Battery Optimization Keep-Alive Card
+            item {
+                BatteryOptimizationCard(
+                    isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
+                    onRequestIgnoreBatteryOptimization = onRequestIgnoreBatteryOptimization
+                )
+            }
+
+            // In-App GitHub Release Self-Updater
+            item {
+                AppUpdateSectionCard(
+                    configuredRepo = preferences.updateRepo,
+                    updateStatus = appUpdateStatus,
+                    onSaveRepo = onSaveUpdateRepo,
+                    onCheckForUpdates = onCheckForUpdates,
+                    onUpdateNow = onDownloadAndInstallUpdate,
+                    onInstallNow = onInstallDownloadedApk
+                )
+            }
+
             item {
                 Text(
                     text = strings.notificationInfoNote,
@@ -365,6 +410,416 @@ fun SecurityAuditSettingsScreen(
             }
 
             item { Spacer(modifier = Modifier.height(12.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun BatteryOptimizationCard(
+    isIgnoringBatteryOptimizations: Boolean,
+    onRequestIgnoreBatteryOptimization: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val accent = if (isIgnoringBatteryOptimizations) CyberEmerald else CyberAmber
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier.testTag("battery_optimization_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.BatteryChargingFull,
+                        contentDescription = strings.batteryOptTitle,
+                        tint = accent
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = strings.batteryOptTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = accent.copy(alpha = 0.14f)
+                ) {
+                    Text(
+                        text = if (isIgnoringBatteryOptimizations) strings.batteryOptGrantedBadge else strings.batteryOptNeedsBadge,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = accent,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = strings.batteryOptDesc,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (isIgnoringBatteryOptimizations) {
+                OutlinedButton(
+                    onClick = onRequestIgnoreBatteryOptimization,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ignore_battery_optimization_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = null,
+                        tint = CyberEmerald,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(strings.batteryOptSettingsButton)
+                }
+            } else {
+                Button(
+                    onClick = onRequestIgnoreBatteryOptimization,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CyberAmber,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ignore_battery_optimization_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.BatteryChargingFull,
+                        contentDescription = strings.batteryOptButton,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(strings.batteryOptButton)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppUpdateSectionCard(
+    configuredRepo: String,
+    updateStatus: AppUpdateStatus,
+    onSaveRepo: (String) -> Unit,
+    onCheckForUpdates: (String) -> Unit,
+    onUpdateNow: (AppReleaseInfo) -> Unit,
+    onInstallNow: (String) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    var repoText by remember(configuredRepo) { mutableStateOf(configuredRepo) }
+    LaunchedEffect(configuredRepo) {
+        repoText = configuredRepo
+    }
+    val hasRepoChanges = repoText.trim() != configuredRepo
+    val isChecking = updateStatus is AppUpdateStatus.Checking
+    val isDownloading = updateStatus is AppUpdateStatus.Downloading
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (updateStatus is AppUpdateStatus.UpdateAvailable || updateStatus is AppUpdateStatus.ReadyToInstall) {
+                CyberEmerald.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.outline
+            }
+        ),
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier.testTag("app_update_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.SystemUpdate,
+                        contentDescription = strings.appUpdateTitle,
+                        tint = ElectricCyan
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = strings.appUpdateTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "${strings.appUpdateCurrentVersionLabel}: v${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = ElectricCyan.copy(alpha = 0.14f)
+                ) {
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = ElectricCyan,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = repoText,
+                onValueChange = { repoText = it },
+                label = { Text(strings.appUpdateRepoLabel) },
+                placeholder = { Text(strings.appUpdateRepoHint) },
+                singleLine = true,
+                enabled = !isDownloading,
+                trailingIcon = {
+                    if (hasRepoChanges) {
+                        TextButton(onClick = { onSaveRepo(repoText) }) {
+                            Text(strings.appUpdateSaveRepoAction)
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("update_repo_input")
+            )
+
+            when (updateStatus) {
+                AppUpdateStatus.Idle -> Unit
+                AppUpdateStatus.Checking -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = ElectricCyan
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = strings.appUpdateCheckingProgress,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                is AppUpdateStatus.UpToDate -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(CyberEmerald.copy(alpha = 0.12f))
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            tint = CyberEmerald,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "${strings.appUpdateUpToDate} (v${updateStatus.currentVersion})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CyberEmerald
+                        )
+                    }
+                }
+                is AppUpdateStatus.UpdateAvailable -> {
+                    val release = updateStatus.release
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CyberEmerald.copy(alpha = 0.12f))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${strings.appUpdateAvailableTitle}: ${release.tagName}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = CyberEmerald
+                            )
+                            if (release.apkSizeBytes > 0L) {
+                                Text(
+                                    text = String.format(
+                                        Locale.US,
+                                        "%.1f MB",
+                                        release.apkSizeBytes / (1024.0 * 1024.0)
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (release.releaseNotes.isNotBlank()) {
+                            Text(
+                                text = release.releaseNotes,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Button(
+                            onClick = { onUpdateNow(release) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CyberEmerald,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("update_now_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CloudDownload,
+                                contentDescription = strings.appUpdateNowButton,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(strings.appUpdateNowButton)
+                        }
+                    }
+                }
+                is AppUpdateStatus.Downloading -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = String.format(
+                                Locale.getDefault(),
+                                strings.appUpdateDownloadingFormat,
+                                updateStatus.progressPercent
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ElectricCyan
+                        )
+                        LinearProgressIndicator(
+                            progress = { (updateStatus.progressPercent / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = ElectricCyan
+                        )
+                    }
+                }
+                is AppUpdateStatus.ReadyToInstall -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CyberEmerald.copy(alpha = 0.14f))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "${strings.appUpdateReadyToInstall}: ${updateStatus.release.apkName}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CyberEmerald
+                        )
+                        Button(
+                            onClick = { onInstallNow(updateStatus.apkFilePath) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CyberEmerald,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("install_apk_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.SystemUpdate,
+                                contentDescription = strings.appUpdateInstallNowButton,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(strings.appUpdateInstallNowButton)
+                        }
+                    }
+                }
+                is AppUpdateStatus.Error -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(CyberAmber.copy(alpha = 0.14f))
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.WarningAmber,
+                            contentDescription = null,
+                            tint = CyberAmber,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = updateStatus.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CyberAmber
+                        )
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = { onCheckForUpdates(repoText) },
+                enabled = !isChecking && !isDownloading,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("check_update_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Refresh,
+                    contentDescription = strings.appUpdateCheckButton,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(strings.appUpdateCheckButton)
+            }
         }
     }
 }

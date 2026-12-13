@@ -1,5 +1,6 @@
 package com.example.vpn
 
+import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -9,6 +10,7 @@ import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import android.util.Log
 import com.example.AegisApplication
@@ -46,6 +48,7 @@ class AegisVpnService : VpnService() {
     companion object {
         const val ACTION_CONNECT = "com.example.vpn.ACTION_CONNECT"
         const val ACTION_DISCONNECT = "com.example.vpn.ACTION_DISCONNECT"
+        const val ACTION_USER_DISCONNECT = "com.example.vpn.ACTION_USER_DISCONNECT"
         const val ACTION_RELOAD_RULES = "com.example.vpn.ACTION_RELOAD_RULES"
 
         private const val CHANNEL_ID = "aegis_vpn_channel"
@@ -92,6 +95,14 @@ class AegisVpnService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            ACTION_USER_DISCONNECT -> {
+                val app = application as? AegisApplication
+                serviceScope.launch {
+                    runCatching { app?.repository?.setVpnDesiredActive(false) }
+                }
+                stopVpnTunnel()
+                return START_NOT_STICKY
+            }
             ACTION_DISCONNECT -> {
                 stopVpnTunnel()
                 return START_NOT_STICKY
@@ -103,6 +114,11 @@ class AegisVpnService : VpnService() {
                 return START_STICKY
             }
             else -> {
+                if (prepare(this) != null) {
+                    isRunning = false
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 if (startForegroundWithNotification()) {
                     isRunning = true
                     startVpnTunnel()
@@ -129,7 +145,7 @@ class AegisVpnService : VpnService() {
             val disconnectIntent = PendingIntent.getService(
                 this,
                 1,
-                Intent(this, AegisVpnService::class.java).apply { action = ACTION_DISCONNECT },
+                Intent(this, AegisVpnService::class.java).apply { action = ACTION_USER_DISCONNECT },
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
             val state = app.vpnStateHolder.state.value
@@ -392,11 +408,35 @@ class AegisVpnService : VpnService() {
         }
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (isRunning) {
+            runCatching {
+                val restoreIntent = Intent(applicationContext, BootRestoreReceiver::class.java).apply {
+                    action = BootRestoreReceiver.ACTION_RESTORE_VPN
+                }
+                val pending = PendingIntent.getBroadcast(
+                    applicationContext,
+                    1099,
+                    restoreIntent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+                val alarmManager = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                alarmManager?.set(
+                    AlarmManager.ELAPSED_REALTIME,
+                    SystemClock.elapsedRealtime() + 1500L,
+                    pending
+                )
+            }
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onRevoke() {
         val app = application as AegisApplication
         serviceScope.launch {
-            val prefs = app.repository.preferencesFlow.first()
-            if (prefs.killSwitchAlertEnabled) {
+            runCatching { app.repository.setVpnDesiredActive(false) }
+            val prefs = runCatching { app.repository.preferencesFlow.first() }.getOrNull()
+            if (prefs?.killSwitchAlertEnabled == true) {
                 showKillSwitchAlert(prefs.language)
             }
         }

@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TrackChanges
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.outlined.BugReport
@@ -105,6 +106,7 @@ import com.example.ui.theme.CyberAmber
 import com.example.ui.theme.CyberEmerald
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.vpn.PublicIpInfo
 import com.example.vpn.VpnConnectionState
 import com.example.vpn.VpnRuntimeState
 import kotlinx.coroutines.delay
@@ -117,7 +119,7 @@ fun ShieldScreen(
     vpnState: VpnRuntimeState,
     preferences: UserSecurityPreferences,
     selectedServer: VpnServerProfile?,
-    publicIp: String,
+    publicIpInfo: PublicIpInfo,
     isFetchingIp: Boolean,
     customRules: List<FilterRuleEntity>,
     threatLogs: List<ThreatLogEntity>,
@@ -128,6 +130,7 @@ fun ShieldScreen(
     onToggleVpn: () -> Unit,
     onRefreshIp: () -> Unit,
     onOpenServers: () -> Unit,
+    onQuickSwitchToWireGuard: () -> Unit,
     onToggleAutoRotate: (Boolean) -> Unit,
     onSelectRotateInterval: (Int) -> Unit,
     onRotateIpNow: () -> Unit,
@@ -256,10 +259,11 @@ fun ShieldScreen(
                 IpAndNodeCard(
                     vpnState = vpnState,
                     selectedServer = selectedServer,
-                    publicIp = publicIp,
+                    publicIpInfo = publicIpInfo,
                     isFetchingIp = isFetchingIp,
                     onRefreshIp = onRefreshIp,
-                    onOpenServers = onOpenServers
+                    onOpenServers = onOpenServers,
+                    onQuickSwitchToWireGuard = onQuickSwitchToWireGuard
                 )
             }
 
@@ -731,10 +735,11 @@ private fun HeroShieldCard(
 private fun IpAndNodeCard(
     vpnState: VpnRuntimeState,
     selectedServer: VpnServerProfile?,
-    publicIp: String,
+    publicIpInfo: PublicIpInfo,
     isFetchingIp: Boolean,
     onRefreshIp: () -> Unit,
-    onOpenServers: () -> Unit
+    onOpenServers: () -> Unit,
+    onQuickSwitchToWireGuard: () -> Unit
 ) {
     val strings = LocalAppStrings.current
     val isConnected = vpnState.connectionState == VpnConnectionState.CONNECTED
@@ -790,7 +795,7 @@ private fun IpAndNodeCard(
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = if (isConnected) {
-                            if (isLocalDns) "DoH Port 53" else "WireGuard TUN"
+                            if (isLocalDns) "DoH Port 53" else "DNS ${vpnState.dnsServer}"
                         } else {
                             "---"
                         },
@@ -832,15 +837,24 @@ private fun IpAndNodeCard(
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
+                    val detectedCountry = when {
+                        publicIpInfo.country.isNotBlank() && publicIpInfo.countryCode.isNotBlank() ->
+                            "${publicIpInfo.country} (${publicIpInfo.countryCode})"
+                        publicIpInfo.country.isNotBlank() -> publicIpInfo.country
+                        publicIpInfo.countryCode.isNotBlank() -> publicIpInfo.countryCode
+                        else -> ""
+                    }
                     val ipCaption = when {
-                        isConnected && isLocalDns -> strings.originalIpKept
-                        isConnected -> strings.hiddenValue
+                        isLocalDns -> strings.originalIpDnsOnlyLabel
+                        isConnected && detectedCountry.isNotBlank() -> detectedCountry
+                        isConnected -> selectedServer?.regionLabel ?: strings.hiddenValue
+                        detectedCountry.isNotBlank() -> detectedCountry
                         else -> "---"
                     }
                     Text(
                         text = when {
                             isFetchingIp -> strings.detectingIp
-                            publicIp.isNotBlank() -> publicIp
+                            publicIpInfo.ip.isNotBlank() -> publicIpInfo.ip
                             else -> "---"
                         },
                         style = MaterialTheme.typography.titleSmall.copy(
@@ -856,7 +870,11 @@ private fun IpAndNodeCard(
                     Text(
                         text = ipCaption,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isConnected && !isLocalDns && detectedCountry.isNotBlank()) {
+                            ElectricCyan
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -924,6 +942,31 @@ private fun IpAndNodeCard(
                     contentDescription = strings.navServers,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            if (isLocalDns) {
+                OutlinedButton(
+                    onClick = onQuickSwitchToWireGuard,
+                    border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.65f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = ElectricCyan
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("quick_switch_wireguard_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.SwapHoriz,
+                        contentDescription = strings.quickSwitchToWireGuardButton,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = strings.quickSwitchToWireGuardButton,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }

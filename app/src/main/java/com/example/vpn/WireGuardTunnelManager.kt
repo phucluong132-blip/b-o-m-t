@@ -52,6 +52,7 @@ class WireGuardTunnelManager(
         profile: VpnServerProfile,
         splitMode: SplitTunnelMode,
         splitPackages: List<String>,
+        adBlockDnsServers: String? = null,
         isRotation: Boolean = false,
         onConnected: () -> Unit
     ) = withContext(Dispatchers.IO) {
@@ -89,7 +90,8 @@ class WireGuardTunnelManager(
                     rawConfig = profile.rawConfig,
                     splitMode = splitMode,
                     splitPackages = splitPackages,
-                    appPackageName = context.packageName
+                    appPackageName = context.packageName,
+                    adBlockDnsServers = adBlockDnsServers
                 )
                 val wgConfig = Config.parse(
                     ByteArrayInputStream(preparedRaw.toByteArray(StandardCharsets.UTF_8))
@@ -110,7 +112,9 @@ class WireGuardTunnelManager(
                 // on non-official package IDs, then continues establishing the TUN tunnel normally.
                 backend.setState(tunnel, Tunnel.State.UP, wgConfig)
                 activeTunnel = tunnel
-                stateHolder.setConnected(profile.dnsServer.ifBlank { "1.1.1.1" })
+                val activeDnsDisplay = adBlockDnsServers?.takeIf { it.isNotBlank() }
+                    ?: profile.dnsServer.ifBlank { "1.1.1.1" }
+                stateHolder.setConnected(activeDnsDisplay)
                 startStatsPolling(tunnel)
                 onConnected()
             } catch (ce: CancellationException) {
@@ -192,32 +196,59 @@ class WireGuardTunnelManager(
     }
 
     companion object {
+        const val ADGUARD_FILTER_DNS = "94.140.14.14, 94.140.15.15"
+        const val MULLVAD_ADBLOCK_DNS = "194.242.2.4, 94.140.14.14"
+
+        fun resolveAdBlockDns(
+            adBlockEnabled: Boolean,
+            trackerBlockEnabled: Boolean,
+            malwareBlockEnabled: Boolean,
+            preferredDnsProvider: com.example.data.preferences.DnsProvider
+        ): String? {
+            if (!adBlockEnabled && !trackerBlockEnabled && !malwareBlockEnabled) return null
+            return if (preferredDnsProvider == com.example.data.preferences.DnsProvider.MULLVAD) {
+                MULLVAD_ADBLOCK_DNS
+            } else {
+                ADGUARD_FILTER_DNS
+            }
+        }
+
         /**
-         * Ensures full traffic routing (0.0.0.0/0) through the WireGuard peer and applies
-         * any Split Tunneling application filters configured in the Apps tab.
+         * Ensures full traffic routing (0.0.0.0/0) through the WireGuard peer, injects
+         * ad/malware-filtering DNS when protection shields are enabled, and applies
+         * Split Tunneling application filters configured in the Apps tab.
          */
         internal fun buildRoutedConfigText(
             rawConfig: String,
             splitMode: SplitTunnelMode,
             splitPackages: List<String>,
-            appPackageName: String
+            appPackageName: String,
+            adBlockDnsServers: String? = null
         ): String {
             val outputLines = mutableListOf<String>()
             var currentSection = ""
             var hasAllowedIpsInPeer = false
+            var injectedInterfaceDns = false
+            val overrideDns = adBlockDnsServers?.trim()?.takeIf { it.isNotBlank() }
 
             val splitFiltered = splitPackages.filter { it != appPackageName }.distinct()
 
             for (rawLine in rawConfig.lines()) {
                 val trimmed = rawLine.trim()
                 if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-                    if (currentSection == "interface" && splitFiltered.isNotEmpty()) {
-                        val key = if (splitMode == SplitTunnelMode.EXCLUDE_SELECTED) {
-                            "ExcludedApplications"
-                        } else {
-                            "IncludedApplications"
+                    if (currentSection == "interface") {
+                        if (overrideDns != null && !injectedInterfaceDns) {
+                            outputLines.add("DNS = $overrideDns")
+                            injectedInterfaceDns = true
                         }
-                        outputLines.add("$key = ${splitFiltered.joinToString(", ")}")
+                        if (splitFiltered.isNotEmpty()) {
+                            val key = if (splitMode == SplitTunnelMode.EXCLUDE_SELECTED) {
+                                "ExcludedApplications"
+                            } else {
+                                "IncludedApplications"
+                            }
+                            outputLines.add("$key = ${splitFiltered.joinToString(", ")}")
+                        }
                     }
                     if (currentSection == "peer" && !hasAllowedIpsInPeer) {
                         outputLines.add("AllowedIPs = 0.0.0.0/0, ::/0")
@@ -236,6 +267,13 @@ class WireGuardTunnelManager(
                 ) {
                     continue
                 }
+                if (currentSection == "interface" && lowerKey == "dns" && overrideDns != null) {
+                    if (!injectedInterfaceDns) {
+                        outputLines.add("DNS = $overrideDns")
+                        injectedInterfaceDns = true
+                    }
+                    continue
+                }
                 if (currentSection == "peer" && lowerKey == "allowedips") {
                     hasAllowedIpsInPeer = true
                     val existingVal = trimmed.substringAfter('=', "").trim()
@@ -250,13 +288,18 @@ class WireGuardTunnelManager(
                 outputLines.add(rawLine)
             }
 
-            if (currentSection == "interface" && splitFiltered.isNotEmpty()) {
-                val key = if (splitMode == SplitTunnelMode.EXCLUDE_SELECTED) {
-                    "ExcludedApplications"
-                } else {
-                    "IncludedApplications"
+            if (currentSection == "interface") {
+                if (overrideDns != null && !injectedInterfaceDns) {
+                    outputLines.add("DNS = $overrideDns")
                 }
-                outputLines.add("$key = ${splitFiltered.joinToString(", ")}")
+                if (splitFiltered.isNotEmpty()) {
+                    val key = if (splitMode == SplitTunnelMode.EXCLUDE_SELECTED) {
+                        "ExcludedApplications"
+                    } else {
+                        "IncludedApplications"
+                    }
+                    outputLines.add("$key = ${splitFiltered.joinToString(", ")}")
+                }
             }
             if (currentSection == "peer" && !hasAllowedIpsInPeer) {
                 outputLines.add("AllowedIPs = 0.0.0.0/0, ::/0")

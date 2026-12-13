@@ -68,6 +68,9 @@ interface FilterRuleDao {
 
     @Query("DELETE FROM filter_rules WHERE id = :id")
     suspend fun deleteRule(id: Long)
+
+    @Query("DELETE FROM filter_rules WHERE domain = :domain AND category = :category")
+    suspend fun deleteDomainByCategory(domain: String, category: String)
 }
 
 @Dao

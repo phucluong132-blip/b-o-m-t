@@ -16,8 +16,10 @@ android {
     applicationId = "com.aistudio.aegisguard.vxkptm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    val propVersionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 1
+    val propVersionName = (project.findProperty("versionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.0"
+    versionCode = propVersionCode
+    versionName = propVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

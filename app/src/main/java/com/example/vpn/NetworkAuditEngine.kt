@@ -2,19 +2,31 @@ package com.example.vpn
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.CacheControl
+import okhttp3.ConnectionPool
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.net.Inet6Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.Locale
 import java.util.concurrent.TimeUnit
+
+data class PublicIpInfo(
+    val ip: String,
+    val country: String = "",
+    val countryCode: String = ""
+)
 
 enum class AuditSeverity {
     SECURE,
@@ -42,29 +54,177 @@ data class NetworkAuditReport(
 
 class NetworkAuditEngine(private val context: Context) {
 
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
-        .build()
-
-    suspend fun fetchPublicIpQuick(): String = withContext(Dispatchers.IO) {
-        val endpoints = listOf(
-            "https://api.ipify.org?format=json",
-            "https://api64.ipify.org?format=json"
-        )
-        for (url in endpoints) {
-            val result = runCatching {
-                val request = Request.Builder().url(url).get().build()
-                httpClient.newCall(request).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        val body = resp.body?.string().orEmpty()
-                        JSONObject(body).optString("ip", "")
-                    } else ""
+    private fun buildFreshProbeClient(vpnNetwork: Network?): OkHttpClient {
+        return OkHttpClient.Builder()
+            .connectionPool(ConnectionPool(0, 1, TimeUnit.MILLISECONDS))
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .apply {
+                if (vpnNetwork != null) {
+                    socketFactory(vpnNetwork.socketFactory)
+                    dns(object : Dns {
+                        override fun lookup(hostname: String): List<InetAddress> {
+                            return vpnNetwork.getAllByName(hostname).toList()
+                        }
+                    })
                 }
-            }.getOrDefault("")
-            if (result.isNotBlank()) return@withContext result
+            }
+            .build()
+    }
+
+    private fun findActiveVpnNetwork(): Network? {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return null
+        val active = cm.activeNetwork
+        if (active != null && cm.getNetworkCapabilities(active)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) {
+            return active
         }
-        "Unavailable"
+        return findVpnNetworkLegacyScan(cm)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun findVpnNetworkLegacyScan(cm: ConnectivityManager): Network? {
+        return runCatching {
+            cm.allNetworks.firstOrNull { net ->
+                cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+            }
+        }.getOrNull()
+    }
+
+    suspend fun fetchPublicIpQuick(preferVpnNetwork: Boolean = false): String =
+        fetchPublicIpInfo(preferVpnNetwork = preferVpnNetwork).ip
+
+    suspend fun fetchPublicIpInfo(preferVpnNetwork: Boolean = false): PublicIpInfo = withContext(Dispatchers.IO) {
+        val vpnNetwork = if (preferVpnNetwork) findActiveVpnNetwork() else null
+        val primaryClient = buildFreshProbeClient(vpnNetwork)
+        val fallbackClient = if (vpnNetwork != null) buildFreshProbeClient(null) else primaryClient
+
+        val ipEndpoints = listOf(
+            "https://api.ipify.org",
+            "https://icanhazip.com",
+            "https://ifconfig.me/ip"
+        )
+
+        var resolvedIp = ""
+        var successfulClient = primaryClient
+
+        for (url in ipEndpoints) {
+            val candidate = queryPlainIp(primaryClient, url)
+            if (candidate.isNotBlank()) {
+                resolvedIp = candidate
+                successfulClient = primaryClient
+                break
+            }
+        }
+
+        if (resolvedIp.isBlank() && vpnNetwork != null) {
+            for (url in ipEndpoints) {
+                val candidate = queryPlainIp(fallbackClient, url)
+                if (candidate.isNotBlank()) {
+                    resolvedIp = candidate
+                    successfulClient = fallbackClient
+                    break
+                }
+            }
+        }
+
+        if (resolvedIp.isBlank()) {
+            return@withContext PublicIpInfo(ip = "Unavailable")
+        }
+
+        val (country, countryCode) = fetchGeoLocationForIp(successfulClient, resolvedIp)
+        PublicIpInfo(ip = resolvedIp, country = country, countryCode = countryCode)
+    }
+
+    private fun queryPlainIp(client: OkHttpClient, url: String): String {
+        return runCatching {
+            val request = Request.Builder()
+                .url(url)
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .header("Connection", "close")
+                .header("User-Agent", "curl/8.4.0")
+                .get()
+                .build()
+            client.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) return@use ""
+                val text = resp.body?.string().orEmpty().trim()
+                if (isValidIpLiteral(text)) text else ""
+            }
+        }.getOrDefault("")
+    }
+
+    private fun fetchGeoLocationForIp(client: OkHttpClient, ip: String): Pair<String, String> {
+        // 1. ipwho.is (HTTPS JSON with full country name & code)
+        runCatching {
+            val request = Request.Builder()
+                .url("https://ipwho.is/$ip")
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .header("Connection", "close")
+                .get()
+                .build()
+            client.newCall(request).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val json = JSONObject(resp.body?.string().orEmpty())
+                    if (json.optBoolean("success", true)) {
+                        val code = json.optString("country_code", "").trim()
+                        val name = json.optString("country", "").trim()
+                        if (name.isNotBlank() || code.isNotBlank()) {
+                            return name.ifBlank { resolveCountryNameFromCode(code) } to code
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. ipinfo.io fallback
+        runCatching {
+            val request = Request.Builder()
+                .url("https://ipinfo.io/$ip/json")
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .header("Connection", "close")
+                .get()
+                .build()
+            client.newCall(request).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val json = JSONObject(resp.body?.string().orEmpty())
+                    val code = json.optString("country", "").trim()
+                    if (code.isNotBlank()) {
+                        return resolveCountryNameFromCode(code) to code
+                    }
+                }
+            }
+        }
+
+        // 3. freeipapi.com fallback
+        runCatching {
+            val request = Request.Builder()
+                .url("https://freeipapi.com/api/json/$ip")
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .header("Connection", "close")
+                .get()
+                .build()
+            client.newCall(request).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val json = JSONObject(resp.body?.string().orEmpty())
+                    val code = json.optString("countryCode", "").trim()
+                    val name = json.optString("countryName", "").trim()
+                    if (name.isNotBlank() || code.isNotBlank()) {
+                        return name.ifBlank { resolveCountryNameFromCode(code) } to code
+                    }
+                }
+            }
+        }
+
+        return "" to ""
+    }
+
+    private fun resolveCountryNameFromCode(countryCode: String): String {
+        if (countryCode.length != 2) return countryCode
+        return runCatching {
+            Locale.Builder().setRegion(countryCode.uppercase(Locale.US)).build()
+                .getDisplayCountry(Locale.getDefault())
+                .ifBlank { countryCode }
+        }.getOrDefault(countryCode)
     }
 
     suspend fun measureTcpLatency(host: String, port: Int): Int = withContext(Dispatchers.IO) {
@@ -81,7 +241,7 @@ class NetworkAuditEngine(private val context: Context) {
         // WireGuard endpoints listen on UDP; probe host reachability if TCP port is closed
         val icmpStart = System.currentTimeMillis()
         val reachable = runCatching {
-            java.net.InetAddress.getByName(host).isReachable(1800)
+            InetAddress.getByName(host).isReachable(1800)
         }.getOrDefault(false)
         if (reachable) (System.currentTimeMillis() - icmpStart).toInt().coerceAtLeast(5) else -1
     }
@@ -102,7 +262,8 @@ class NetworkAuditEngine(private val context: Context) {
         val isValidated = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
 
         val dnsServers = linkProps?.dnsServers?.mapNotNull { it.hostAddress }.orEmpty()
-        val publicIp = fetchPublicIpQuick()
+        val ipInfo = fetchPublicIpInfo(preferVpnNetwork = hasVpnTransport)
+        val publicIp = if (ipInfo.country.isNotBlank()) "${ipInfo.ip} (${ipInfo.country})" else ipInfo.ip
 
         val checks = mutableListOf<AuditCheckItem>()
         var score = 100
@@ -137,8 +298,9 @@ class NetworkAuditEngine(private val context: Context) {
 
         // 2. DNS Leak Inspection
         val dnsJoined = if (dnsServers.isEmpty()) "System default" else dnsServers.joinToString(", ")
+        val protectedDnsIps = setOf("94.140.14.14", "94.140.15.15", "194.242.2.4", "1.1.1.1", "1.0.0.1", "9.9.9.9", "149.112.112.112")
         val usingTunnelDns = dnsServers.any {
-            it.startsWith("10.") || it.startsWith("100.64.") || it.startsWith("fd") || it.startsWith("fc")
+            it.startsWith("10.") || it.startsWith("100.64.") || it.startsWith("fd") || it.startsWith("fc") || protectedDnsIps.contains(it)
         }
         if (hasVpnTransport && (usingTunnelDns || dnsServers.isEmpty())) {
             checks += AuditCheckItem(
@@ -304,5 +466,17 @@ class NetworkAuditEngine(private val context: Context) {
             },
             severity = AuditSeverity.SECURE
         )
+    }
+
+    companion object {
+        private val IPV4_REGEX = Regex("^((25[0-5]|2[0-4]\\d|[01]?\\d\\d?)\\.){3}(25[0-5]|2[0-4]\\d|[01]?\\d\\d?)$")
+        private val IPV6_CHAR_REGEX = Regex("^[0-9a-fA-F:]+$")
+
+        fun isValidIpLiteral(candidate: String): Boolean {
+            val clean = candidate.trim()
+            if (clean.isEmpty() || clean.length > 64) return false
+            if (IPV4_REGEX.matches(clean)) return true
+            return clean.contains(':') && IPV6_CHAR_REGEX.matches(clean)
+        }
     }
 }
