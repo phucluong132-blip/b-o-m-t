@@ -1,70 +1,40 @@
-name: Build and Release Android APK
+name: Build APK & GitHub Release
 
 on:
   push:
-    branches:
-      - main
+    branches: [ main ]
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: write # Bắt buộc để tạo GitHub Release và đính kèm file APK
 
 jobs:
   build-and-release:
-    name: Build APK & Publish GitHub Release
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Checkout code
+        uses: actions/checkout@v6
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
-          distribution: temurin
-          java-version: "17"
-          cache: gradle
-
-      - name: Cache generated debug keystore
-        uses: actions/cache@v4
-        with:
-          path: debug.keystore
-          key: aegisguard-debug-keystore-v1
-
-      - name: Ensure debug keystore
-        env:
-          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
-        run: |
-          if [ -s debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
-          elif [ ! -s debug.keystore ] && [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
-          fi
-          if [ ! -s debug.keystore ]; then
-            echo "debug.keystore not found; generating consistent debug keystore..."
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storetype PKCS12 \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
-          test -s debug.keystore
+          java-version: '17'
+          distribution: 'temurin'
+          cache: 'gradle' # Tích hợp sẵn cache Gradle, có thể bỏ bước actions/cache riêng
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug -PversionCode=${{ github.run_number }} -PversionName=1.0.${{ github.run_number }}
+        run: ./gradlew assembleDebug
 
-      - name: Create GitHub Release with APK
-        uses: softprops/action-gh-release@v2
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: AegisGuard v1.0.${{ github.run_number }}
-          generate_release_notes: true
+          tag_name: ${{ github.ref_name }}
+          name: Release ${{ github.ref_name }}
           files: app/build/outputs/apk/debug/*.apk
+          generate_release_notes: true
