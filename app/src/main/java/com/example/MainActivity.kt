@@ -1,7 +1,9 @@
 package com.example
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.VpnService
@@ -178,17 +180,11 @@ fun AegisRootApp(viewModel: AegisViewModel) {
     }
 
     val requestIgnoreBatteryOptimization: () -> Unit = {
-        val packageUri = "package:${context.packageName}".toUri()
-        val directIntent = if (!isIgnoringBatteryOptimizations) {
-            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri)
-        } else {
-            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-        }
-        val launched = runCatching { batteryOptLauncher.launch(directIntent) }.isSuccess
-        if (!launched) {
-            val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-            runCatching { batteryOptLauncher.launch(fallback) }
-        }
+        launchBatteryOptimizationSettings(
+            context = context,
+            isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
+            launcher = batteryOptLauncher
+        )
     }
 
     val strings = stringsFor(preferences.language)
@@ -729,4 +725,23 @@ private fun PermissionDisclosureDialog(
             }
         }
     )
+}
+
+@SuppressLint("BatteryLife") // Explicitly requested by user to keep AegisGuard VPN persistent on Xiaomi HyperOS
+private fun launchBatteryOptimizationSettings(
+    context: Context,
+    isIgnoringBatteryOptimizations: Boolean,
+    launcher: androidx.activity.result.ActivityResultLauncher<Intent>
+) {
+    val packageUri = "package:${context.packageName}".toUri()
+    val directIntent = if (!isIgnoringBatteryOptimizations) {
+        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri)
+    } else {
+        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+    }
+    val launched = runCatching { launcher.launch(directIntent) }.isSuccess
+    if (!launched) {
+        val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        runCatching { launcher.launch(fallback) }
+    }
 }

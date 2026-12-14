@@ -164,6 +164,7 @@ class AegisApplication : Application() {
                             val outcome = ikev2TunnelManager.connect(profile = profile) {}
                             if (outcome is Ikev2ConnectOutcome.NeedsConsent) {
                                 repository.setVpnDesiredActive(false)
+                                vpnStateHolder.setDisconnected()
                             }
                         }
                         else -> {

@@ -135,13 +135,13 @@ class WireGuardTunnelManager(
         tunnelMutex.withLock {
             val hadPrevious = disconnectInternal()
             if (hadPrevious) {
-                delay(250L)
+                delay(200L)
             }
             stateHolder.setDisconnected()
         }
     }
 
-    private fun disconnectInternal(): Boolean {
+    private suspend fun disconnectInternal(): Boolean {
         statsJob?.cancel()
         statsJob = null
         val current = activeTunnel
@@ -153,6 +153,13 @@ class WireGuardTunnelManager(
                     if (backend.getState(current) != Tunnel.State.DOWN) {
                         backend.setState(current, Tunnel.State.DOWN, null)
                     }
+                }
+                var waitedMs = 0
+                while (waitedMs < 1000) {
+                    val stateNow = runCatching { backend.getState(current) }.getOrDefault(Tunnel.State.DOWN)
+                    if (stateNow == Tunnel.State.DOWN) break
+                    delay(50L)
+                    waitedMs += 50
                 }
             } finally {
                 suppressDownCallback = false

@@ -1,21 +1,37 @@
 package com.example
 
 import android.content.Context
+import android.content.pm.PackageManager
 import androidx.test.core.app.ApplicationProvider
+import com.example.vpn.AegisVpnService
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class ExampleRobolectricTest {
 
-  @Test
-  fun `read string from context`() {
-    val context = ApplicationProvider.getApplicationContext<Context>()
-    val appName = context.getString(R.string.app_name)
-    assertEquals("AegisGuard", appName)
-  }
+    @Test
+    fun appContext_exposesAegisGuardNameAndVpnManifestServices() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals("AegisGuard", context.getString(R.string.app_name))
+
+        val packageInfo = context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_SERVICES or PackageManager.GET_PERMISSIONS
+        )
+        val serviceNames = packageInfo.services?.map { it.name }.orEmpty().toSet()
+        assertTrue(serviceNames.contains(AegisVpnService::class.java.name))
+        assertTrue(serviceNames.contains("com.wireguard.android.backend.GoBackend\$VpnService"))
+        assertTrue(serviceNames.contains("com.tim.openvpn.service.OpenVPNService"))
+
+        val requestedPermissions = packageInfo.requestedPermissions?.toSet().orEmpty()
+        assertTrue(requestedPermissions.contains(android.Manifest.permission.INTERNET))
+        assertTrue(requestedPermissions.contains(android.Manifest.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS))
+        assertTrue(requestedPermissions.contains(android.Manifest.permission.RECEIVE_BOOT_COMPLETED))
+    }
 }

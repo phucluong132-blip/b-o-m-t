@@ -292,6 +292,14 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
                 when (profile.protocol) {
                     VpnProtocol.OPENVPN.name -> {
+                        val hasConsent = runCatching { VpnService.prepare(app) }.getOrNull() == null
+                        if (!hasConsent) {
+                            runCatching { repository.setVpnDesiredActive(false) }
+                            _isFetchingIp.value = false
+                            if (isRotation) stateHolder.setRotatingIp(false)
+                            stateHolder.setError("VPN permission is required before starting OpenVPN.")
+                            return
+                        }
                         val parsed = OpenVpnConfigParser.parse(profile.rawConfig, profile.name).getOrNull()
                         if (parsed?.requiresUserPassPrompt == true && profile.authUsername.isBlank()) {
                             runCatching { repository.setVpnDesiredActive(false) }
@@ -350,6 +358,15 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                     }
 
                     else -> {
+                        val hasConsent = (runCatching { GoBackend.VpnService.prepare(app) }.getOrNull()
+                            ?: runCatching { VpnService.prepare(app) }.getOrNull()) == null
+                        if (!hasConsent) {
+                            runCatching { repository.setVpnDesiredActive(false) }
+                            _isFetchingIp.value = false
+                            if (isRotation) stateHolder.setRotatingIp(false)
+                            stateHolder.setError("VPN permission is required before starting WireGuard.")
+                            return
+                        }
                         _publicIpInfo.value = PublicIpInfo("")
                         _isFetchingIp.value = true
                         stopOtherTunnelsLocked(keepProtocol = VpnProtocol.WIREGUARD.name)
@@ -914,14 +931,18 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleSplitApp(packageName: String, selected: Boolean) {
         viewModelScope.launch {
             runCatching { repository.setSplitAppSelected(packageName, selected) }
-            stateHolder.markSplitTunnelDirty()
+            if (!ikev2Manager.isTunnelRunning) {
+                stateHolder.markSplitTunnelDirty()
+            }
         }
     }
 
     fun setSplitTunnelMode(mode: SplitTunnelMode) {
         viewModelScope.launch {
             runCatching { repository.setSplitTunnelMode(mode) }
-            stateHolder.markSplitTunnelDirty()
+            if (!ikev2Manager.isTunnelRunning) {
+                stateHolder.markSplitTunnelDirty()
+            }
         }
     }
 
@@ -930,15 +951,18 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             _isAuditing.value = true
             try {
                 val isVpn = vpnState.value.connectionState == VpnConnectionState.CONNECTED
+                val isLocalDns = isVpn && !isAnyRemoteTunnelRunning
                 val prefs = preferences.value
                 val report = auditEngine.runFullAudit(
                     vpnActive = isVpn,
                     ipv6ProtectionEnabled = prefs.ipv6LeakProtection,
-                    isVietnamese = prefs.language == AppLanguage.VI
+                    isVietnamese = prefs.language == AppLanguage.VI,
+                    isLocalDnsOnly = isLocalDns
                 )
                 _auditReport.value = report
-                val refreshed = auditEngine.fetchPublicIpInfo(preferVpnNetwork = isVpn && isAnyRemoteTunnelRunning)
-                _publicIpInfo.value = refreshed
+                if (report.publicIpInfo.ip.isNotBlank()) {
+                    _publicIpInfo.value = report.publicIpInfo
+                }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Throwable) {

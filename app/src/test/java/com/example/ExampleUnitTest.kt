@@ -1,16 +1,88 @@
 package com.example
 
-import org.junit.Assert.*
+import com.example.data.preferences.DnsProvider
+import com.example.data.preferences.SplitTunnelMode
+import com.example.update.AppUpdateManager
+import com.example.vpn.WireGuardTunnelManager
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Example local unit test, which will execute on the development machine (host).
- *
- * See [testing documentation](http://d.android.com/tools/testing).
- */
 class ExampleUnitTest {
-  @Test
-  fun addition_isCorrect() {
-    assertEquals(4, 2 + 2)
-  }
+
+    @Test
+    fun resolveAdBlockDns_usesAdGuardOrMullvadAndDisablesOnlyWhenAllShieldsOff() {
+        assertEquals(
+            WireGuardTunnelManager.ADGUARD_FILTER_DNS,
+            WireGuardTunnelManager.resolveAdBlockDns(
+                adBlockEnabled = true,
+                trackerBlockEnabled = false,
+                malwareBlockEnabled = false,
+                preferredDnsProvider = DnsProvider.ADGUARD
+            )
+        )
+        assertEquals(
+            WireGuardTunnelManager.MULLVAD_ADBLOCK_DNS,
+            WireGuardTunnelManager.resolveAdBlockDns(
+                adBlockEnabled = false,
+                trackerBlockEnabled = true,
+                malwareBlockEnabled = false,
+                preferredDnsProvider = DnsProvider.MULLVAD
+            )
+        )
+        assertEquals(
+            WireGuardTunnelManager.ADGUARD_FILTER_DNS,
+            WireGuardTunnelManager.resolveAdBlockDns(
+                adBlockEnabled = false,
+                trackerBlockEnabled = false,
+                malwareBlockEnabled = true,
+                preferredDnsProvider = DnsProvider.CLOUDFLARE
+            )
+        )
+        assertNull(
+            WireGuardTunnelManager.resolveAdBlockDns(
+                adBlockEnabled = false,
+                trackerBlockEnabled = false,
+                malwareBlockEnabled = false,
+                preferredDnsProvider = DnsProvider.ADGUARD
+            )
+        )
+    }
+
+    @Test
+    fun buildRoutedConfigText_handlesIncludeAndExcludeSplitTunnelingModes() {
+        val sampleConf = """
+            [Interface]
+            PrivateKey = cHJpdmF0ZWtleXNhbXBsZTEyMzQ1Njc4OTAxMjM0NTY=
+            Address = 10.2.0.2/32
+            DNS = 10.2.0.1
+            ExcludedApplications = com.old.app
+
+            [Peer]
+            PublicKey = cHVibGlja2V5c2FtcGxlMTIzNDU2Nzg5MDEyMzQ1Njc=
+            Endpoint = 195.242.214.210:51820
+            AllowedIPs = 192.168.1.0/24
+        """.trimIndent()
+
+        val included = WireGuardTunnelManager.buildRoutedConfigText(
+            rawConfig = sampleConf,
+            splitMode = SplitTunnelMode.INCLUDE_ONLY_SELECTED,
+            splitPackages = listOf("com.android.chrome", "com.aistudio.aegisguard.vxkptm", "com.android.chrome"),
+            appPackageName = "com.aistudio.aegisguard.vxkptm",
+            adBlockDnsServers = WireGuardTunnelManager.MULLVAD_ADBLOCK_DNS
+        )
+
+        assertFalse(included.contains("ExcludedApplications"))
+        assertTrue(included.contains("IncludedApplications = com.android.chrome"))
+        assertTrue(included.contains("DNS = ${WireGuardTunnelManager.MULLVAD_ADBLOCK_DNS}"))
+        assertTrue(included.contains("AllowedIPs = 0.0.0.0/0"))
+        assertFalse(included.contains("10.2.0.1"))
+    }
+
+    @Test
+    fun defaultUpdateRepo_pointsToOfficialGithubRepo() {
+        assertEquals("phucluong132-blip/b-o-m-t", AppUpdateManager.DEFAULT_UPDATE_REPO)
+    }
 }

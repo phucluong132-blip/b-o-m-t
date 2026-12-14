@@ -180,7 +180,10 @@ fun ShieldScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
                         Box(
                             modifier = Modifier
                                 .size(38.dp)
@@ -200,7 +203,9 @@ fun ShieldScreen(
                             Text(
                                 text = strings.appTitle,
                                 style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.onBackground
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = when {
@@ -210,7 +215,9 @@ fun ShieldScreen(
                                     else -> "WireGuard GoBackend"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -825,6 +832,7 @@ private fun IpAndNodeCard(
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable(enabled = !isFetchingIp, onClick = onRefreshIp)
                         .padding(12.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -838,15 +846,15 @@ private fun IpAndNodeCard(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
+                        Spacer(modifier = Modifier.width(4.dp))
                         Icon(
                             imageVector = Icons.Filled.Refresh,
                             contentDescription = strings.realIpLabel,
                             tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clickable(enabled = !isFetchingIp, onClick = onRefreshIp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
@@ -936,6 +944,8 @@ private fun IpAndNodeCard(
                                 text = badgeLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (isLocalDns) CyberEmerald else ElectricCyan,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }

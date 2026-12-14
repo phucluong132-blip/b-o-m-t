@@ -266,7 +266,16 @@ class OpenVpnTunnelManager(
                 current is VpnUiState.Disconnecting
             ) {
                 holder.disconnect()
-                delay(350L)
+                var waitedMs = 0
+                while (waitedMs < 1500) {
+                    val stateNow = runCatching { holder.currentState() }.getOrNull()
+                    if (stateNow is VpnUiState.Disconnected || stateNow is VpnUiState.ServiceUnavailable) {
+                        break
+                    }
+                    delay(50L)
+                    waitedMs += 50
+                }
+                delay(150L)
             }
             wasActive
         } catch (ce: CancellationException) {

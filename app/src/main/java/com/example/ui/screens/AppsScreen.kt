@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -135,17 +136,31 @@ fun AppsScreen(
                             FilterChip(
                                 selected = splitMode == SplitTunnelMode.EXCLUDE_SELECTED,
                                 onClick = { onModeChange(SplitTunnelMode.EXCLUDE_SELECTED) },
-                                label = { Text(strings.excludeSelectedMode) },
+                                label = {
+                                    Text(
+                                        text = strings.excludeSelectedMode,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 modifier = Modifier
                                     .weight(1f)
+                                    .heightIn(min = 48.dp)
                                     .testTag("split_mode_exclude")
                             )
                             FilterChip(
                                 selected = splitMode == SplitTunnelMode.INCLUDE_ONLY_SELECTED,
                                 onClick = { onModeChange(SplitTunnelMode.INCLUDE_ONLY_SELECTED) },
-                                label = { Text(strings.includeOnlyMode) },
+                                label = {
+                                    Text(
+                                        text = strings.includeOnlyMode,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 modifier = Modifier
                                     .weight(1f)
+                                    .heightIn(min = 48.dp)
                                     .testTag("split_mode_include")
                             )
                         }
@@ -175,7 +190,7 @@ fun AppsScreen(
 
             // Reconnect banner if VPN is active and user modified rules
             item {
-                AnimatedVisibility(visible = pendingApply) {
+                AnimatedVisibility(visible = pendingApply && !isIkev2Selected) {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = CyberAmberDim),
                         border = BorderStroke(1.dp, CyberAmber.copy(alpha = 0.5f)),

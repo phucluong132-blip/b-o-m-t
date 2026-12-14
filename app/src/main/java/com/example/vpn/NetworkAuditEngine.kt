@@ -8,6 +8,7 @@ import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.CacheControl
 import okhttp3.ConnectionPool
@@ -49,7 +50,8 @@ data class NetworkAuditReport(
     val dnsServers: List<String>,
     val vpnActive: Boolean,
     val items: List<AuditCheckItem>,
-    val timestampMillis: Long = System.currentTimeMillis()
+    val timestampMillis: Long = System.currentTimeMillis(),
+    val publicIpInfo: PublicIpInfo = PublicIpInfo(publicIp)
 )
 
 class NetworkAuditEngine(private val context: Context) {
@@ -95,9 +97,21 @@ class NetworkAuditEngine(private val context: Context) {
         fetchPublicIpInfo(preferVpnNetwork = preferVpnNetwork).ip
 
     suspend fun fetchPublicIpInfo(preferVpnNetwork: Boolean = false): PublicIpInfo = withContext(Dispatchers.IO) {
-        val vpnNetwork = if (preferVpnNetwork) findActiveVpnNetwork() else null
-        val primaryClient = buildFreshProbeClient(vpnNetwork)
-        val fallbackClient = if (vpnNetwork != null) buildFreshProbeClient(null) else primaryClient
+        var vpnNetwork = if (preferVpnNetwork) findActiveVpnNetwork() else null
+        if (preferVpnNetwork && vpnNetwork == null) {
+            repeat(3) {
+                delay(300L)
+                vpnNetwork = findActiveVpnNetwork()
+                if (vpnNetwork != null) return@repeat
+            }
+        }
+
+        // Never fall back to the raw ISP network when querying on behalf of an active remote VPN tunnel
+        if (preferVpnNetwork && vpnNetwork == null) {
+            return@withContext PublicIpInfo(ip = "Unavailable")
+        }
+
+        val probeClient = buildFreshProbeClient(vpnNetwork)
 
         val ipEndpoints = listOf(
             "https://api.ipify.org",
@@ -106,25 +120,11 @@ class NetworkAuditEngine(private val context: Context) {
         )
 
         var resolvedIp = ""
-        var successfulClient = primaryClient
-
         for (url in ipEndpoints) {
-            val candidate = queryPlainIp(primaryClient, url)
+            val candidate = queryPlainIp(probeClient, url)
             if (candidate.isNotBlank()) {
                 resolvedIp = candidate
-                successfulClient = primaryClient
                 break
-            }
-        }
-
-        if (resolvedIp.isBlank() && vpnNetwork != null) {
-            for (url in ipEndpoints) {
-                val candidate = queryPlainIp(fallbackClient, url)
-                if (candidate.isNotBlank()) {
-                    resolvedIp = candidate
-                    successfulClient = fallbackClient
-                    break
-                }
             }
         }
 
@@ -132,7 +132,7 @@ class NetworkAuditEngine(private val context: Context) {
             return@withContext PublicIpInfo(ip = "Unavailable")
         }
 
-        val (country, countryCode) = fetchGeoLocationForIp(successfulClient, resolvedIp)
+        val (country, countryCode) = fetchGeoLocationForIp(probeClient, resolvedIp)
         PublicIpInfo(ip = resolvedIp, country = country, countryCode = countryCode)
     }
 
@@ -249,7 +249,8 @@ class NetworkAuditEngine(private val context: Context) {
     suspend fun runFullAudit(
         vpnActive: Boolean,
         ipv6ProtectionEnabled: Boolean,
-        isVietnamese: Boolean
+        isVietnamese: Boolean,
+        isLocalDnsOnly: Boolean = false
     ): NetworkAuditReport = withContext(Dispatchers.IO) {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val activeNetwork = cm.activeNetwork
@@ -262,24 +263,38 @@ class NetworkAuditEngine(private val context: Context) {
         val isValidated = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
 
         val dnsServers = linkProps?.dnsServers?.mapNotNull { it.hostAddress }.orEmpty()
-        val ipInfo = fetchPublicIpInfo(preferVpnNetwork = hasVpnTransport)
+        val bindToRemoteVpn = hasVpnTransport && !isLocalDnsOnly
+        val ipInfo = fetchPublicIpInfo(preferVpnNetwork = bindToRemoteVpn)
         val publicIp = if (ipInfo.country.isNotBlank()) "${ipInfo.ip} (${ipInfo.country})" else ipInfo.ip
 
         val checks = mutableListOf<AuditCheckItem>()
         var score = 100
 
         // 1. Public IP & VPN Tunnel Exposure
-        if (hasVpnTransport) {
+        if (hasVpnTransport && !isLocalDnsOnly) {
             checks += AuditCheckItem(
                 id = "ip",
                 titleKey = "public_ip",
                 summary = if (isVietnamese) "Đường hầm VPN đang hoạt động" else "VPN tunnel active",
                 detail = if (isVietnamese) {
-                    "IP hiển thị: $publicIp • Lưu lượng truy vấn được bảo vệ qua đường hầm AegisGuard."
+                    "IP hiển thị: $publicIp • Lưu lượng truy cập được mã hóa & ẩn IP qua đường hầm AegisGuard."
                 } else {
-                    "Visible IP: $publicIp • Queries are routed through AegisGuard protection."
+                    "Visible IP: $publicIp • Traffic is encrypted and masked through AegisGuard."
                 },
                 severity = AuditSeverity.SECURE
+            )
+        } else if (hasVpnTransport && isLocalDnsOnly) {
+            score -= 10
+            checks += AuditCheckItem(
+                id = "ip",
+                titleKey = "public_ip",
+                summary = if (isVietnamese) "Lá chắn DNS nội bộ (giữ IP gốc)" else "Local DNS Shield active (original IP kept)",
+                detail = if (isVietnamese) {
+                    "IP hiện tại: $publicIp • DNS đang được lọc DoH. Chuyển sang WireGuard/OpenVPN/IKEv2 nếu cần ẩn IP."
+                } else {
+                    "Visible IP: $publicIp • DNS is filtered via DoH. Switch to WireGuard/OpenVPN/IKEv2 to mask IP."
+                },
+                severity = AuditSeverity.INFO
             )
         } else {
             score -= 35
@@ -384,7 +399,8 @@ class NetworkAuditEngine(private val context: Context) {
             transportLabel = transportLabel,
             dnsServers = dnsServers,
             vpnActive = hasVpnTransport,
-            items = checks
+            items = checks,
+            publicIpInfo = ipInfo
         )
     }
 

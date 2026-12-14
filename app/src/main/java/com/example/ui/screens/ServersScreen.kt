@@ -591,6 +591,8 @@ private fun ServerProfileCard(
                             text = badgeLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = badgeTextColor,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
@@ -647,13 +649,13 @@ private fun ServerProfileCard(
                     if (profile.isCustom) {
                         IconButton(
                             onClick = onDelete,
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.DeleteOutline,
                                 contentDescription = strings.deleteServer,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }

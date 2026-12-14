@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -161,6 +162,7 @@ fun SecurityAuditSettingsScreen(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .testTag("run_audit_button")
                         ) {
                             if (isAuditing) {
@@ -170,7 +172,11 @@ fun SecurityAuditSettingsScreen(
                                     color = MaterialTheme.colorScheme.onPrimary
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
-                                Text(strings.auditingProgress)
+                                Text(
+                                    text = strings.auditingProgress,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             } else {
                                 Icon(
                                     imageVector = Icons.Filled.Security,
@@ -178,7 +184,11 @@ fun SecurityAuditSettingsScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text(strings.runAuditButton)
+                                Text(
+                                    text = strings.runAuditButton,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
@@ -462,6 +472,8 @@ private fun BatteryOptimizationCard(
                         text = if (isIgnoringBatteryOptimizations) strings.batteryOptGrantedBadge else strings.batteryOptNeedsBadge,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = accent,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
@@ -677,7 +689,10 @@ private fun AppUpdateSectionCard(
                             Text(
                                 text = "${strings.appUpdateAvailableTitle}: ${release.tagName}",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = CyberEmerald
+                                color = CyberEmerald,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                             if (release.apkSizeBytes > 0L) {
                                 Text(

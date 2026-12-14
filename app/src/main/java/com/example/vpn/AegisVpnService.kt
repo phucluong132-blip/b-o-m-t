@@ -188,6 +188,12 @@ class AegisVpnService : VpnService() {
                 val stateHolder = app.vpnStateHolder
                 val prefs = repo.preferencesFlow.first()
                 val profile = repo.getSelectedServer()
+                if (profile != null && !profile.isLocalDnsOnly && profile.rawConfig.isNotBlank()) {
+                    isRunning = false
+                    app.restoreDesiredVpnAsync()
+                    stopSelf()
+                    return@launch
+                }
                 val splitApps = repo.getSplitTunnelPackages()
 
                 val profileName = profile?.name ?: "Aegis Local Privacy Shield"
@@ -225,22 +231,21 @@ class AegisVpnService : VpnService() {
                     builder.setMetered(false)
                 }
 
-                // Always bypass our own app so DoH HTTPS & fallback UDP queries never loop into TUN
-                runCatching { builder.addDisallowedApplication(packageName) }
-
-                when (prefs.splitTunnelMode) {
-                    SplitTunnelMode.EXCLUDE_SELECTED -> {
+                // VpnService.Builder forbids mixing addDisallowedApplication and addAllowedApplication.
+                // In INCLUDE_ONLY_SELECTED mode, allowing only the user's chosen apps automatically
+                // excludes our own package so DoH HTTPS & fallback UDP queries never loop into TUN.
+                val externalAllowedApps = splitApps.filter { it != packageName }
+                if (prefs.splitTunnelMode == SplitTunnelMode.INCLUDE_ONLY_SELECTED &&
+                    externalAllowedApps.isNotEmpty()
+                ) {
+                    for (pkg in externalAllowedApps) {
+                        runCatching { builder.addAllowedApplication(pkg) }
+                    }
+                } else {
+                    runCatching { builder.addDisallowedApplication(packageName) }
+                    if (prefs.splitTunnelMode == SplitTunnelMode.EXCLUDE_SELECTED) {
                         for (pkg in splitApps) {
                             runCatching { builder.addDisallowedApplication(pkg) }
-                        }
-                    }
-                    SplitTunnelMode.INCLUDE_ONLY_SELECTED -> {
-                        if (splitApps.isNotEmpty()) {
-                            for (pkg in splitApps) {
-                                if (pkg != packageName) {
-                                    runCatching { builder.addAllowedApplication(pkg) }
-                                }
-                            }
                         }
                     }
                 }

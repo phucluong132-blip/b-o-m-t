@@ -103,6 +103,7 @@ class Ikev2TunnelManager(
 
                 val consentIntent = mgr.provisionVpnProfile(platformProfile)
                 if (consentIntent != null) {
+                    stateHolder.setDisconnected()
                     return@withContext Ikev2ConnectOutcome.NeedsConsent(consentIntent)
                 }
 
@@ -218,17 +219,36 @@ class Ikev2TunnelManager(
         }
     }
 
-    private fun stopInternal(): Boolean {
+    private suspend fun stopInternal(): Boolean {
         monitorJob?.cancel()
         monitorJob = null
-        val wasActive = activeProfileId != null
+        val wasActive = activeProfileId != null || hasActiveSystemVpnNetwork()
         activeProfileId = null
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
         val mgr = getVpnManager() ?: return wasActive
-        return runCatching {
+        val stopOk = runCatching {
             mgr.stopProvisionedVpnProfile()
-            wasActive
-        }.getOrDefault(wasActive)
+            true
+        }.getOrDefault(false)
+        if (stopOk && wasActive) {
+            var waitedMs = 0
+            while (waitedMs < 1200) {
+                val stateCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    runCatching { mgr.provisionedVpnProfileState?.state }.getOrNull()
+                } else {
+                    null
+                }
+                if (!hasActiveSystemVpnNetwork() &&
+                    (stateCode == null || stateCode == VpnProfileState.STATE_DISCONNECTED)
+                ) {
+                    break
+                }
+                delay(50L)
+                waitedMs += 50
+            }
+            delay(150L)
+        }
+        return wasActive
     }
 
     private fun getVpnManager(): VpnManager? {
