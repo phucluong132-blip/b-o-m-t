@@ -204,7 +204,6 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun checkIgnoringBatteryOptimizations(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
         val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
         return runCatching { pm.isIgnoringBatteryOptimizations(app.packageName) }.getOrDefault(false)
     }

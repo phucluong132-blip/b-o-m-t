@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -173,20 +172,14 @@ fun AegisRootApp(viewModel: AegisViewModel) {
 
     val requestIgnoreBatteryOptimization: () -> Unit = {
         val packageUri = "package:${context.packageName}".toUri()
-        val directIntent = if (!isIgnoringBatteryOptimizations && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        val directIntent = if (!isIgnoringBatteryOptimizations) {
             Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri)
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
         } else {
-            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
         }
         val launched = runCatching { batteryOptLauncher.launch(directIntent) }.isSuccess
         if (!launched) {
-            val fallback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-            } else {
-                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)
-            }
+            val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
             runCatching { batteryOptLauncher.launch(fallback) }
         }
     }
@@ -229,7 +222,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     val settingsIntent = Intent(
                         Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:${context.packageName}")
+                        "package:${context.packageName}".toUri()
                     )
                     runCatching { unknownSourcesLauncher.launch(settingsIntent) }
                         .onFailure {
