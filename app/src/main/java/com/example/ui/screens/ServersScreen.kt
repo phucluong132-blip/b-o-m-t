@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,13 +17,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
@@ -31,6 +35,9 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -38,6 +45,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,6 +58,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -61,8 +70,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.local.VpnProtocol
 import com.example.data.local.VpnServerProfile
 import com.example.ui.components.AutoIpRotationCard
 import com.example.ui.strings.LocalAppStrings
@@ -70,6 +82,8 @@ import com.example.ui.theme.CyberAmber
 import com.example.ui.theme.CyberEmerald
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.viewmodel.VpnImportOutcome
+import com.example.vpn.Ikev2AuthType
 import com.example.vpn.VpnRuntimeState
 
 @Composable
@@ -86,17 +100,55 @@ fun ServersScreen(
     onToggleAutoRotate: (Boolean) -> Unit,
     onSelectRotateInterval: (Int) -> Unit,
     onRotateIpNow: () -> Unit,
-    onImportWireGuardConf: (rawText: String, fileName: String, onResult: (Boolean) -> Unit) -> Unit,
+    onImportVpnConfig: (
+        rawText: String,
+        fileName: String,
+        username: String,
+        password: String,
+        onResult: (VpnImportOutcome) -> Unit
+    ) -> Unit,
+    onSaveIkev2Profile: (
+        name: String,
+        serverAddr: String,
+        identity: String,
+        authType: Ikev2AuthType,
+        username: String,
+        passwordOrPsk: String,
+        caCertPem: String,
+        onResult: (Result<Unit>) -> Unit
+    ) -> Unit,
     onShowMessage: (String) -> Unit,
     onDeleteServer: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
-    var showPasteDialog by remember { mutableStateOf(false) }
+    var showAddDialog by remember { mutableStateOf(false) }
+    var addDialogInitialTab by remember { mutableIntStateOf(0) }
+    var pendingOvpnCredentialsPrompt by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val localDnsServers = remember(servers) { servers.filter { it.isLocalDnsOnly } }
     val remoteVpnServers = remember(servers) { servers.filter { !it.isLocalDnsOnly } }
+
+    fun handleImportOutcome(outcome: VpnImportOutcome, onImportedCloseDialog: () -> Unit = {}) {
+        when (outcome) {
+            is VpnImportOutcome.Imported -> {
+                onImportedCloseDialog()
+                val msg = when (outcome.protocol) {
+                    VpnProtocol.OPENVPN -> strings.openVpnImportSuccess
+                    else -> strings.importWireGuardSuccess
+                }
+                onShowMessage(msg)
+            }
+            is VpnImportOutcome.NeedsOpenVpnCredentials -> {
+                onImportedCloseDialog()
+                pendingOvpnCredentialsPrompt = outcome.rawText to outcome.fileName
+            }
+            is VpnImportOutcome.Failed -> {
+                onShowMessage(outcome.reason.ifBlank { strings.importWireGuardError })
+            }
+        }
+    }
 
     val confPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -110,8 +162,8 @@ fun ServersScreen(
         if (rawText.isBlank()) {
             onShowMessage(strings.importWireGuardError)
         } else {
-            onImportWireGuardConf(rawText, fileName) { ok ->
-                onShowMessage(if (ok) strings.importWireGuardSuccess else strings.importWireGuardError)
+            onImportVpnConfig(rawText, fileName, "", "") { outcome ->
+                handleImportOutcome(outcome)
             }
         }
     }
@@ -121,7 +173,10 @@ fun ServersScreen(
         containerColor = Color.Transparent,
         floatingActionButton = {
             FloatingActionButton(
-                onClick = { showPasteDialog = true },
+                onClick = {
+                    addDialogInitialTab = 0
+                    showAddDialog = true
+                },
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier.testTag("add_server_fab")
@@ -159,33 +214,62 @@ fun ServersScreen(
                     }
                 }
 
-                // Action Row: Import WireGuard .conf + Ping
+                // Action Row: Import .conf / .ovpn + Add IKEv2 + Ping
                 item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Button(
-                            onClick = { confPickerLauncher.launch(arrayOf("*/*")) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.secondary,
-                                contentColor = MaterialTheme.colorScheme.onSecondary
-                            ),
-                            modifier = Modifier
-                                .weight(1.3f)
-                                .testTag("import_wireguard_button")
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.FileOpen,
-                                contentDescription = strings.importWireGuardButton,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = strings.importWireGuardButton,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Button(
+                                onClick = { confPickerLauncher.launch(arrayOf("*/*")) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondary,
+                                    contentColor = MaterialTheme.colorScheme.onSecondary
+                                ),
+                                modifier = Modifier
+                                    .weight(1.25f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("import_wireguard_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.FileOpen,
+                                    contentDescription = strings.importWireGuardButton,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = strings.importWireGuardButton,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    addDialogInitialTab = 1
+                                    showAddDialog = true
+                                },
+                                border = BorderStroke(1.dp, CyberAmber.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .weight(0.95f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("add_ikev2_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.VpnKey,
+                                    contentDescription = strings.addIkev2Button,
+                                    tint = CyberAmber,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = strings.addIkev2Button,
+                                    color = CyberAmber,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
 
                         OutlinedButton(
@@ -193,7 +277,8 @@ fun ServersScreen(
                             enabled = !isPinging,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             modifier = Modifier
-                                .weight(0.8f)
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .testTag("ping_servers_button")
                         ) {
                             if (isPinging) {
@@ -208,7 +293,7 @@ fun ServersScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = strings.pingAllAction,
                                 maxLines = 1,
@@ -238,7 +323,7 @@ fun ServersScreen(
                     }
                 }
 
-                // Section 2: Real WireGuard (.conf) Profiles
+                // Section 2: Remote VPN Profiles (WireGuard / OpenVPN / IKEv2)
                 item {
                     SectionHeaderCard(
                         icon = Icons.Filled.VpnLock,
@@ -317,17 +402,48 @@ fun ServersScreen(
         }
     }
 
-    if (showPasteDialog) {
-        PasteWireGuardConfigDialog(
-            onDismiss = { showPasteDialog = false },
-            onImport = { name, rawConf ->
-                onImportWireGuardConf(rawConf, name) { ok ->
-                    if (ok) {
-                        showPasteDialog = false
-                        onShowMessage(strings.importWireGuardSuccess)
-                    } else {
-                        onShowMessage(strings.importWireGuardError)
-                    }
+    if (showAddDialog) {
+        AddVpnProfileDialog(
+            initialTab = addDialogInitialTab,
+            onDismiss = { showAddDialog = false },
+            onImportConfig = { name, rawConf ->
+                onImportVpnConfig(rawConf, name, "", "") { outcome ->
+                    handleImportOutcome(outcome) { showAddDialog = false }
+                }
+            },
+            onSaveIkev2 = { name, serverAddr, identity, authType, username, passwordOrPsk, caCertPem, onFormError ->
+                onSaveIkev2Profile(
+                    name,
+                    serverAddr,
+                    identity,
+                    authType,
+                    username,
+                    passwordOrPsk,
+                    caCertPem
+                ) { res ->
+                    res.fold(
+                        onSuccess = {
+                            showAddDialog = false
+                            onShowMessage(strings.ikev2SaveSuccess)
+                        },
+                        onFailure = { err ->
+                            onFormError(err.localizedMessage ?: err.message ?: "Invalid IKEv2 settings")
+                        }
+                    )
+                }
+            }
+        )
+    }
+
+    pendingOvpnCredentialsPrompt?.let { (rawText, fileName) ->
+        OpenVpnCredentialsDialog(
+            title = strings.openVpnCredentialsTitle,
+            subtitle = strings.openVpnCredentialsSubtitle,
+            onDismiss = { pendingOvpnCredentialsPrompt = null },
+            onConfirm = { username, password ->
+                pendingOvpnCredentialsPrompt = null
+                onImportVpnConfig(rawText, fileName, username, password) { outcome ->
+                    handleImportOutcome(outcome)
                 }
             }
         )
@@ -386,6 +502,29 @@ private fun ServerProfileCard(
         else -> MaterialTheme.colorScheme.error
     }
 
+    val (badgeLabel, badgeTextColor, badgeBg) = when {
+        profile.isLocalDnsOnly -> Triple(
+            strings.keepOriginalIpBadge,
+            CyberEmerald,
+            MaterialTheme.colorScheme.primaryContainer
+        )
+        profile.protocol == VpnProtocol.OPENVPN.name -> Triple(
+            strings.openVpnBadge,
+            CyberEmerald,
+            CyberEmerald.copy(alpha = 0.16f)
+        )
+        profile.protocol == VpnProtocol.IKEV2.name -> Triple(
+            strings.ikev2Badge,
+            CyberAmber,
+            CyberAmber.copy(alpha = 0.16f)
+        )
+        else -> Triple(
+            strings.maskIpBadge,
+            ElectricCyan,
+            MaterialTheme.colorScheme.secondaryContainer
+        )
+    }
+
     Card(
         colors = CardDefaults.cardColors(
             containerColor = if (profile.isSelected) {
@@ -417,7 +556,7 @@ private fun ServerProfileCard(
                     .clip(RoundedCornerShape(12.dp))
                     .background(
                         if (profile.isSelected) CyberEmerald.copy(alpha = 0.16f)
-                        else ElectricCyan.copy(alpha = 0.12f)
+                        else badgeTextColor.copy(alpha = 0.12f)
                     ),
                 contentAlignment = Alignment.Center
             ) {
@@ -427,7 +566,7 @@ private fun ServerProfileCard(
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold
                     ),
-                    color = if (profile.isSelected) CyberEmerald else ElectricCyan
+                    color = if (profile.isSelected) CyberEmerald else badgeTextColor
                 )
             }
 
@@ -446,12 +585,12 @@ private fun ServerProfileCard(
                     Spacer(modifier = Modifier.width(6.dp))
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = if (profile.isLocalDnsOnly) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer
+                        color = badgeBg
                     ) {
                         Text(
-                            text = if (profile.isLocalDnsOnly) strings.keepOriginalIpBadge else strings.maskIpBadge,
+                            text = badgeLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (profile.isLocalDnsOnly) CyberEmerald else ElectricCyan,
+                            color = badgeTextColor,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
@@ -473,10 +612,15 @@ private fun ServerProfileCard(
                         modifier = Modifier.size(12.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
-                    val detailLine = if (profile.rawConfig.isNotBlank()) {
-                        "${profile.host}:${profile.port} • MTU ${profile.mtu} • 0.0.0.0/0"
-                    } else {
-                        "DoH Port 53 • ${profile.dnsServer}"
+                    val detailLine = when {
+                        profile.isLocalDnsOnly || profile.rawConfig.isBlank() ->
+                            "DoH Port 53 • ${profile.dnsServer}"
+                        profile.protocol == VpnProtocol.OPENVPN.name ->
+                            "${profile.host}:${profile.port} • ${profile.publicKey.ifBlank { "AES-256-GCM" }} • TUN"
+                        profile.protocol == VpnProtocol.IKEV2.name ->
+                            "${profile.host}:${profile.port} • ${profile.publicKey} • MTU ${profile.mtu}"
+                        else ->
+                            "${profile.host}:${profile.port} • MTU ${profile.mtu} • 0.0.0.0/0"
                     }
                     Text(
                         text = detailLine,
@@ -503,7 +647,7 @@ private fun ServerProfileCard(
                     if (profile.isCustom) {
                         IconButton(
                             onClick = onDelete,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(40.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.DeleteOutline,
@@ -528,58 +672,252 @@ private fun ServerProfileCard(
 }
 
 @Composable
-private fun PasteWireGuardConfigDialog(
+private fun AddVpnProfileDialog(
+    initialTab: Int,
     onDismiss: () -> Unit,
-    onImport: (name: String, rawConf: String) -> Unit
+    onImportConfig: (name: String, rawConf: String) -> Unit,
+    onSaveIkev2: (
+        name: String,
+        serverAddr: String,
+        identity: String,
+        authType: Ikev2AuthType,
+        username: String,
+        passwordOrPsk: String,
+        caCertPem: String,
+        onError: (String) -> Unit
+    ) -> Unit
 ) {
     val strings = LocalAppStrings.current
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
+
+    // Paste (.conf / .ovpn) state
     var name by remember { mutableStateOf("") }
     var rawConf by remember { mutableStateOf("") }
-    var showError by remember { mutableStateOf(false) }
+    var pasteError by remember { mutableStateOf<String?>(null) }
+
+    // IKEv2 state
+    var ikev2Name by remember { mutableStateOf("") }
+    var ikev2Server by remember { mutableStateOf("") }
+    var ikev2Identity by remember { mutableStateOf("") }
+    var ikev2AuthType by remember { mutableStateOf(Ikev2AuthType.USERNAME_PASSWORD) }
+    var ikev2User by remember { mutableStateOf("") }
+    var ikev2Secret by remember { mutableStateOf("") }
+    var ikev2SecretVisible by remember { mutableStateOf(false) }
+    var ikev2CaCert by remember { mutableStateOf("") }
+    var ikev2Error by remember { mutableStateOf<String?>(null) }
+
+    val supportsIkev2 = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(strings.pasteWireGuardTitle) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text(strings.pasteWireGuardNameLabel) },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("wg_name_input")
-                )
-                OutlinedTextField(
-                    value = rawConf,
-                    onValueChange = { rawConf = it; showError = false },
-                    label = { Text(".conf") },
-                    placeholder = { Text(strings.pasteWireGuardHint) },
-                    minLines = 6,
-                    maxLines = 10,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("wg_raw_conf_input")
-                )
-                if (showError) {
-                    Text(
-                        text = strings.importWireGuardError,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        label = { Text(strings.pasteConfigTab, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("tab_paste_vpn_config")
                     )
+                    FilterChip(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        label = { Text(strings.ikev2ConfigTab, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("tab_ikev2_config")
+                    )
+                }
+
+                if (selectedTab == 0) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text(strings.pasteWireGuardNameLabel) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("wg_name_input")
+                    )
+                    OutlinedTextField(
+                        value = rawConf,
+                        onValueChange = { rawConf = it; pasteError = null },
+                        label = { Text(".conf / .ovpn") },
+                        placeholder = { Text(strings.pasteWireGuardHint) },
+                        minLines = 6,
+                        maxLines = 10,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("wg_raw_conf_input")
+                    )
+                    pasteError?.let { err ->
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                } else {
+                    if (!supportsIkev2) {
+                        Text(
+                            text = strings.ikev2RequiresAndroid11,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    OutlinedTextField(
+                        value = ikev2Name,
+                        onValueChange = { ikev2Name = it },
+                        label = { Text(strings.pasteWireGuardNameLabel) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ikev2_name_input")
+                    )
+                    OutlinedTextField(
+                        value = ikev2Server,
+                        onValueChange = { ikev2Server = it; ikev2Error = null },
+                        label = { Text(strings.ikev2ServerAddrLabel) },
+                        placeholder = { Text("vpn.example.com") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ikev2_server_input")
+                    )
+                    OutlinedTextField(
+                        value = ikev2Identity,
+                        onValueChange = { ikev2Identity = it },
+                        label = { Text(strings.ikev2IdentityLabel) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ikev2_identity_input")
+                    )
+
+                    Text(
+                        text = strings.ikev2AuthTypeLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = ikev2AuthType == Ikev2AuthType.USERNAME_PASSWORD,
+                            onClick = { ikev2AuthType = Ikev2AuthType.USERNAME_PASSWORD; ikev2Error = null },
+                            label = { Text(strings.ikev2AuthEapLabel, maxLines = 1) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = ikev2AuthType == Ikev2AuthType.PSK,
+                            onClick = { ikev2AuthType = Ikev2AuthType.PSK; ikev2Error = null },
+                            label = { Text(strings.ikev2AuthPskLabel, maxLines = 1) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    if (ikev2AuthType == Ikev2AuthType.USERNAME_PASSWORD) {
+                        OutlinedTextField(
+                            value = ikev2User,
+                            onValueChange = { ikev2User = it; ikev2Error = null },
+                            label = { Text(strings.usernameLabel) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ikev2_username_input")
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = ikev2Secret,
+                        onValueChange = { ikev2Secret = it; ikev2Error = null },
+                        label = {
+                            Text(
+                                if (ikev2AuthType == Ikev2AuthType.USERNAME_PASSWORD) strings.passwordLabel
+                                else strings.pskLabel
+                            )
+                        },
+                        singleLine = true,
+                        visualTransformation = if (ikev2SecretVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { ikev2SecretVisible = !ikev2SecretVisible }) {
+                                Icon(
+                                    imageVector = if (ikev2SecretVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = null
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ikev2_secret_input")
+                    )
+
+                    if (ikev2AuthType == Ikev2AuthType.USERNAME_PASSWORD) {
+                        OutlinedTextField(
+                            value = ikev2CaCert,
+                            onValueChange = { ikev2CaCert = it; ikev2Error = null },
+                            label = { Text(strings.ikev2CaCertLabel) },
+                            placeholder = { Text("-----BEGIN CERTIFICATE-----") },
+                            minLines = 2,
+                            maxLines = 4,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ikev2_ca_input")
+                        )
+                    }
+
+                    Text(
+                        text = strings.ikev2LimitationsNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    ikev2Error?.let { err ->
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    if (rawConf.isBlank()) {
-                        showError = true
+                    if (selectedTab == 0) {
+                        if (rawConf.isBlank()) {
+                            pasteError = strings.importWireGuardError
+                        } else {
+                            onImportConfig(name.ifBlank { "VPN Profile" }, rawConf)
+                        }
                     } else {
-                        onImport(name.ifBlank { "WireGuard" }, rawConf)
+                        onSaveIkev2(
+                            ikev2Name.ifBlank { "IKEv2 ${ikev2Server.trim()}" },
+                            ikev2Server,
+                            ikev2Identity,
+                            ikev2AuthType,
+                            ikev2User,
+                            ikev2Secret,
+                            ikev2CaCert
+                        ) { err ->
+                            ikev2Error = err
+                        }
                     }
                 },
+                enabled = selectedTab == 0 || supportsIkev2,
                 modifier = Modifier.testTag("save_server_button")
             ) {
                 Text(strings.saveServerAction)
@@ -593,8 +931,76 @@ private fun PasteWireGuardConfigDialog(
     )
 }
 
+@Composable
+fun OpenVpnCredentialsDialog(
+    title: String,
+    subtitle: String,
+    onDismiss: () -> Unit,
+    onConfirm: (username: String, password: String) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it },
+                    label = { Text(strings.usernameLabel) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ovpn_username_input")
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text(strings.passwordLabel) },
+                    singleLine = true,
+                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            Icon(
+                                imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = null
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ovpn_password_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(username.trim(), password) },
+                enabled = username.isNotBlank() && password.isNotBlank(),
+                modifier = Modifier.testTag("ovpn_credentials_confirm")
+            ) {
+                Text(strings.saveServerAction)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.cancelAction)
+            }
+        }
+    )
+}
+
 private fun queryFileName(context: android.content.Context, uri: Uri): String {
-    var result = "WireGuard.conf"
+    var result = "VPNProfile"
     context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
         val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
         if (nameIndex >= 0 && cursor.moveToFirst()) {

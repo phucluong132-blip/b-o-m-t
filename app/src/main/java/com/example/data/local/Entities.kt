@@ -6,6 +6,8 @@ import androidx.room.PrimaryKey
 enum class VpnProtocol(val displayName: String) {
     LOCAL_SHIELD("Local DoH Shield"),
     WIREGUARD("WireGuard Tunnel"),
+    OPENVPN("OpenVPN (libovpn3)"),
+    IKEV2("IKEv2 / IPsec"),
     DOH_TUNNEL("Encrypted DNS Tunnel")
 }
 
@@ -28,7 +30,9 @@ data class VpnServerProfile(
     val addressCidr: String = "10.88.0.2/24",
     val mtu: Int = 1420,
     val allowedIps: String = "0.0.0.0/0",
-    val rawConfig: String = ""
+    val rawConfig: String = "",
+    val authUsername: String = "",
+    val authPassword: String = ""
 )
 
 enum class RuleCategory {

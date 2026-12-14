@@ -97,6 +97,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.local.FilterRuleEntity
 import com.example.data.local.RuleCategory
 import com.example.data.local.ThreatLogEntity
+import com.example.data.local.VpnProtocol
 import com.example.data.local.VpnServerProfile
 import com.example.data.preferences.AppLanguage
 import com.example.data.preferences.UserSecurityPreferences
@@ -202,7 +203,12 @@ fun ShieldScreen(
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             Text(
-                                text = if (isLocalDns) preferences.dnsProvider.label else "WireGuard GoBackend",
+                                text = when {
+                                    isLocalDns -> preferences.dnsProvider.label
+                                    selectedServer?.protocol == VpnProtocol.OPENVPN.name -> "OpenVPN (libovpn3)"
+                                    selectedServer?.protocol == VpnProtocol.IKEV2.name -> "IKEv2 / IPsec"
+                                    else -> "WireGuard GoBackend"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -247,6 +253,7 @@ fun ShieldScreen(
                 HeroShieldCard(
                     vpnState = vpnState,
                     selectedIsLocalDnsOnly = isLocalDns,
+                    selectedProtocol = selectedServer?.protocol,
                     elapsedSeconds = elapsedSeconds,
                     onToggle = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -531,6 +538,7 @@ fun ShieldScreen(
 private fun HeroShieldCard(
     vpnState: VpnRuntimeState,
     selectedIsLocalDnsOnly: Boolean,
+    selectedProtocol: String?,
     elapsedSeconds: Long,
     onToggle: () -> Unit
 ) {
@@ -683,7 +691,12 @@ private fun HeroShieldCard(
 
             Text(
                 text = when (vpnState.connectionState) {
-                    VpnConnectionState.CONNECTED -> if (selectedIsLocalDnsOnly) strings.protectedLocalDnsSubtitle else strings.protectedSubtitle
+                    VpnConnectionState.CONNECTED -> when {
+                        selectedIsLocalDnsOnly -> strings.protectedLocalDnsSubtitle
+                        selectedProtocol == VpnProtocol.OPENVPN.name -> strings.protectedOpenVpnSubtitle
+                        selectedProtocol == VpnProtocol.IKEV2.name -> strings.protectedIkev2Subtitle
+                        else -> strings.protectedSubtitle
+                    }
                     VpnConnectionState.CONNECTING -> strings.connectingSubtitle
                     VpnConnectionState.ERROR -> vpnState.errorMessage ?: strings.unprotectedSubtitle
                     VpnConnectionState.DISCONNECTED -> strings.unprotectedSubtitle
@@ -913,8 +926,14 @@ private fun IpAndNodeCard(
                             shape = RoundedCornerShape(6.dp),
                             color = if (isLocalDns) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer
                         ) {
+                            val badgeLabel = when {
+                                isLocalDns -> strings.keepOriginalIpBadge
+                                selectedServer?.protocol == VpnProtocol.OPENVPN.name -> strings.openVpnBadge
+                                selectedServer?.protocol == VpnProtocol.IKEV2.name -> strings.ikev2Badge
+                                else -> strings.maskIpBadge
+                            }
                             Text(
-                                text = if (isLocalDns) strings.keepOriginalIpBadge else strings.maskIpBadge,
+                                text = badgeLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (isLocalDns) CyberEmerald else ElectricCyan,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)

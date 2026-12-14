@@ -3,6 +3,7 @@ package com.example.ui.viewmodel
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.net.VpnService
 import android.os.Build
 import android.os.PowerManager
 import androidx.lifecycle.AndroidViewModel
@@ -12,6 +13,7 @@ import com.example.BuildConfig
 import com.example.data.local.FilterRuleEntity
 import com.example.data.local.RuleCategory
 import com.example.data.local.ThreatLogEntity
+import com.example.data.local.VpnProtocol
 import com.example.data.local.VpnServerProfile
 import com.example.data.preferences.AppLanguage
 import com.example.data.preferences.DnsProvider
@@ -24,12 +26,17 @@ import com.example.update.AppUpdateStatus
 import com.example.update.ReleaseCheckResult
 import com.example.vpn.AegisVpnService
 import com.example.vpn.DomainFilterEngine
+import com.example.vpn.Ikev2AuthType
+import com.example.vpn.Ikev2ConfigCodec
+import com.example.vpn.Ikev2ConnectOutcome
 import com.example.vpn.NetworkAuditReport
+import com.example.vpn.OpenVpnConfigParser
 import com.example.vpn.PublicIpInfo
 import com.example.vpn.VpnConnectionState
 import com.example.vpn.VpnRuntimeState
 import com.example.vpn.WireGuardConfigParser
 import com.example.vpn.WireGuardTunnelManager
+import com.wireguard.android.backend.GoBackend
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -47,12 +54,20 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 
+sealed interface VpnImportOutcome {
+    data class Imported(val protocol: VpnProtocol) : VpnImportOutcome
+    data class NeedsOpenVpnCredentials(val rawText: String, val fileName: String) : VpnImportOutcome
+    data class Failed(val reason: String) : VpnImportOutcome
+}
+
 class AegisViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as AegisApplication
     private val repository = app.repository
     private val stateHolder = app.vpnStateHolder
     private val auditEngine = app.networkAuditEngine
     private val wgManager = app.wireGuardTunnelManager
+    private val openVpnManager = app.openVpnTunnelManager
+    private val ikev2Manager = app.ikev2TunnelManager
     private val updateManager = app.appUpdateManager
 
     val vpnState: StateFlow<VpnRuntimeState> = stateHolder.state
@@ -125,7 +140,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         vpnState
     ) { profiles, _ ->
         val selectedId = profiles.firstOrNull { it.isSelected }?.id
-        pickNextWireGuardProfile(profiles, selectedId)
+        pickNextRemoteProfile(profiles, selectedId)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     private val _appUpdateStatus = MutableStateFlow<AppUpdateStatus>(AppUpdateStatus.Idle)
@@ -134,9 +149,21 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     private val _pendingInstallApk = MutableStateFlow<File?>(null)
     val pendingInstallApk: StateFlow<File?> = _pendingInstallApk.asStateFlow()
 
+    private val _pendingIkev2ConsentIntent = MutableStateFlow<Intent?>(null)
+    val pendingIkev2ConsentIntent: StateFlow<Intent?> = _pendingIkev2ConsentIntent.asStateFlow()
+
+    private var pendingIkev2Profile: VpnServerProfile? = null
+    private var pendingIkev2IsRotation: Boolean = false
+
+    private val _pendingOpenVpnAuthProfile = MutableStateFlow<VpnServerProfile?>(null)
+    val pendingOpenVpnAuthProfile: StateFlow<VpnServerProfile?> = _pendingOpenVpnAuthProfile.asStateFlow()
+
     private val vpnControlMutex = app.vpnControlMutex
     private val updateMutex = Mutex()
     private var ipRefreshJob: Job? = null
+
+    private val isAnyRemoteTunnelRunning: Boolean
+        get() = wgManager.isTunnelRunning || openVpnManager.isTunnelRunning || ikev2Manager.isTunnelRunning
 
     init {
         viewModelScope.launch {
@@ -169,10 +196,10 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                         _rotationCountdownSeconds.value = lastIntervalMin * 60
                     }
 
-                    val hasWgPool = serverProfiles.value.any { !it.isLocalDnsOnly && it.rawConfig.isNotBlank() }
+                    val hasRemotePool = serverProfiles.value.any { !it.isLocalDnsOnly && it.rawConfig.isNotBlank() }
                     val state = vpnState.value
                     val shouldTick = prefs.autoIpRotationEnabled &&
-                        hasWgPool &&
+                        hasRemotePool &&
                         state.connectionState == VpnConnectionState.CONNECTED &&
                         !state.isRotatingIp &&
                         !vpnControlMutex.isLocked
@@ -208,7 +235,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         return runCatching { pm.isIgnoringBatteryOptimizations(app.packageName) }.getOrDefault(false)
     }
 
-    fun refreshPublicIp(preferVpnNetwork: Boolean = wgManager.isTunnelRunning) {
+    fun refreshPublicIp(preferVpnNetwork: Boolean = isAnyRemoteTunnelRunning) {
         viewModelScope.launch {
             _isFetchingIp.value = true
             try {
@@ -246,7 +273,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun startVpnServiceLocked() {
+    private suspend fun startVpnServiceLocked(isRotation: Boolean = false) {
         try {
             val profile = repository.getSelectedServer()
             val prefs = repository.preferencesFlow.first()
@@ -256,31 +283,93 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
             if (profile != null && !profile.isLocalDnsOnly && profile.rawConfig.isNotBlank()) {
                 val preVpnIp = _publicIpInfo.value.ip
-                _publicIpInfo.value = PublicIpInfo("")
-                _isFetchingIp.value = true
-                stopLocalDnsServiceAndAwait()
                 val adDns = WireGuardTunnelManager.resolveAdBlockDns(
                     adBlockEnabled = prefs.adBlockEnabled,
                     trackerBlockEnabled = prefs.trackerBlockEnabled,
                     malwareBlockEnabled = prefs.malwareBlockEnabled,
                     preferredDnsProvider = prefs.dnsProvider
                 )
-                wgManager.connect(
-                    profile = profile,
-                    splitMode = prefs.splitTunnelMode,
-                    splitPackages = splitPackages,
-                    adBlockDnsServers = adDns
-                ) {
-                    schedulePublicIpRefreshAfterConnect(
-                        expectVpnNetwork = true,
-                        previousIpToReplace = preVpnIp
-                    )
+
+                when (profile.protocol) {
+                    VpnProtocol.OPENVPN.name -> {
+                        val parsed = OpenVpnConfigParser.parse(profile.rawConfig, profile.name).getOrNull()
+                        if (parsed?.requiresUserPassPrompt == true && profile.authUsername.isBlank()) {
+                            runCatching { repository.setVpnDesiredActive(false) }
+                            _isFetchingIp.value = false
+                            if (isRotation) {
+                                stateHolder.setRotatingIp(false)
+                            }
+                            _pendingOpenVpnAuthProfile.value = profile
+                            return
+                        }
+
+                        _publicIpInfo.value = PublicIpInfo("")
+                        _isFetchingIp.value = true
+                        stopOtherTunnelsLocked(keepProtocol = VpnProtocol.OPENVPN.name)
+
+                        openVpnManager.connect(
+                            profile = profile,
+                            splitMode = prefs.splitTunnelMode,
+                            splitPackages = splitPackages,
+                            adBlockDnsServers = adDns,
+                            isRotation = isRotation
+                        ) {
+                            schedulePublicIpRefreshAfterConnect(
+                                expectVpnNetwork = true,
+                                previousIpToReplace = preVpnIp
+                            )
+                        }
+                    }
+
+                    VpnProtocol.IKEV2.name -> {
+                        _publicIpInfo.value = PublicIpInfo("")
+                        _isFetchingIp.value = true
+                        stopOtherTunnelsLocked(keepProtocol = VpnProtocol.IKEV2.name)
+
+                        when (val outcome = ikev2Manager.connect(
+                            profile = profile,
+                            isRotation = isRotation
+                        ) {
+                            schedulePublicIpRefreshAfterConnect(
+                                expectVpnNetwork = true,
+                                previousIpToReplace = preVpnIp
+                            )
+                        }) {
+                            Ikev2ConnectOutcome.Started -> Unit
+                            is Ikev2ConnectOutcome.NeedsConsent -> {
+                                _isFetchingIp.value = false
+                                pendingIkev2Profile = profile
+                                pendingIkev2IsRotation = isRotation
+                                _pendingIkev2ConsentIntent.value = outcome.intent
+                            }
+                            is Ikev2ConnectOutcome.Failed -> {
+                                _isFetchingIp.value = false
+                                runCatching { repository.setVpnDesiredActive(false) }
+                            }
+                        }
+                    }
+
+                    else -> {
+                        _publicIpInfo.value = PublicIpInfo("")
+                        _isFetchingIp.value = true
+                        stopOtherTunnelsLocked(keepProtocol = VpnProtocol.WIREGUARD.name)
+
+                        wgManager.connect(
+                            profile = profile,
+                            splitMode = prefs.splitTunnelMode,
+                            splitPackages = splitPackages,
+                            adBlockDnsServers = adDns,
+                            isRotation = isRotation
+                        ) {
+                            schedulePublicIpRefreshAfterConnect(
+                                expectVpnNetwork = true,
+                                previousIpToReplace = preVpnIp
+                            )
+                        }
+                    }
                 }
             } else {
-                if (wgManager.isTunnelRunning) {
-                    wgManager.disconnect()
-                    delay(300L)
-                }
+                stopOtherTunnelsLocked(keepProtocol = VpnProtocol.LOCAL_SHIELD.name)
                 startLocalDnsServiceOnly()
                 schedulePublicIpRefreshAfterConnect(expectVpnNetwork = false, previousIpToReplace = "")
             }
@@ -290,6 +379,71 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             _isFetchingIp.value = false
             stateHolder.setError(t.message ?: "Unable to start VPN service")
         }
+    }
+
+    private suspend fun stopOtherTunnelsLocked(keepProtocol: String) {
+        var stoppedSomething = false
+        if (keepProtocol != VpnProtocol.LOCAL_SHIELD.name) {
+            if (AegisVpnService.isRunning ||
+                (vpnState.value.isLocalDnsOnly && vpnState.value.connectionState != VpnConnectionState.DISCONNECTED)
+            ) {
+                stopLocalDnsServiceAndAwait()
+                stoppedSomething = true
+            }
+        }
+        if (keepProtocol != VpnProtocol.WIREGUARD.name && wgManager.isTunnelRunning) {
+            wgManager.disconnect()
+            stoppedSomething = true
+        }
+        if (keepProtocol != VpnProtocol.OPENVPN.name && openVpnManager.isTunnelRunning) {
+            openVpnManager.disconnect()
+            stoppedSomething = true
+        }
+        if (keepProtocol != VpnProtocol.IKEV2.name && ikev2Manager.isTunnelRunning) {
+            ikev2Manager.disconnect()
+            stoppedSomething = true
+        }
+        if (stoppedSomething) {
+            delay(250L)
+        }
+    }
+
+    fun onIkev2ConsentResult(granted: Boolean) {
+        _pendingIkev2ConsentIntent.value = null
+        viewModelScope.launch {
+            vpnControlMutex.withLock {
+                val target = pendingIkev2Profile
+                val isRotation = pendingIkev2IsRotation
+                pendingIkev2Profile = null
+                pendingIkev2IsRotation = false
+
+                if (!granted) {
+                    runCatching { repository.setVpnDesiredActive(false) }
+                    stateHolder.setDisconnected()
+                    return@withLock
+                }
+
+                if (target != null) {
+                    runCatching { repository.selectServer(target.id) }
+                }
+                startVpnServiceLocked(isRotation = isRotation)
+            }
+        }
+    }
+
+    fun submitOpenVpnCredentialsAndConnect(profileId: Long, username: String, password: String) {
+        viewModelScope.launch {
+            runCatching { repository.updateServerCredentials(profileId, username.trim(), password) }
+            _pendingOpenVpnAuthProfile.value = null
+            vpnControlMutex.withLock {
+                runCatching { repository.selectServer(profileId) }
+                startVpnServiceLocked()
+            }
+        }
+    }
+
+    fun dismissOpenVpnCredentialsPrompt() {
+        _pendingOpenVpnAuthProfile.value = null
     }
 
     fun stopVpnService() {
@@ -303,9 +457,17 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun stopVpnServiceLocked() {
         try {
             ipRefreshJob?.cancel()
+            pendingIkev2Profile = null
+            _pendingIkev2ConsentIntent.value = null
             runCatching { repository.setVpnDesiredActive(false) }
             if (wgManager.isTunnelRunning) {
                 wgManager.disconnect()
+            }
+            if (openVpnManager.isTunnelRunning) {
+                openVpnManager.disconnect()
+            }
+            if (ikev2Manager.isTunnelRunning) {
+                ikev2Manager.disconnect()
             }
             stopLocalDnsServiceAndAwait()
             stateHolder.setDisconnected()
@@ -351,20 +513,24 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     fun switchToWireGuardAndConnect(onNeedPermissionOrEmpty: () -> Unit) {
         viewModelScope.launch {
-            val nextWg = pickNextWireGuardProfile(serverProfiles.value, null)
-            if (nextWg == null) {
+            val nextRemote = pickNextRemoteProfile(serverProfiles.value, null)
+            if (nextRemote == null) {
                 onNeedPermissionOrEmpty()
                 return@launch
             }
             vpnControlMutex.withLock {
-                runCatching { repository.selectServer(nextWg.id) }
-                val needsConsent = (runCatching {
-                    com.wireguard.android.backend.GoBackend.VpnService.prepare(app)
-                }.getOrNull() ?: runCatching { android.net.VpnService.prepare(app) }.getOrNull()) != null
-                if (needsConsent) {
-                    onNeedPermissionOrEmpty()
-                } else {
+                runCatching { repository.selectServer(nextRemote.id) }
+                if (nextRemote.protocol == VpnProtocol.IKEV2.name) {
                     startVpnServiceLocked()
+                } else {
+                    val needsConsent = (runCatching {
+                        GoBackend.VpnService.prepare(app)
+                    }.getOrNull() ?: runCatching { VpnService.prepare(app) }.getOrNull()) != null
+                    if (needsConsent) {
+                        onNeedPermissionOrEmpty()
+                    } else {
+                        startVpnServiceLocked()
+                    }
                 }
             }
         }
@@ -374,41 +540,18 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         val profiles = serverProfiles.value
         val currentSelectedId = profiles.firstOrNull { it.isSelected }?.id
             ?: vpnState.value.activeProfileId
-        val nextProfile = pickNextWireGuardProfile(profiles, currentSelectedId)
+        val nextProfile = pickNextRemoteProfile(profiles, currentSelectedId)
             ?: return
 
         val prefs = repository.preferencesFlow.first()
-        val splitPackages = runCatching { repository.getSplitTunnelPackages() }.getOrDefault(emptyList())
         val wasProtected = vpnState.value.connectionState == VpnConnectionState.CONNECTED
-        val preRotateIp = _publicIpInfo.value.ip
 
         _rotationCountdownSeconds.value = prefs.autoIpRotationIntervalMinutes * 60
-        _publicIpInfo.value = PublicIpInfo("")
-        _isFetchingIp.value = true
         stateHolder.setRotatingIp(true)
 
         try {
-            runCatching { repository.setVpnDesiredActive(true) }
-            stopLocalDnsServiceAndAwait()
             repository.selectServer(nextProfile.id)
-            val adDns = WireGuardTunnelManager.resolveAdBlockDns(
-                adBlockEnabled = prefs.adBlockEnabled,
-                trackerBlockEnabled = prefs.trackerBlockEnabled,
-                malwareBlockEnabled = prefs.malwareBlockEnabled,
-                preferredDnsProvider = prefs.dnsProvider
-            )
-            wgManager.connect(
-                profile = nextProfile,
-                splitMode = prefs.splitTunnelMode,
-                splitPackages = splitPackages,
-                adBlockDnsServers = adDns,
-                isRotation = wasProtected
-            ) {
-                schedulePublicIpRefreshAfterConnect(
-                    expectVpnNetwork = true,
-                    previousIpToReplace = preRotateIp
-                )
-            }
+            startVpnServiceLocked(isRotation = wasProtected)
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
@@ -429,7 +572,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         ipRefreshJob = viewModelScope.launch {
             _isFetchingIp.value = true
             try {
-                // Wait 1500ms after GoBackend.setState(UP) so WireGuard handshake completes cleanly
+                // Wait 1500ms after tunnel UP so handshake/routing stabilizes before probing public IP
                 delay(1500L)
                 var latest = auditEngine.fetchPublicIpInfo(preferVpnNetwork = expectVpnNetwork)
                 val shouldRetry = latest.ip == "Unavailable" ||
@@ -505,14 +648,100 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun importWireGuardConfig(rawText: String, fileName: String, onResult: (Boolean) -> Unit) {
-        val parsedResult = WireGuardConfigParser.parse(rawText, fileName)
-        if (parsedResult.isFailure) {
-            onResult(false)
+    fun importVpnConfigAuto(
+        rawText: String,
+        fileName: String,
+        username: String = "",
+        password: String = "",
+        onResult: (VpnImportOutcome) -> Unit
+    ) {
+        val trimmed = rawText.trim()
+        if (trimmed.isBlank()) {
+            onResult(VpnImportOutcome.Failed("Empty configuration content."))
             return
         }
-        val parsed = parsedResult.getOrThrow()
-        val profile = WireGuardConfigParser.toServerProfile(parsed, fileName)
+
+        val preferOpenVpn = fileName.endsWith(".ovpn", ignoreCase = true) ||
+            OpenVpnConfigParser.isLikelyOpenVpnConfig(trimmed)
+
+        if (preferOpenVpn) {
+            val ovpnResult = OpenVpnConfigParser.parse(trimmed, fileName)
+            if (ovpnResult.isFailure) {
+                onResult(
+                    VpnImportOutcome.Failed(
+                        ovpnResult.exceptionOrNull()?.message ?: "Invalid OpenVPN (.ovpn) config."
+                    )
+                )
+                return
+            }
+            val parsed = ovpnResult.getOrThrow()
+            if (parsed.requiresUserPassPrompt && username.isBlank()) {
+                onResult(VpnImportOutcome.NeedsOpenVpnCredentials(trimmed, fileName))
+                return
+            }
+            val profile = OpenVpnConfigParser.toServerProfile(parsed, fileName, username, password)
+            persistAndActivateImportedProfile(profile, VpnProtocol.OPENVPN, onResult)
+            return
+        }
+
+        val wgResult = WireGuardConfigParser.parse(trimmed, fileName)
+        if (wgResult.isSuccess) {
+            val profile = WireGuardConfigParser.toServerProfile(wgResult.getOrThrow(), fileName)
+            persistAndActivateImportedProfile(profile, VpnProtocol.WIREGUARD, onResult)
+            return
+        }
+
+        val fallbackOvpn = OpenVpnConfigParser.parse(trimmed, fileName)
+        if (fallbackOvpn.isSuccess) {
+            val parsed = fallbackOvpn.getOrThrow()
+            if (parsed.requiresUserPassPrompt && username.isBlank()) {
+                onResult(VpnImportOutcome.NeedsOpenVpnCredentials(trimmed, fileName))
+                return
+            }
+            val profile = OpenVpnConfigParser.toServerProfile(parsed, fileName, username, password)
+            persistAndActivateImportedProfile(profile, VpnProtocol.OPENVPN, onResult)
+            return
+        }
+
+        onResult(
+            VpnImportOutcome.Failed(
+                wgResult.exceptionOrNull()?.message
+                    ?: "Unsupported or invalid WireGuard (.conf) / OpenVPN (.ovpn) config."
+            )
+        )
+    }
+
+    fun importWireGuardConfig(rawText: String, fileName: String, onResult: (Boolean) -> Unit) {
+        importVpnConfigAuto(rawText, fileName) { outcome ->
+            onResult(outcome is VpnImportOutcome.Imported)
+        }
+    }
+
+    fun saveIkev2Profile(
+        name: String,
+        serverAddr: String,
+        identity: String,
+        authType: Ikev2AuthType,
+        username: String,
+        passwordOrPsk: String,
+        caCertPem: String,
+        mtu: Int = 1400,
+        onResult: (Result<Unit>) -> Unit
+    ) {
+        val configResult = Ikev2ConfigCodec.validateAndBuild(
+            serverAddr = serverAddr,
+            identity = identity,
+            authType = authType,
+            username = username,
+            passwordOrPsk = passwordOrPsk,
+            caCertPem = caCertPem,
+            mtu = mtu
+        )
+        if (configResult.isFailure) {
+            onResult(Result.failure(configResult.exceptionOrNull() ?: IllegalArgumentException("Invalid IKEv2 settings")))
+            return
+        }
+        val profile = Ikev2ConfigCodec.toServerProfile(name, configResult.getOrThrow())
         viewModelScope.launch {
             try {
                 val id = repository.addCustomServer(profile)
@@ -525,11 +754,37 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                         startVpnServiceLocked()
                     }
                 }
-                onResult(true)
+                onResult(Result.success(Unit))
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (_: Throwable) {
-                onResult(false)
+            } catch (t: Throwable) {
+                onResult(Result.failure(t))
+            }
+        }
+    }
+
+    private fun persistAndActivateImportedProfile(
+        profile: VpnServerProfile,
+        protocol: VpnProtocol,
+        onResult: (VpnImportOutcome) -> Unit
+    ) {
+        viewModelScope.launch {
+            try {
+                val id = repository.addCustomServer(profile)
+                val measured = auditEngine.measureTcpLatency(profile.host, profile.port)
+                if (measured > 0) {
+                    repository.updateServerLatency(id, measured)
+                }
+                vpnControlMutex.withLock {
+                    if (vpnState.value.connectionState == VpnConnectionState.CONNECTED) {
+                        startVpnServiceLocked()
+                    }
+                }
+                onResult(VpnImportOutcome.Imported(protocol))
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                onResult(VpnImportOutcome.Failed(t.message ?: "Failed to save VPN profile."))
             }
         }
     }
@@ -597,9 +852,10 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun handleFilterShieldToggleChanged(wgDnsModeChanged: Boolean) {
+    private suspend fun handleFilterShieldToggleChanged(tunnelDnsModeChanged: Boolean) {
         notifyServiceReloadRules()
-        if (wgDnsModeChanged && wgManager.isTunnelRunning && vpnState.value.connectionState == VpnConnectionState.CONNECTED) {
+        val tunnelSupportsDnsOverride = wgManager.isTunnelRunning || openVpnManager.isTunnelRunning
+        if (tunnelDnsModeChanged && tunnelSupportsDnsOverride && vpnState.value.connectionState == VpnConnectionState.CONNECTED) {
             vpnControlMutex.withLock {
                 startVpnServiceLocked()
             }
@@ -681,7 +937,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                     isVietnamese = prefs.language == AppLanguage.VI
                 )
                 _auditReport.value = report
-                val refreshed = auditEngine.fetchPublicIpInfo(preferVpnNetwork = isVpn && wgManager.isTunnelRunning)
+                val refreshed = auditEngine.fetchPublicIpInfo(preferVpnNetwork = isVpn && isAnyRemoteTunnelRunning)
                 _publicIpInfo.value = refreshed
             } catch (ce: CancellationException) {
                 throw ce
@@ -865,7 +1121,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     private fun notifyServiceReloadRules() {
         if (AegisVpnService.isRunning &&
             vpnState.value.connectionState == VpnConnectionState.CONNECTED &&
-            !wgManager.isTunnelRunning
+            !isAnyRemoteTunnelRunning
         ) {
             runCatching {
                 val intent = Intent(app, AegisVpnService::class.java).apply {
@@ -877,20 +1133,25 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
-        fun pickNextWireGuardProfile(
+        fun pickNextRemoteProfile(
             allProfiles: List<VpnServerProfile>,
             currentId: Long?
         ): VpnServerProfile? {
-            val wgPool = allProfiles
+            val pool = allProfiles
                 .filter { !it.isLocalDnsOnly && it.rawConfig.isNotBlank() }
                 .sortedBy { it.id }
-            if (wgPool.isEmpty()) return null
-            val currentIdx = wgPool.indexOfFirst { it.id == currentId }
+            if (pool.isEmpty()) return null
+            val currentIdx = pool.indexOfFirst { it.id == currentId }
             return if (currentIdx == -1) {
-                wgPool.first()
+                pool.first()
             } else {
-                wgPool[(currentIdx + 1) % wgPool.size]
+                pool[(currentIdx + 1) % pool.size]
             }
         }
+
+        fun pickNextWireGuardProfile(
+            allProfiles: List<VpnServerProfile>,
+            currentId: Long?
+        ): VpnServerProfile? = pickNextRemoteProfile(allProfiles, currentId)
     }
 }

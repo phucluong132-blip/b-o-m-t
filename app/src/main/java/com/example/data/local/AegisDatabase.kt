@@ -5,6 +5,9 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+
 @Database(
     entities = [
         VpnServerProfile::class,
@@ -12,7 +15,7 @@ import androidx.room.RoomDatabase
         ThreatLogEntity::class,
         SplitTunnelAppEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AegisDatabase : RoomDatabase() {
@@ -25,6 +28,17 @@ abstract class AegisDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: AegisDatabase? = null
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE vpn_server_profiles ADD COLUMN authUsername TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE vpn_server_profiles ADD COLUMN authPassword TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AegisDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -32,6 +46,7 @@ abstract class AegisDatabase : RoomDatabase() {
                     AegisDatabase::class.java,
                     "aegis_guard_db"
                 )
+                    .addMigrations(MIGRATION_3_4)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

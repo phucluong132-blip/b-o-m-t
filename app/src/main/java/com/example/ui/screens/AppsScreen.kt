@@ -64,6 +64,7 @@ fun AppsScreen(
     splitMode: SplitTunnelMode,
     selectedCount: Int,
     pendingApply: Boolean,
+    isIkev2Selected: Boolean = false,
     onSearchChange: (String) -> Unit,
     onModeChange: (SplitTunnelMode) -> Unit,
     onToggleApp: (String, Boolean) -> Unit,
@@ -96,6 +97,23 @@ fun AppsScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+
+            if (isIkev2Selected) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = CyberAmberDim),
+                        border = BorderStroke(1.dp, CyberAmber.copy(alpha = 0.5f)),
+                        shape = MaterialTheme.shapes.medium
+                    ) {
+                        Text(
+                            text = strings.ikev2LimitationsNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CyberAmber,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        )
+                    }
                 }
             }
 

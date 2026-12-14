@@ -39,6 +39,9 @@ interface VpnServerDao {
     @Query("UPDATE vpn_server_profiles SET latencyMs = :latencyMs WHERE id = :id")
     suspend fun updateLatency(id: Long, latencyMs: Int)
 
+    @Query("UPDATE vpn_server_profiles SET authUsername = :username, authPassword = :password WHERE id = :id")
+    suspend fun updateCredentials(id: Long, username: String, password: String)
+
     @Query("DELETE FROM vpn_server_profiles WHERE id = :id AND isCustom = 1")
     suspend fun deleteCustomProfile(id: Long)
 

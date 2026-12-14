@@ -82,7 +82,9 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.data.local.VpnProtocol
 import com.example.ui.screens.AppsScreen
+import com.example.ui.screens.OpenVpnCredentialsDialog
 import com.example.ui.screens.SecurityAuditSettingsScreen
 import com.example.ui.screens.ServersScreen
 import com.example.ui.screens.ShieldScreen
@@ -149,8 +151,13 @@ fun AegisRootApp(viewModel: AegisViewModel) {
     val nextRotationServer by viewModel.nextRotationServer.collectAsStateWithLifecycle()
     val appUpdateStatus by viewModel.appUpdateStatus.collectAsStateWithLifecycle()
     val pendingInstallApk by viewModel.pendingInstallApk.collectAsStateWithLifecycle()
+    val pendingIkev2ConsentIntent by viewModel.pendingIkev2ConsentIntent.collectAsStateWithLifecycle()
+    val pendingOpenVpnAuthProfile by viewModel.pendingOpenVpnAuthProfile.collectAsStateWithLifecycle()
     val wireGuardPoolCount = remember(servers) {
         servers.count { !it.isLocalDnsOnly && it.rawConfig.isNotBlank() }
+    }
+    val selectedServer = remember(servers) {
+        servers.firstOrNull { it.isSelected } ?: servers.firstOrNull()
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -258,6 +265,28 @@ fun AegisRootApp(viewModel: AegisViewModel) {
         }
     }
 
+    val ikev2ConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val granted = result.resultCode == Activity.RESULT_OK
+        viewModel.onIkev2ConsentResult(granted)
+        if (!granted) {
+            scope.launch {
+                snackbarHostState.showSnackbar(strings.vpnPermissionDenied)
+            }
+        }
+    }
+
+    LaunchedEffect(pendingIkev2ConsentIntent) {
+        val consentIntent = pendingIkev2ConsentIntent ?: return@LaunchedEffect
+        runCatching {
+            ikev2ConsentLauncher.launch(consentIntent)
+        }.onFailure {
+            viewModel.onIkev2ConsentResult(false)
+            snackbarHostState.showSnackbar(strings.vpnPermissionDenied)
+        }
+    }
+
     val vpnPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -271,13 +300,18 @@ fun AegisRootApp(viewModel: AegisViewModel) {
     }
 
     val launchSystemPermissionChain: () -> Unit = {
-        val prepareIntent = runCatching {
-            com.wireguard.android.backend.GoBackend.VpnService.prepare(context)
-        }.getOrNull() ?: runCatching { VpnService.prepare(context) }.getOrNull()
-        if (prepareIntent != null) {
-            runCatching { vpnPermissionLauncher.launch(prepareIntent) }
-        } else {
+        val isIkev2Selected = selectedServer?.protocol == VpnProtocol.IKEV2.name
+        if (isIkev2Selected) {
             startVpnAfterPermission()
+        } else {
+            val prepareIntent = runCatching {
+                com.wireguard.android.backend.GoBackend.VpnService.prepare(context)
+            }.getOrNull() ?: runCatching { VpnService.prepare(context) }.getOrNull()
+            if (prepareIntent != null) {
+                runCatching { vpnPermissionLauncher.launch(prepareIntent) }
+            } else {
+                startVpnAfterPermission()
+            }
         }
     }
 
@@ -287,7 +321,8 @@ fun AegisRootApp(viewModel: AegisViewModel) {
         ) {
             viewModel.stopVpnService()
         } else {
-            val needsVpnPrepare = (runCatching {
+            val isIkev2Selected = selectedServer?.protocol == VpnProtocol.IKEV2.name
+            val needsVpnPrepare = !isIkev2Selected && (runCatching {
                 com.wireguard.android.backend.GoBackend.VpnService.prepare(context)
             }.getOrNull() ?: runCatching { VpnService.prepare(context) }.getOrNull()) != null
             val needsNotifPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -305,7 +340,8 @@ fun AegisRootApp(viewModel: AegisViewModel) {
     }
 
     val requestRotateIpNow: () -> Unit = {
-        val needsVpnPrepare = (runCatching {
+        val nextIsIkev2 = nextRotationServer?.protocol == VpnProtocol.IKEV2.name
+        val needsVpnPrepare = !nextIsIkev2 && (runCatching {
             com.wireguard.android.backend.GoBackend.VpnService.prepare(context)
         }.getOrNull() ?: runCatching { VpnService.prepare(context) }.getOrNull()) != null
         val needsNotifPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -454,8 +490,6 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                         }
                     }
 
-                    val selectedServer = servers.firstOrNull { it.isSelected } ?: servers.firstOrNull()
-
                     NavHost(
                         navController = navController,
                         startDestination = ROUTE_SHIELD,
@@ -514,7 +548,19 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 onToggleAutoRotate = viewModel::setAutoIpRotationEnabled,
                                 onSelectRotateInterval = viewModel::setAutoIpRotationInterval,
                                 onRotateIpNow = requestRotateIpNow,
-                                onImportWireGuardConf = viewModel::importWireGuardConfig,
+                                onImportVpnConfig = viewModel::importVpnConfigAuto,
+                                onSaveIkev2Profile = { name, serverAddr, identity, authType, username, passwordOrPsk, caCertPem, onResult ->
+                                    viewModel.saveIkev2Profile(
+                                        name = name,
+                                        serverAddr = serverAddr,
+                                        identity = identity,
+                                        authType = authType,
+                                        username = username,
+                                        passwordOrPsk = passwordOrPsk,
+                                        caCertPem = caCertPem,
+                                        onResult = onResult
+                                    )
+                                },
                                 onShowMessage = { msg ->
                                     scope.launch { snackbarHostState.showSnackbar(msg) }
                                 },
@@ -529,6 +575,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 splitMode = preferences.splitTunnelMode,
                                 selectedCount = selectedSplitCount,
                                 pendingApply = vpnState.splitTunnelPendingApply,
+                                isIkev2Selected = selectedServer?.protocol == VpnProtocol.IKEV2.name,
                                 onSearchChange = viewModel::updateAppSearchQuery,
                                 onModeChange = viewModel::setSplitTunnelMode,
                                 onToggleApp = viewModel::toggleSplitApp,
@@ -567,6 +614,17 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                     showDisclosureDialog = false
                     viewModel.acceptPermissionDisclosure()
                     launchSystemPermissionChain()
+                }
+            )
+        }
+
+        pendingOpenVpnAuthProfile?.let { profile ->
+            OpenVpnCredentialsDialog(
+                title = strings.openVpnCredentialsTitle,
+                subtitle = "${profile.name}: ${strings.openVpnCredentialsSubtitle}",
+                onDismiss = viewModel::dismissOpenVpnCredentialsPrompt,
+                onConfirm = { username, password ->
+                    viewModel.submitOpenVpnCredentialsAndConnect(profile.id, username, password)
                 }
             )
         }

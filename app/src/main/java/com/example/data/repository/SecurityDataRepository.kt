@@ -156,6 +156,10 @@ class SecurityDataRepository(
         serverDao.updateLatency(id, latencyMs)
     }
 
+    suspend fun updateServerCredentials(id: Long, username: String, password: String) = withContext(Dispatchers.IO) {
+        serverDao.updateCredentials(id, username, password)
+    }
+
     suspend fun addCustomRule(domain: String, category: RuleCategory) = withContext(Dispatchers.IO) {
         val normalized = domain.trim().lowercase()
             .removePrefix("https://")

@@ -88,6 +88,7 @@ googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.W
 dependencies {
   coreLibraryDesugaring(libs.desugar.jdk.libs)
   implementation(libs.wireguard.tunnel)
+  implementation(libs.vpnprotocols.openvpn)
   implementation(platform(libs.androidx.compose.bom))
   // implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
