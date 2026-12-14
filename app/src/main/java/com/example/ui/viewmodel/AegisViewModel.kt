@@ -770,18 +770,44 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             val isVi = preferences.value.language == AppLanguage.VI
             when (val result = updateManager.checkLatestRelease(repoSlugInput, BuildConfig.VERSION_NAME)) {
                 is ReleaseCheckResult.Available -> {
+                    if (result.resolvedRepoSlug != preferences.value.updateRepo) {
+                        runCatching { repository.setUpdateRepo(result.resolvedRepoSlug) }
+                    }
                     _appUpdateStatus.value = AppUpdateStatus.UpdateAvailable(result.release)
                 }
-                ReleaseCheckResult.UpToDate -> {
+                is ReleaseCheckResult.UpToDate -> {
+                    if (result.resolvedRepoSlug != preferences.value.updateRepo) {
+                        runCatching { repository.setUpdateRepo(result.resolvedRepoSlug) }
+                    }
                     _appUpdateStatus.value = AppUpdateStatus.UpToDate(BuildConfig.VERSION_NAME)
                 }
-                ReleaseCheckResult.NoReleaseFound -> {
+                is ReleaseCheckResult.NoReleaseFound -> {
                     _appUpdateStatus.value = if (isAutoCheck) {
                         AppUpdateStatus.Idle
                     } else {
                         AppUpdateStatus.Error(
-                            if (isVi) "Kho lưu trữ chưa có bản phát hành (Release) chứa tệp APK."
-                            else "No published GitHub Release with an APK asset was found yet."
+                            if (isVi) "Kho '${result.repoSlug}' chưa có bản phát hành (Release) nào. Hãy kiểm tra tab Actions trên GitHub xem workflow build APK đã chạy xong chưa."
+                            else "Repository '${result.repoSlug}' has no published Releases yet. Check the GitHub Actions tab to ensure the APK build workflow succeeded."
+                        )
+                    }
+                }
+                is ReleaseCheckResult.NoApkAssetInReleases -> {
+                    _appUpdateStatus.value = if (isAutoCheck) {
+                        AppUpdateStatus.Idle
+                    } else {
+                        AppUpdateStatus.Error(
+                            if (isVi) "Kho '${result.repoSlug}' đã có Release nhưng chưa đính kèm tệp .apk. Hãy kiểm tra log trên tab Actions của GitHub."
+                            else "Release found on '${result.repoSlug}', but no .apk asset is attached. Check GitHub Actions logs."
+                        )
+                    }
+                }
+                is ReleaseCheckResult.RepositoryNotFound -> {
+                    _appUpdateStatus.value = if (isAutoCheck) {
+                        AppUpdateStatus.Idle
+                    } else {
+                        AppUpdateStatus.Error(
+                            if (isVi) "Không tìm thấy kho '${result.repoSlug}' hoặc kho đang ở chế độ Riêng tư (Private). Nếu kho là Private, hãy vào GitHub → Settings → Change visibility → Public."
+                            else "Repository '${result.repoSlug}' was not found or is Private. On GitHub, open Settings → Change visibility → Public so updates can be checked."
                         )
                     }
                 }

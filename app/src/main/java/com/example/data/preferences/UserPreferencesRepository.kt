@@ -99,8 +99,13 @@ class UserPreferencesRepository(private val context: Context) {
             vpnDesiredActive = prefs[Keys.VPN_DESIRED_ACTIVE] ?: false,
             autoIpRotationEnabled = prefs[Keys.AUTO_IP_ROTATION_ENABLED] ?: false,
             autoIpRotationIntervalMinutes = validInterval,
-            updateRepo = prefs[Keys.GITHUB_UPDATE_REPO]?.let {
-                AppUpdateManager.normalizeRepoSlug(it)
+            updateRepo = prefs[Keys.GITHUB_UPDATE_REPO]?.let { raw ->
+                val normalized = AppUpdateManager.normalizeRepoSlug(raw)
+                if (normalized.equals("phucluong132-blip/bomt", ignoreCase = true)) {
+                    AppUpdateManager.DEFAULT_UPDATE_REPO
+                } else {
+                    normalized
+                }
             } ?: AppUpdateManager.DEFAULT_UPDATE_REPO
         )
     }

@@ -40,9 +40,11 @@ sealed interface ApkInstallLaunchResult {
 }
 
 sealed interface ReleaseCheckResult {
-    data class Available(val release: AppReleaseInfo) : ReleaseCheckResult
-    data object UpToDate : ReleaseCheckResult
-    data object NoReleaseFound : ReleaseCheckResult
+    data class Available(val release: AppReleaseInfo, val resolvedRepoSlug: String) : ReleaseCheckResult
+    data class UpToDate(val resolvedRepoSlug: String) : ReleaseCheckResult
+    data class NoReleaseFound(val repoSlug: String) : ReleaseCheckResult
+    data class NoApkAssetInReleases(val repoSlug: String) : ReleaseCheckResult
+    data class RepositoryNotFound(val repoSlug: String) : ReleaseCheckResult
     data class Failure(val reason: String) : ReleaseCheckResult
 }
 
@@ -56,47 +58,155 @@ class AppUpdateManager(private val context: Context) {
         .followSslRedirects(true)
         .build()
 
+    private enum class ProbeOutcome {
+        FOUND_RELEASE,
+        NO_APK_IN_RELEASES,
+        EMPTY_RELEASES,
+        REPO_NOT_FOUND,
+        HTTP_ERROR
+    }
+
+    private data class RepoProbe(
+        val outcome: ProbeOutcome,
+        val repoSlug: String,
+        val release: AppReleaseInfo? = null,
+        val errorMessage: String? = null
+    )
+
     suspend fun checkLatestRelease(
         repoInput: String,
         currentVersionName: String
     ): ReleaseCheckResult = withContext(Dispatchers.IO) {
-        val repoSlug = normalizeRepoSlug(repoInput)
+        val primarySlug = normalizeRepoSlug(repoInput)
             ?: return@withContext ReleaseCheckResult.Failure("Invalid repository format (expected owner/repo)")
 
-        val apiUrl = "https://api.github.com/repos/$repoSlug/releases/latest"
         try {
-            val request = Request.Builder()
-                .url(apiUrl)
-                .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", "AegisGuard-Android/${currentVersionName}")
-                .get()
-                .build()
-
-            httpClient.newCall(request).execute().use { response ->
-                if (response.code == 404) {
-                    return@withContext ReleaseCheckResult.NoReleaseFound
+            val probe = probeRepoForRelease(primarySlug, currentVersionName)
+            when (probe.outcome) {
+                ProbeOutcome.FOUND_RELEASE -> {
+                    val release = probe.release
+                    if (release != null) {
+                        return@withContext if (isNewerVersion(release.versionName, currentVersionName)) {
+                            ReleaseCheckResult.Available(release, probe.repoSlug)
+                        } else {
+                            ReleaseCheckResult.UpToDate(probe.repoSlug)
+                        }
+                    }
+                    ReleaseCheckResult.NoReleaseFound(primarySlug)
                 }
-                if (!response.isSuccessful) {
-                    return@withContext ReleaseCheckResult.Failure("GitHub API HTTP ${response.code}")
-                }
-                val body = response.body?.string().orEmpty()
-                if (body.isBlank()) {
-                    return@withContext ReleaseCheckResult.Failure("Empty response from GitHub")
-                }
-
-                val release = parseReleaseJson(body)
-                    ?: return@withContext ReleaseCheckResult.NoReleaseFound
-
-                if (isNewerVersion(release.versionName, currentVersionName)) {
-                    ReleaseCheckResult.Available(release)
-                } else {
-                    ReleaseCheckResult.UpToDate
-                }
+                ProbeOutcome.NO_APK_IN_RELEASES -> ReleaseCheckResult.NoApkAssetInReleases(primarySlug)
+                ProbeOutcome.EMPTY_RELEASES -> ReleaseCheckResult.NoReleaseFound(primarySlug)
+                ProbeOutcome.REPO_NOT_FOUND -> ReleaseCheckResult.RepositoryNotFound(primarySlug)
+                ProbeOutcome.HTTP_ERROR -> ReleaseCheckResult.Failure(probe.errorMessage ?: "GitHub API error")
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
             ReleaseCheckResult.Failure(t.localizedMessage ?: t.message ?: "Network error")
+        }
+    }
+
+    private fun probeRepoForRelease(repoSlug: String, currentVersionName: String): RepoProbe {
+        // 1. Fast path: /releases/latest
+        val latestUrl = "https://api.github.com/repos/$repoSlug/releases/latest"
+        val latestReq = buildGithubGetRequest(latestUrl, currentVersionName)
+        httpClient.newCall(latestReq).execute().use { response ->
+            when {
+                response.isSuccessful -> {
+                    val body = response.body?.string().orEmpty()
+                    val parsed = parseReleaseJson(body)
+                    if (parsed != null) {
+                        return RepoProbe(ProbeOutcome.FOUND_RELEASE, repoSlug, release = parsed)
+                    }
+                }
+                response.code == 403 || response.code == 429 -> {
+                    return RepoProbe(
+                        ProbeOutcome.HTTP_ERROR,
+                        repoSlug,
+                        errorMessage = formatRateLimitOrHttpError(response.code, response.header("X-RateLimit-Remaining"))
+                    )
+                }
+                response.code != 404 -> {
+                    return RepoProbe(
+                        ProbeOutcome.HTTP_ERROR,
+                        repoSlug,
+                        errorMessage = "GitHub API HTTP ${response.code}"
+                    )
+                }
+            }
+        }
+
+        // 2. Fallback: /releases?per_page=10 (catches prereleases & earlier releases with APK assets)
+        val listUrl = "https://api.github.com/repos/$repoSlug/releases?per_page=10"
+        val listReq = buildGithubGetRequest(listUrl, currentVersionName)
+        var listHadAnyRelease = false
+        httpClient.newCall(listReq).execute().use { response ->
+            when {
+                response.isSuccessful -> {
+                    val body = response.body?.string().orEmpty()
+                    val listResult = parseReleasesListJson(body)
+                    listHadAnyRelease = listResult.hadNonDraftRelease
+                    val best = listResult.bestRelease
+                    if (best != null) {
+                        return RepoProbe(ProbeOutcome.FOUND_RELEASE, repoSlug, release = best)
+                    }
+                    if (listHadAnyRelease) {
+                        return RepoProbe(ProbeOutcome.NO_APK_IN_RELEASES, repoSlug)
+                    }
+                }
+                response.code == 403 || response.code == 429 -> {
+                    return RepoProbe(
+                        ProbeOutcome.HTTP_ERROR,
+                        repoSlug,
+                        errorMessage = formatRateLimitOrHttpError(response.code, response.header("X-RateLimit-Remaining"))
+                    )
+                }
+                response.code != 404 -> {
+                    return RepoProbe(
+                        ProbeOutcome.HTTP_ERROR,
+                        repoSlug,
+                        errorMessage = "GitHub API HTTP ${response.code}"
+                    )
+                }
+            }
+        }
+
+        // 3. Distinguish "repo does not exist / is private" (404) from "repo is public but has 0 releases" (200)
+        val repoUrl = "https://api.github.com/repos/$repoSlug"
+        val repoReq = buildGithubGetRequest(repoUrl, currentVersionName)
+        httpClient.newCall(repoReq).execute().use { response ->
+            return when {
+                response.isSuccessful -> RepoProbe(ProbeOutcome.EMPTY_RELEASES, repoSlug)
+                response.code == 404 -> RepoProbe(ProbeOutcome.REPO_NOT_FOUND, repoSlug)
+                response.code == 403 || response.code == 429 -> RepoProbe(
+                    ProbeOutcome.HTTP_ERROR,
+                    repoSlug,
+                    errorMessage = formatRateLimitOrHttpError(response.code, response.header("X-RateLimit-Remaining"))
+                )
+                else -> RepoProbe(
+                    ProbeOutcome.HTTP_ERROR,
+                    repoSlug,
+                    errorMessage = "GitHub API HTTP ${response.code}"
+                )
+            }
+        }
+    }
+
+    private fun buildGithubGetRequest(url: String, currentVersionName: String): Request {
+        return Request.Builder()
+            .url(url)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("User-Agent", "AegisGuard-Android/$currentVersionName")
+            .get()
+            .build()
+    }
+
+    private fun formatRateLimitOrHttpError(code: Int, rateRemaining: String?): String {
+        return if (rateRemaining == "0" || code == 429) {
+            "GitHub API rate limit exceeded (HTTP $code). Please retry in a few minutes."
+        } else {
+            "GitHub API HTTP $code"
         }
     }
 
@@ -206,8 +316,13 @@ class AppUpdateManager(private val context: Context) {
         }
     }
 
+    data class ParsedReleaseList(
+        val bestRelease: AppReleaseInfo?,
+        val hadNonDraftRelease: Boolean
+    )
+
     companion object {
-        const val DEFAULT_UPDATE_REPO = "phucluong132-blip/bomt"
+        const val DEFAULT_UPDATE_REPO = "phucluong132-blip/b-o-m-t"
         private val REPO_REGEX = Regex("^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 
         fun normalizeRepoSlug(rawInput: String): String? {
@@ -222,6 +337,27 @@ class AppUpdateManager(private val context: Context) {
 
         fun parseReleaseJson(jsonText: String): AppReleaseInfo? {
             val root = MinimalJsonParser.parseObjectOrNull(jsonText) ?: return null
+            return parseReleaseMap(root)
+        }
+
+        fun parseReleasesListJson(jsonText: String): ParsedReleaseList {
+            val items = MinimalJsonParser.parseArrayOrNull(jsonText)
+                ?: return ParsedReleaseList(bestRelease = null, hadNonDraftRelease = false)
+            var hadNonDraft = false
+            val validReleases = mutableListOf<AppReleaseInfo>()
+            for (item in items) {
+                val map = item as? Map<*, *> ?: continue
+                if (map["draft"] as? Boolean == true) continue
+                hadNonDraft = true
+                parseReleaseMap(map)?.let { validReleases.add(it) }
+            }
+            val best = validReleases.maxWithOrNull { a, b ->
+                compareVersions(a.versionName, b.versionName)
+            }
+            return ParsedReleaseList(bestRelease = best, hadNonDraftRelease = hadNonDraft)
+        }
+
+        private fun parseReleaseMap(root: Map<*, *>): AppReleaseInfo? {
             if (root["draft"] as? Boolean == true) return null
 
             val tagName = (root["tag_name"] as? String).orEmpty().trim()
@@ -259,6 +395,18 @@ class AppUpdateManager(private val context: Context) {
                 apkDownloadUrl = apkUrl,
                 apkSizeBytes = apkSize
             )
+        }
+
+        fun compareVersions(a: String, b: String): Int {
+            val aParts = parseNumericParts(a)
+            val bParts = parseNumericParts(b)
+            val maxLen = maxOf(aParts.size, bParts.size)
+            for (i in 0 until maxLen) {
+                val av = aParts.getOrElse(i) { 0 }
+                val bv = bParts.getOrElse(i) { 0 }
+                if (av != bv) return av.compareTo(bv)
+            }
+            return 0
         }
 
         fun stripVersionPrefix(raw: String): String {
@@ -308,6 +456,14 @@ private object MinimalJsonParser {
             val parsed = cursor.readValue()
             @Suppress("UNCHECKED_CAST")
             parsed as? Map<String, Any?>
+        }.getOrNull()
+    }
+
+    fun parseArrayOrNull(json: String): List<Any?>? {
+        return runCatching {
+            val cursor = Cursor(json)
+            val parsed = cursor.readValue()
+            parsed as? List<*>
         }.getOrNull()
     }
 

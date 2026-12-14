@@ -13,16 +13,16 @@ class AppUpdateManagerTest {
     @Test
     fun normalizeRepoSlug_acceptsSlugAndGithubUrls_rejectsInvalid() {
         assertEquals(
-            "phucluong132-blip/bomt",
-            AppUpdateManager.normalizeRepoSlug("phucluong132-blip/bomt")
+            "phucluong132-blip/b-o-m-t",
+            AppUpdateManager.normalizeRepoSlug("phucluong132-blip/b-o-m-t")
         )
         assertEquals(
-            "phucluong132-blip/bomt",
-            AppUpdateManager.normalizeRepoSlug("  https://github.com/phucluong132-blip/bomt/  ")
+            "phucluong132-blip/b-o-m-t",
+            AppUpdateManager.normalizeRepoSlug("  https://github.com/phucluong132-blip/b-o-m-t/  ")
         )
         assertEquals(
-            "phucluong132-blip/bomt",
-            AppUpdateManager.normalizeRepoSlug("github.com/phucluong132-blip/bomt.git")
+            "phucluong132-blip/b-o-m-t",
+            AppUpdateManager.normalizeRepoSlug("github.com/phucluong132-blip/b-o-m-t.git")
         )
         assertNull(AppUpdateManager.normalizeRepoSlug(""))
         assertNull(AppUpdateManager.normalizeRepoSlug("only-owner"))
@@ -50,12 +50,12 @@ class AppUpdateManagerTest {
               "assets": [
                 {
                   "name": "checksums.txt",
-                  "browser_download_url": "https://github.com/phucluong132-blip/bomt/releases/download/v1.0.14/checksums.txt",
+                  "browser_download_url": "https://github.com/phucluong132-blip/b-o-m-t/releases/download/v1.0.14/checksums.txt",
                   "size": 128
                 },
                 {
                   "name": "app-debug.apk",
-                  "browser_download_url": "https://github.com/phucluong132-blip/bomt/releases/download/v1.0.14/app-debug.apk",
+                  "browser_download_url": "https://github.com/phucluong132-blip/b-o-m-t/releases/download/v1.0.14/app-debug.apk",
                   "size": 24500000
                 }
               ]
@@ -68,7 +68,7 @@ class AppUpdateManagerTest {
         assertEquals("1.0.14", info.versionName)
         assertEquals("app-debug.apk", info.apkName)
         assertEquals(
-            "https://github.com/phucluong132-blip/bomt/releases/download/v1.0.14/app-debug.apk",
+            "https://github.com/phucluong132-blip/b-o-m-t/releases/download/v1.0.14/app-debug.apk",
             info.apkDownloadUrl
         )
         assertEquals(24500000L, info.apkSizeBytes)
@@ -80,12 +80,55 @@ class AppUpdateManagerTest {
               "assets": [
                 {
                   "name": "app-debug.apk",
-                  "browser_download_url": "https://github.com/phucluong132-blip/bomt/releases/download/v1.0.15/app-debug.apk",
+                  "browser_download_url": "https://github.com/phucluong132-blip/b-o-m-t/releases/download/v1.0.15/app-debug.apk",
                   "size": 100
                 }
               ]
             }
         """.trimIndent()
         assertNull(AppUpdateManager.parseReleaseJson(draftJson))
+    }
+
+    @Test
+    fun parseReleasesListJson_picksHighestVersionWithApkAndSkipsDraftsOrEmpty() {
+        val listJson = """
+            [
+              {
+                "tag_name": "v1.0.20",
+                "draft": true,
+                "assets": [
+                  {
+                    "name": "app-debug.apk",
+                    "browser_download_url": "https://github.com/phucluong132-blip/b-o-m-t/releases/download/v1.0.20/app-debug.apk",
+                    "size": 100
+                  }
+                ]
+              },
+              {
+                "tag_name": "v1.0.19",
+                "draft": false,
+                "prerelease": true,
+                "assets": []
+              },
+              {
+                "tag_name": "v1.0.18",
+                "draft": false,
+                "prerelease": true,
+                "assets": [
+                  {
+                    "name": "app-debug.apk",
+                    "browser_download_url": "https://github.com/phucluong132-blip/b-o-m-t/releases/download/v1.0.18/app-debug.apk",
+                    "size": 12345678
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        val parsed = AppUpdateManager.parseReleasesListJson(listJson)
+        assertTrue(parsed.hadNonDraftRelease)
+        val best = parsed.bestRelease ?: error("Expected release")
+        assertEquals("v1.0.18", best.tagName)
+        assertEquals("1.0.18", best.versionName)
     }
 }
