@@ -1,9 +1,12 @@
 package com.example
 
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.test.core.app.ApplicationProvider
 import com.example.vpn.AegisVpnService
+import com.example.vpn.BootRestoreReceiver
+import com.example.vpn.VpnKeepAliveService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -26,6 +29,7 @@ class ExampleRobolectricTest {
         )
         val serviceNames = packageInfo.services?.map { it.name }.orEmpty().toSet()
         assertTrue(serviceNames.contains(AegisVpnService::class.java.name))
+        assertTrue(serviceNames.contains(VpnKeepAliveService::class.java.name))
         assertTrue(serviceNames.contains("com.wireguard.android.backend.GoBackend\$VpnService"))
         assertTrue(serviceNames.contains("com.tim.openvpn.service.OpenVPNService"))
 
@@ -33,5 +37,19 @@ class ExampleRobolectricTest {
         assertTrue(requestedPermissions.contains(android.Manifest.permission.INTERNET))
         assertTrue(requestedPermissions.contains(android.Manifest.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS))
         assertTrue(requestedPermissions.contains(android.Manifest.permission.RECEIVE_BOOT_COMPLETED))
+        assertTrue(requestedPermissions.contains(android.Manifest.permission.FOREGROUND_SERVICE))
+        assertTrue(requestedPermissions.contains(android.Manifest.permission.FOREGROUND_SERVICE_SPECIAL_USE))
+
+        val restoreReceivers = context.packageManager.queryBroadcastReceivers(
+            Intent(BootRestoreReceiver.ACTION_RESTORE_VPN).setPackage(context.packageName),
+            0
+        )
+        assertTrue(restoreReceivers.any { it.activityInfo.name == BootRestoreReceiver::class.java.name })
+
+        val quickBootReceivers = context.packageManager.queryBroadcastReceivers(
+            Intent("android.intent.action.QUICKBOOT_POWERON").setPackage(context.packageName),
+            0
+        )
+        assertTrue(quickBootReceivers.any { it.activityInfo.name == BootRestoreReceiver::class.java.name })
     }
 }

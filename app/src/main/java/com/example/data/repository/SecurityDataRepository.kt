@@ -249,4 +249,5 @@ class SecurityDataRepository(
     suspend fun setAutoIpRotationIntervalMinutes(minutes: Int) = prefsRepo.setAutoIpRotationIntervalMinutes(minutes)
     suspend fun setUpdateRepo(repo: String) = prefsRepo.setUpdateRepo(repo)
     suspend fun setVpnDesiredActive(desired: Boolean) = prefsRepo.setVpnDesiredActive(desired)
+    suspend fun setAutoReconnectEnabled(enabled: Boolean) = prefsRepo.setAutoReconnectEnabled(enabled)
 }

@@ -1,6 +1,5 @@
 package com.example.vpn
 
-import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -10,7 +9,6 @@ import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import android.util.Log
 import com.example.AegisApplication
@@ -119,6 +117,7 @@ class AegisVpnService : VpnService() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
+                VpnKeepAliveService.stop(this)
                 if (startForegroundWithNotification()) {
                     isRunning = true
                     startVpnTunnel()
@@ -415,23 +414,7 @@ class AegisVpnService : VpnService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         if (isRunning) {
-            runCatching {
-                val restoreIntent = Intent(applicationContext, BootRestoreReceiver::class.java).apply {
-                    action = BootRestoreReceiver.ACTION_RESTORE_VPN
-                }
-                val pending = PendingIntent.getBroadcast(
-                    applicationContext,
-                    1099,
-                    restoreIntent,
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-                )
-                val alarmManager = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-                alarmManager?.set(
-                    AlarmManager.ELAPSED_REALTIME,
-                    SystemClock.elapsedRealtime() + 1500L,
-                    pending
-                )
-            }
+            VpnKeepAliveService.scheduleImmediateRestoreAlarm(applicationContext, 1200L)
         }
         super.onTaskRemoved(rootIntent)
     }
@@ -511,9 +494,13 @@ class AegisVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        val wasUnexpectedStop = isRunning
         isRunning = false
         closeTunnelDescriptor()
         serviceScope.cancel()
+        if (wasUnexpectedStop) {
+            VpnKeepAliveService.scheduleImmediateRestoreAlarm(applicationContext, 1500L)
+        }
         super.onDestroy()
     }
 }

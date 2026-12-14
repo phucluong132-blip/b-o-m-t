@@ -1,12 +1,17 @@
 package com.example
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
 import android.util.Log
 import com.example.data.local.AegisDatabase
 import com.example.data.local.VpnProtocol
+import com.example.data.preferences.AppLanguage
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.SecurityDataRepository
 import com.example.update.AppUpdateManager
@@ -17,6 +22,7 @@ import com.example.vpn.NetworkAuditEngine
 import com.example.vpn.OpenVpnConfigParser
 import com.example.vpn.OpenVpnSplitTunnelStore
 import com.example.vpn.OpenVpnTunnelManager
+import com.example.vpn.VpnKeepAliveService
 import com.example.vpn.VpnStateHolder
 import com.example.vpn.WireGuardTunnelManager
 import com.tim.basevpn.vpn.api.VpnApplicationsFilter
@@ -30,6 +36,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -44,6 +51,12 @@ class AegisApplication : Application() {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + appExceptionHandler)
 
     val vpnControlMutex = Mutex()
+
+    @Volatile
+    private var latestLanguage: AppLanguage = AppLanguage.VI
+    private var networkRecoveryJob: Job? = null
+    private var unexpectedDropJob: Job? = null
+    private var networkCallbackRegistered: Boolean = false
 
     lateinit var database: AegisDatabase
         private set
@@ -97,9 +110,149 @@ class AegisApplication : Application() {
         appUpdateManager = AppUpdateManager(this)
 
         appScope.launch {
+            repository.preferencesFlow.collect { prefs ->
+                latestLanguage = prefs.language
+            }
+        }
+
+        registerNetworkRecoveryCallback()
+
+        appScope.launch {
             runCatching { repository.ensureSeeded() }
             delay(800L)
             restoreDesiredVpnIfNeeded()
+        }
+    }
+
+    fun currentLanguageSnapshot(): AppLanguage = latestLanguage
+
+    fun isAnyTunnelCurrentlyRunning(): Boolean {
+        if (!::wireGuardTunnelManager.isInitialized) return AegisVpnService.isRunning
+        return AegisVpnService.isRunning ||
+            wireGuardTunnelManager.isTunnelRunning ||
+            openVpnTunnelManager.isTunnelRunning ||
+            ikev2TunnelManager.isTunnelRunning
+    }
+
+    fun syncKeepAliveForRemoteVpn(active: Boolean) {
+        if (active) {
+            VpnKeepAliveService.start(this)
+        } else {
+            VpnKeepAliveService.stop(this)
+        }
+    }
+
+    fun disconnectAllByUserAsync(onFinished: () -> Unit = {}) {
+        if (!::repository.isInitialized) {
+            VpnKeepAliveService.stop(this)
+            onFinished()
+            return
+        }
+        appScope.launch {
+            try {
+                vpnControlMutex.withLock {
+                    runCatching { repository.setVpnDesiredActive(false) }
+                    if (wireGuardTunnelManager.isTunnelRunning) {
+                        runCatching { wireGuardTunnelManager.disconnect() }
+                    }
+                    if (openVpnTunnelManager.isTunnelRunning) {
+                        runCatching { openVpnTunnelManager.disconnect() }
+                    }
+                    if (ikev2TunnelManager.isTunnelRunning) {
+                        runCatching { ikev2TunnelManager.disconnect() }
+                    }
+                    if (AegisVpnService.isRunning) {
+                        runCatching {
+                            val stopIntent = Intent(this@AegisApplication, AegisVpnService::class.java).apply {
+                                action = AegisVpnService.ACTION_DISCONNECT
+                            }
+                            startService(stopIntent)
+                        }
+                    }
+                    vpnStateHolder.setDisconnected()
+                    VpnKeepAliveService.stop(this@AegisApplication)
+                }
+            } finally {
+                onFinished()
+            }
+        }
+    }
+
+    fun onUnexpectedTunnelDrop(protocolName: String) {
+        if (!::repository.isInitialized) return
+        unexpectedDropJob?.cancel()
+        unexpectedDropJob = appScope.launch {
+            delay(1500L)
+            try {
+                if (vpnControlMutex.isLocked || isAnyTunnelCurrentlyRunning()) return@launch
+                val prefs = repository.preferencesFlow.first()
+                if (!prefs.vpnDesiredActive || !prefs.autoReconnectEnabled) {
+                    VpnKeepAliveService.stop(this@AegisApplication)
+                    return@launch
+                }
+                val selected = repository.getSelectedServer()
+                val needsVpnServiceConsent = selected?.protocol != VpnProtocol.IKEV2.name
+                if (needsVpnServiceConsent) {
+                    val hasConsent = (runCatching { GoBackend.VpnService.prepare(this@AegisApplication) }.getOrNull()
+                        ?: runCatching { VpnService.prepare(this@AegisApplication) }.getOrNull()) == null
+                    if (!hasConsent) {
+                        Log.i("AegisApplication", "System VPN consent revoked while $protocolName was active; disabling desired flag")
+                        runCatching { repository.setVpnDesiredActive(false) }
+                        VpnKeepAliveService.stop(this@AegisApplication)
+                        return@launch
+                    }
+                }
+                Log.i("AegisApplication", "Unexpected $protocolName drop detected; restoring persistent tunnel")
+                restoreDesiredVpnIfNeeded()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.w("AegisApplication", "Unexpected drop recovery failed", t)
+            }
+        }
+    }
+
+    private fun registerNetworkRecoveryCallback() {
+        if (networkCallbackRegistered || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        runCatching {
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    scheduleNetworkRestoreCheck()
+                }
+
+                override fun onCapabilitiesChanged(
+                    network: Network,
+                    networkCapabilities: NetworkCapabilities
+                ) {
+                    if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                        scheduleNetworkRestoreCheck()
+                    }
+                }
+            })
+            networkCallbackRegistered = true
+        }.onFailure { err ->
+            Log.w("AegisApplication", "Unable to register default network callback", err)
+        }
+    }
+
+    private fun scheduleNetworkRestoreCheck() {
+        if (!::repository.isInitialized) return
+        networkRecoveryJob?.cancel()
+        networkRecoveryJob = appScope.launch {
+            delay(2000L)
+            try {
+                if (vpnControlMutex.isLocked || isAnyTunnelCurrentlyRunning()) return@launch
+                val prefs = repository.preferencesFlow.first()
+                if (prefs.vpnDesiredActive && prefs.autoReconnectEnabled) {
+                    Log.i("AegisApplication", "Network available; verifying desired persistent VPN")
+                    restoreDesiredVpnIfNeeded()
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.w("AegisApplication", "Network recovery check failed", t)
+            }
         }
     }
 
@@ -123,12 +276,15 @@ class AegisApplication : Application() {
             try {
                 repository.ensureSeeded()
                 val prefs = repository.preferencesFlow.first()
-                if (!prefs.vpnDesiredActive) return@withLock
-                if (AegisVpnService.isRunning ||
-                    wireGuardTunnelManager.isTunnelRunning ||
-                    openVpnTunnelManager.isTunnelRunning ||
-                    ikev2TunnelManager.isTunnelRunning
-                ) {
+                if (!prefs.vpnDesiredActive) {
+                    VpnKeepAliveService.stop(this)
+                    return@withLock
+                }
+                if (isAnyTunnelCurrentlyRunning()) {
+                    val selected = repository.getSelectedServer()
+                    if (selected != null && !selected.isLocalDnsOnly && !AegisVpnService.isRunning) {
+                        VpnKeepAliveService.start(this)
+                    }
                     return@withLock
                 }
 
@@ -146,13 +302,16 @@ class AegisApplication : Application() {
                             val hasConsent = runCatching { VpnService.prepare(this) }.getOrNull() == null
                             if (!hasConsent) {
                                 repository.setVpnDesiredActive(false)
+                                VpnKeepAliveService.stop(this)
                                 return@withLock
                             }
                             val parsed = OpenVpnConfigParser.parse(profile.rawConfig, profile.name).getOrNull()
                             if (parsed?.requiresUserPassPrompt == true && profile.authUsername.isBlank()) {
                                 repository.setVpnDesiredActive(false)
+                                VpnKeepAliveService.stop(this)
                                 return@withLock
                             }
+                            VpnKeepAliveService.start(this)
                             openVpnTunnelManager.connect(
                                 profile = profile,
                                 splitMode = prefs.splitTunnelMode,
@@ -161,10 +320,12 @@ class AegisApplication : Application() {
                             ) {}
                         }
                         VpnProtocol.IKEV2.name -> {
+                            VpnKeepAliveService.start(this)
                             val outcome = ikev2TunnelManager.connect(profile = profile) {}
                             if (outcome is Ikev2ConnectOutcome.NeedsConsent) {
                                 repository.setVpnDesiredActive(false)
                                 vpnStateHolder.setDisconnected()
+                                VpnKeepAliveService.stop(this)
                             }
                         }
                         else -> {
@@ -172,8 +333,10 @@ class AegisApplication : Application() {
                                 ?: runCatching { VpnService.prepare(this) }.getOrNull()) == null
                             if (!hasConsent) {
                                 repository.setVpnDesiredActive(false)
+                                VpnKeepAliveService.stop(this)
                                 return@withLock
                             }
+                            VpnKeepAliveService.start(this)
                             wireGuardTunnelManager.connect(
                                 profile = profile,
                                 splitMode = prefs.splitTunnelMode,
@@ -186,8 +349,10 @@ class AegisApplication : Application() {
                     val hasConsent = runCatching { VpnService.prepare(this) }.getOrNull() == null
                     if (!hasConsent) {
                         repository.setVpnDesiredActive(false)
+                        VpnKeepAliveService.stop(this)
                         return@withLock
                     }
+                    VpnKeepAliveService.stop(this)
                     val intent = Intent(this, AegisVpnService::class.java).apply {
                         action = AegisVpnService.ACTION_CONNECT
                     }

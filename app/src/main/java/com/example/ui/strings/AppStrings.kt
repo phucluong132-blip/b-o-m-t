@@ -167,7 +167,14 @@ data class AppStrings(
     val batteryOptNeedsBadge: String,
     val batteryOptDesc: String,
     val batteryOptButton: String,
-    val batteryOptSettingsButton: String
+    val batteryOptSettingsButton: String,
+    val autoReconnectTitle: String,
+    val autoReconnectDesc: String,
+    val alwaysOnVpnButton: String,
+    val autostartSettingsButton: String,
+    val hyperOsRecentsLockTip: String,
+    val shieldBatteryWarningTitle: String,
+    val shieldBatteryWarningAction: String
 )
 
 val ViStrings = AppStrings(
@@ -334,7 +341,14 @@ val ViStrings = AppStrings(
     batteryOptNeedsBadge = "CẦN THIẾT LẬP",
     batteryOptDesc = "Trên HyperOS và Android 14–16, hãy chọn \"Không hạn chế\" (Bỏ qua tối ưu hóa pin) để hệ thống không tắt ngầm đường hầm VPN khi khóa màn hình.",
     batteryOptButton = "Bỏ qua tối ưu hóa pin",
-    batteryOptSettingsButton = "Mở lại cài đặt tối ưu hóa pin"
+    batteryOptSettingsButton = "Mở lại cài đặt tối ưu hóa pin",
+    autoReconnectTitle = "Watchdog tự khôi phục VPN nền",
+    autoReconnectDesc = "Giữ tiến trình nền luôn hoạt động và tự kết nối lại nếu hệ thống hoặc chuyển mạng làm rớt VPN",
+    alwaysOnVpnButton = "Always-on VPN hệ thống",
+    autostartSettingsButton = "Quyền Tự khởi chạy / Chạy nền",
+    hyperOsRecentsLockTip = "Mẹo Xiaomi HyperOS: Mở Đa nhiệm → nhấn giữ AegisGuard → chọn biểu tượng Ổ khóa để khóa RAM.",
+    shieldBatteryWarningTitle = "Pin đang giới hạn chạy nền — HyperOS có thể đóng VPN khi tắt màn hình",
+    shieldBatteryWarningAction = "Thiết lập"
 )
 
 val EnStrings = AppStrings(
@@ -501,7 +515,14 @@ val EnStrings = AppStrings(
     batteryOptNeedsBadge = "ACTION NEEDED",
     batteryOptDesc = "On Xiaomi HyperOS & Android 14–16, allow \"Unrestricted\" battery usage so the system keeps the VPN shield running when your screen is locked.",
     batteryOptButton = "Ignore Battery Optimization",
-    batteryOptSettingsButton = "Review Battery Optimization"
+    batteryOptSettingsButton = "Review Battery Optimization",
+    autoReconnectTitle = "Background Watchdog Auto-Reconnect",
+    autoReconnectDesc = "Keeps the VPN foreground process persistent and auto-reconnects if killed by OS or network changes",
+    alwaysOnVpnButton = "System Always-on VPN",
+    autostartSettingsButton = "Allow Autostart & Background",
+    hyperOsRecentsLockTip = "Xiaomi HyperOS Tip: Open Recents → long-press AegisGuard → tap Lock icon to prevent RAM cleanup.",
+    shieldBatteryWarningTitle = "Battery optimization is active — OS may close VPN when screen turns off",
+    shieldBatteryWarningAction = "Fix"
 )
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

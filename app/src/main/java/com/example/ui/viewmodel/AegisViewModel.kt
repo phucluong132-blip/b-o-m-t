@@ -314,6 +314,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                         _publicIpInfo.value = PublicIpInfo("")
                         _isFetchingIp.value = true
                         stopOtherTunnelsLocked(keepProtocol = VpnProtocol.OPENVPN.name)
+                        app.syncKeepAliveForRemoteVpn(true)
 
                         openVpnManager.connect(
                             profile = profile,
@@ -333,6 +334,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                         _publicIpInfo.value = PublicIpInfo("")
                         _isFetchingIp.value = true
                         stopOtherTunnelsLocked(keepProtocol = VpnProtocol.IKEV2.name)
+                        app.syncKeepAliveForRemoteVpn(true)
 
                         when (val outcome = ikev2Manager.connect(
                             profile = profile,
@@ -346,12 +348,14 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                             Ikev2ConnectOutcome.Started -> Unit
                             is Ikev2ConnectOutcome.NeedsConsent -> {
                                 _isFetchingIp.value = false
+                                app.syncKeepAliveForRemoteVpn(false)
                                 pendingIkev2Profile = profile
                                 pendingIkev2IsRotation = isRotation
                                 _pendingIkev2ConsentIntent.value = outcome.intent
                             }
                             is Ikev2ConnectOutcome.Failed -> {
                                 _isFetchingIp.value = false
+                                app.syncKeepAliveForRemoteVpn(false)
                                 runCatching { repository.setVpnDesiredActive(false) }
                             }
                         }
@@ -370,6 +374,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                         _publicIpInfo.value = PublicIpInfo("")
                         _isFetchingIp.value = true
                         stopOtherTunnelsLocked(keepProtocol = VpnProtocol.WIREGUARD.name)
+                        app.syncKeepAliveForRemoteVpn(true)
 
                         wgManager.connect(
                             profile = profile,
@@ -386,6 +391,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             } else {
+                app.syncKeepAliveForRemoteVpn(false)
                 stopOtherTunnelsLocked(keepProtocol = VpnProtocol.LOCAL_SHIELD.name)
                 startLocalDnsServiceOnly()
                 schedulePublicIpRefreshAfterConnect(expectVpnNetwork = false, previousIpToReplace = "")
@@ -477,6 +483,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             pendingIkev2Profile = null
             _pendingIkev2ConsentIntent.value = null
             runCatching { repository.setVpnDesiredActive(false) }
+            app.syncKeepAliveForRemoteVpn(false)
             if (wgManager.isTunnelRunning) {
                 wgManager.disconnect()
             }
@@ -989,6 +996,12 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     fun setKillSwitchAlert(enabled: Boolean) {
         viewModelScope.launch {
             runCatching { repository.setKillSwitchAlertEnabled(enabled) }
+        }
+    }
+
+    fun setAutoReconnectEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching { repository.setAutoReconnectEnabled(enabled) }
         }
     }
 

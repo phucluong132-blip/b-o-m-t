@@ -195,6 +195,8 @@ class Ikev2TunnelManager(
                 } else if (notifiedConnected) {
                     activeProfileId = null
                     stateHolder.setDisconnected()
+                    (context.applicationContext as? com.example.AegisApplication)
+                        ?.onUnexpectedTunnelDrop("IKEv2")
                     return@launch
                 } else if (stateCode == VpnProfileState.STATE_DISCONNECTED && elapsedMs > 2_500L) {
                     activeProfileId = null

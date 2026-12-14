@@ -80,6 +80,8 @@ class OpenVpnTunnelManager(
     private var pendingConnectedCallback: (() -> Unit)? = null
     @Volatile
     private var suppressDisconnectSync: Boolean = false
+    @Volatile
+    private var wasConnectedSuccessfully: Boolean = false
 
     val isTunnelRunning: Boolean
         get() {
@@ -114,6 +116,7 @@ class OpenVpnTunnelManager(
                         is VpnUiState.Connected -> {
                             if (activeProfileId != null) {
                                 timeoutJob?.cancel()
+                                wasConnectedSuccessfully = true
                                 stateHolder.setConnected(activeDnsDisplay)
                                 val cb = pendingConnectedCallback
                                 pendingConnectedCallback = null
@@ -125,11 +128,17 @@ class OpenVpnTunnelManager(
                                 timeoutJob?.cancel()
                                 pendingConnectedCallback = null
                                 val reason = state.reason
+                                val hadConnected = wasConnectedSuccessfully
+                                wasConnectedSuccessfully = false
                                 activeProfileId = null
                                 if (reason == DisconnectReason.ConnectionFailed) {
                                     stateHolder.setError("OpenVPN connection failed. Verify server, credentials, or network.")
                                 } else {
                                     stateHolder.setDisconnected()
+                                }
+                                if (hadConnected) {
+                                    (context.applicationContext as? com.example.AegisApplication)
+                                        ?.onUnexpectedTunnelDrop("OpenVPN")
                                 }
                             }
                         }
@@ -137,8 +146,14 @@ class OpenVpnTunnelManager(
                             if (activeProfileId != null) {
                                 timeoutJob?.cancel()
                                 pendingConnectedCallback = null
+                                val hadConnected = wasConnectedSuccessfully
+                                wasConnectedSuccessfully = false
                                 activeProfileId = null
                                 stateHolder.setError("OpenVPN service unavailable (${state.reason}).")
+                                if (hadConnected) {
+                                    (context.applicationContext as? com.example.AegisApplication)
+                                        ?.onUnexpectedTunnelDrop("OpenVPN")
+                                }
                             }
                         }
                         else -> Unit
@@ -191,6 +206,7 @@ class OpenVpnTunnelManager(
                     ?: profile.dnsServer.ifBlank { "1.1.1.1" }
                 activeProfileId = profile.id
                 pendingConnectedCallback = onConnected
+                wasConnectedSuccessfully = false
 
                 val holder = ensureHolder()
                 suppressDisconnectSync = false
@@ -256,6 +272,7 @@ class OpenVpnTunnelManager(
         timeoutJob = null
         pendingConnectedCallback = null
         val wasActive = activeProfileId != null || isTunnelRunning
+        wasConnectedSuccessfully = false
         activeProfileId = null
         val holder = libStateHolder ?: return false
         return try {

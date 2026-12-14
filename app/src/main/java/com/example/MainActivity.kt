@@ -3,6 +3,7 @@ package com.example
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -504,6 +505,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 rotationCountdownSeconds = rotationCountdownSeconds,
                                 wireGuardPoolCount = wireGuardPoolCount,
                                 nextRotationServer = nextRotationServer,
+                                isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
                                 onToggleVpn = requestToggleVpn,
                                 onRefreshIp = { viewModel.refreshPublicIp() },
                                 onOpenServers = { navigateTo(ROUTE_SERVERS) },
@@ -516,6 +518,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                         }
                                     }
                                 },
+                                onFixBatteryOptimization = requestIgnoreBatteryOptimization,
                                 onToggleAutoRotate = viewModel::setAutoIpRotationEnabled,
                                 onSelectRotateInterval = viewModel::setAutoIpRotationInterval,
                                 onRotateIpNow = requestRotateIpNow,
@@ -590,8 +593,11 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 onSelectLanguage = viewModel::setLanguage,
                                 onSelectDnsProvider = viewModel::setDnsProvider,
                                 onToggleKillSwitchAlert = viewModel::setKillSwitchAlert,
+                                onToggleAutoReconnect = viewModel::setAutoReconnectEnabled,
                                 onToggleIpv6Protection = viewModel::setIpv6Protection,
                                 onRequestIgnoreBatteryOptimization = requestIgnoreBatteryOptimization,
+                                onOpenAlwaysOnVpnSettings = { openAlwaysOnVpnSettings(context) },
+                                onOpenAutoStartSettings = { openOemAutoStartOrAppSettings(context) },
                                 onSaveUpdateRepo = viewModel::saveUpdateRepoAndCheck,
                                 onCheckForUpdates = viewModel::checkForAppUpdate,
                                 onDownloadAndInstallUpdate = viewModel::downloadAndInstallUpdate,
@@ -744,4 +750,55 @@ private fun launchBatteryOptimizationSettings(
         val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
         runCatching { launcher.launch(fallback) }
     }
+}
+
+private fun openAlwaysOnVpnSettings(context: Context) {
+    val vpnIntent = Intent(Settings.ACTION_VPN_SETTINGS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    if (runCatching { context.startActivity(vpnIntent) }.isSuccess) return
+    val wirelessFallback = Intent(Settings.ACTION_WIRELESS_SETTINGS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    if (runCatching { context.startActivity(wirelessFallback) }.isSuccess) return
+    openAppDetailsSettings(context)
+}
+
+private fun openOemAutoStartOrAppSettings(context: Context) {
+    val candidates = listOf(
+        ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
+        ComponentName("com.miui.securitycenter", "com.miui.powercenter.PowerSettings"),
+        ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
+        ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity"),
+        ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
+        ComponentName("com.oplus.safecenter", "com.oplus.safecenter.startupapp.StartupAppListActivity"),
+        ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity")
+    )
+    val pm = context.packageManager
+    for (component in candidates) {
+        val intent = Intent().apply {
+            this.component = component
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { pm.resolveActivity(intent, PackageManager.ResolveInfoFlags.of(0L)) }.getOrNull()
+        } else {
+            @Suppress("DEPRECATION")
+            runCatching { pm.resolveActivity(intent, 0) }.getOrNull()
+        }
+        if (resolved != null && runCatching { context.startActivity(intent) }.isSuccess) {
+            return
+        }
+    }
+    openAppDetailsSettings(context)
+}
+
+private fun openAppDetailsSettings(context: Context) {
+    val appDetails = Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        "package:${context.packageName}".toUri()
+    ).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(appDetails) }
 }

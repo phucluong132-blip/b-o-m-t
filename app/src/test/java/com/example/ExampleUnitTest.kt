@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.preferences.DnsProvider
 import com.example.data.preferences.SplitTunnelMode
+import com.example.data.preferences.UserSecurityPreferences
 import com.example.update.AppUpdateManager
 import com.example.vpn.WireGuardTunnelManager
 import org.junit.Assert.assertEquals
@@ -84,5 +85,11 @@ class ExampleUnitTest {
     @Test
     fun defaultUpdateRepo_pointsToOfficialGithubRepo() {
         assertEquals("phucluong132-blip/b-o-m-t", AppUpdateManager.DEFAULT_UPDATE_REPO)
+    }
+
+    @Test
+    fun defaultSecurityPreferences_enableBackgroundWatchdogAutoReconnect() {
+        val defaults = UserSecurityPreferences()
+        assertTrue(defaults.autoReconnectEnabled)
     }
 }

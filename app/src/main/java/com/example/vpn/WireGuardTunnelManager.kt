@@ -104,6 +104,8 @@ class WireGuardTunnelManager(
                         statsJob?.cancel()
                         activeTunnel = null
                         stateHolder.setDisconnected()
+                        (context.applicationContext as? com.example.AegisApplication)
+                            ?.onUnexpectedTunnelDrop("WireGuard")
                     }
                 }
 

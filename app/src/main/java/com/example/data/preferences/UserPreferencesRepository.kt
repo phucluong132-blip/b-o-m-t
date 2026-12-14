@@ -49,6 +49,7 @@ data class UserSecurityPreferences(
     val bundledWgSeedVersion: Int = 0,
     val filterSeedVersion: Int = 0,
     val vpnDesiredActive: Boolean = false,
+    val autoReconnectEnabled: Boolean = true,
     val autoIpRotationEnabled: Boolean = false,
     val autoIpRotationIntervalMinutes: Int = 5,
     val updateRepo: String = AppUpdateManager.DEFAULT_UPDATE_REPO
@@ -69,6 +70,7 @@ class UserPreferencesRepository(private val context: Context) {
         val BUNDLED_WG_SEED_VERSION = intPreferencesKey("bundled_wg_seed_version")
         val FILTER_SEED_VERSION = intPreferencesKey("filter_seed_version")
         val VPN_DESIRED_ACTIVE = booleanPreferencesKey("vpn_desired_active")
+        val AUTO_RECONNECT = booleanPreferencesKey("auto_reconnect_enabled")
         val AUTO_IP_ROTATION_ENABLED = booleanPreferencesKey("auto_ip_rotation_enabled")
         val AUTO_IP_ROTATION_INTERVAL = intPreferencesKey("auto_ip_rotation_interval_min")
         val GITHUB_UPDATE_REPO = stringPreferencesKey("github_update_repo")
@@ -97,6 +99,7 @@ class UserPreferencesRepository(private val context: Context) {
             bundledWgSeedVersion = seedVersion,
             filterSeedVersion = prefs[Keys.FILTER_SEED_VERSION] ?: 0,
             vpnDesiredActive = prefs[Keys.VPN_DESIRED_ACTIVE] ?: false,
+            autoReconnectEnabled = prefs[Keys.AUTO_RECONNECT] ?: true,
             autoIpRotationEnabled = prefs[Keys.AUTO_IP_ROTATION_ENABLED] ?: false,
             autoIpRotationIntervalMinutes = validInterval,
             updateRepo = prefs[Keys.GITHUB_UPDATE_REPO]?.let { raw ->
@@ -173,5 +176,9 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setVpnDesiredActive(desired: Boolean) {
         context.aegisDataStore.edit { it[Keys.VPN_DESIRED_ACTIVE] = desired }
+    }
+
+    suspend fun setAutoReconnectEnabled(enabled: Boolean) {
+        context.aegisDataStore.edit { it[Keys.AUTO_RECONNECT] = enabled }
     }
 }

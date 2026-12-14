@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -128,10 +129,12 @@ fun ShieldScreen(
     rotationCountdownSeconds: Int,
     wireGuardPoolCount: Int,
     nextRotationServer: VpnServerProfile?,
+    isIgnoringBatteryOptimizations: Boolean = true,
     onToggleVpn: () -> Unit,
     onRefreshIp: () -> Unit,
     onOpenServers: () -> Unit,
     onQuickSwitchToWireGuard: () -> Unit,
+    onFixBatteryOptimization: () -> Unit = {},
     onToggleAutoRotate: (Boolean) -> Unit,
     onSelectRotateInterval: (Int) -> Unit,
     onRotateIpNow: () -> Unit,
@@ -267,6 +270,53 @@ fun ShieldScreen(
                         onToggleVpn()
                     }
                 )
+            }
+
+            if (!isIgnoringBatteryOptimizations) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = CyberAmber.copy(alpha = 0.12f)),
+                        border = BorderStroke(1.dp, CyberAmber.copy(alpha = 0.55f)),
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.medium)
+                            .clickable(onClick = onFixBatteryOptimization)
+                            .testTag("shield_battery_warning_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.BatteryChargingFull,
+                                contentDescription = strings.shieldBatteryWarningTitle,
+                                tint = CyberAmber,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = strings.shieldBatteryWarningTitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            TextButton(
+                                onClick = onFixBatteryOptimization,
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Text(
+                                    text = strings.shieldBatteryWarningAction,
+                                    color = CyberAmber,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             item {

@@ -20,16 +20,20 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PublicOff
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Language
@@ -89,8 +93,11 @@ fun SecurityAuditSettingsScreen(
     onSelectLanguage: (AppLanguage) -> Unit,
     onSelectDnsProvider: (DnsProvider) -> Unit,
     onToggleKillSwitchAlert: (Boolean) -> Unit,
+    onToggleAutoReconnect: (Boolean) -> Unit,
     onToggleIpv6Protection: (Boolean) -> Unit,
     onRequestIgnoreBatteryOptimization: () -> Unit,
+    onOpenAlwaysOnVpnSettings: () -> Unit,
+    onOpenAutoStartSettings: () -> Unit,
     onSaveUpdateRepo: (String) -> Unit,
     onCheckForUpdates: (String) -> Unit,
     onDownloadAndInstallUpdate: (AppReleaseInfo) -> Unit,
@@ -390,11 +397,15 @@ fun SecurityAuditSettingsScreen(
                 }
             }
 
-            // Xiaomi HyperOS / Battery Optimization Keep-Alive Card
+            // Xiaomi HyperOS / Background Persistence Keep-Alive Card
             item {
                 BatteryOptimizationCard(
                     isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
-                    onRequestIgnoreBatteryOptimization = onRequestIgnoreBatteryOptimization
+                    autoReconnectEnabled = preferences.autoReconnectEnabled,
+                    onToggleAutoReconnect = onToggleAutoReconnect,
+                    onRequestIgnoreBatteryOptimization = onRequestIgnoreBatteryOptimization,
+                    onOpenAlwaysOnVpnSettings = onOpenAlwaysOnVpnSettings,
+                    onOpenAutoStartSettings = onOpenAutoStartSettings
                 )
             }
 
@@ -427,7 +438,11 @@ fun SecurityAuditSettingsScreen(
 @Composable
 private fun BatteryOptimizationCard(
     isIgnoringBatteryOptimizations: Boolean,
-    onRequestIgnoreBatteryOptimization: () -> Unit
+    autoReconnectEnabled: Boolean,
+    onToggleAutoReconnect: (Boolean) -> Unit,
+    onRequestIgnoreBatteryOptimization: () -> Unit,
+    onOpenAlwaysOnVpnSettings: () -> Unit,
+    onOpenAutoStartSettings: () -> Unit
 ) {
     val strings = LocalAppStrings.current
     val accent = if (isIgnoringBatteryOptimizations) CyberEmerald else CyberAmber
@@ -440,7 +455,7 @@ private fun BatteryOptimizationCard(
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -485,12 +500,49 @@ private fun BatteryOptimizationCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                    .clickable { onToggleAutoReconnect(!autoReconnectEnabled) }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Autorenew,
+                    contentDescription = strings.autoReconnectTitle,
+                    tint = CyberEmerald
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.autoReconnectTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = strings.autoReconnectDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = autoReconnectEnabled,
+                    onCheckedChange = onToggleAutoReconnect,
+                    modifier = Modifier.testTag("toggle_auto_reconnect"),
+                    colors = SwitchDefaults.colors(checkedTrackColor = CyberEmerald)
+                )
+            }
+
             if (isIgnoringBatteryOptimizations) {
                 OutlinedButton(
                     onClick = onRequestIgnoreBatteryOptimization,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .testTag("ignore_battery_optimization_button")
                 ) {
                     Icon(
@@ -500,7 +552,11 @@ private fun BatteryOptimizationCard(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(strings.batteryOptSettingsButton)
+                    Text(
+                        text = strings.batteryOptSettingsButton,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             } else {
                 Button(
@@ -511,6 +567,7 @@ private fun BatteryOptimizationCard(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .testTag("ignore_battery_optimization_button")
                 ) {
                     Icon(
@@ -519,8 +576,81 @@ private fun BatteryOptimizationCard(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(strings.batteryOptButton)
+                    Text(
+                        text = strings.batteryOptButton,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
+            }
+
+            OutlinedButton(
+                onClick = onOpenAlwaysOnVpnSettings,
+                border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("always_on_vpn_settings_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.VpnKey,
+                    contentDescription = strings.alwaysOnVpnButton,
+                    tint = ElectricCyan,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = strings.alwaysOnVpnButton,
+                    color = ElectricCyan,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            OutlinedButton(
+                onClick = onOpenAutoStartSettings,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("autostart_settings_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Tune,
+                    contentDescription = strings.autostartSettingsButton,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = strings.autostartSettingsButton,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(ElectricCyan.copy(alpha = 0.10f))
+                    .padding(10.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = null,
+                    tint = ElectricCyan,
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = strings.hyperOsRecentsLockTip,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

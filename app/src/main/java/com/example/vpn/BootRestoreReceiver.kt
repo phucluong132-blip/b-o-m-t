@@ -10,6 +10,8 @@ class BootRestoreReceiver : BroadcastReceiver() {
         val action = intent?.action ?: return
         if (action == Intent.ACTION_BOOT_COMPLETED ||
             action == Intent.ACTION_MY_PACKAGE_REPLACED ||
+            action == ACTION_QUICKBOOT_POWERON ||
+            action == ACTION_HTC_QUICKBOOT_POWERON ||
             action == ACTION_RESTORE_VPN
         ) {
             val pendingResult = goAsync()
@@ -26,5 +28,7 @@ class BootRestoreReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION_RESTORE_VPN = "com.example.vpn.ACTION_RESTORE_VPN"
+        private const val ACTION_QUICKBOOT_POWERON = "android.intent.action.QUICKBOOT_POWERON"
+        private const val ACTION_HTC_QUICKBOOT_POWERON = "com.htc.intent.action.QUICKBOOT_POWERON"
     }
 }
