@@ -62,6 +62,15 @@ data class QuickDnsLatencyResult(
     val isVpnActive: Boolean
 )
 
+data class GamingLatencyMeasurement(
+    val pingMs: Int,
+    val jitterMs: Int,
+    val fastestProvider: DnsProvider,
+    val cloudflarePingMs: Int,
+    val googlePingMs: Int,
+    val pingReductionMs: Int
+)
+
 class NetworkAuditEngine(private val context: Context) {
 
     private fun buildFreshProbeClient(vpnNetwork: Network?): OkHttpClient {
@@ -266,6 +275,70 @@ class NetworkAuditEngine(private val context: Context) {
             return@withContext (System.currentTimeMillis() - start).toInt().coerceAtLeast(3)
         }
         measureTcpLatency(provider.ipAddress, 53)
+    }
+
+    suspend fun measureGamingLatencyAndDns(
+        currentProvider: DnsProvider,
+        preferVpnNetwork: Boolean = false
+    ): GamingLatencyMeasurement = withContext(Dispatchers.IO) {
+        val vpnNet = if (preferVpnNetwork) findActiveVpnNetwork() else null
+
+        suspend fun probeProviderSamples(provider: DnsProvider, count: Int = 3): List<Int> {
+            val samples = mutableListOf<Int>()
+            repeat(count) {
+                val start = System.currentTimeMillis()
+                val ok = runCatching {
+                    val socket = vpnNet?.socketFactory?.createSocket() ?: Socket()
+                    socket.use { s ->
+                        s.connect(InetSocketAddress(provider.ipAddress, 443), 1500)
+                    }
+                    true
+                }.getOrDefault(false)
+                val ms = if (ok) {
+                    (System.currentTimeMillis() - start).toInt().coerceAtLeast(3)
+                } else {
+                    measureTcpLatency(provider.ipAddress, 53)
+                }
+                if (ms > 0) {
+                    samples += ms
+                }
+                if (samples.size < count) delay(40L)
+            }
+            return samples
+        }
+
+        val cfSamples = probeProviderSamples(DnsProvider.CLOUDFLARE, count = 3)
+        val ggSamples = probeProviderSamples(DnsProvider.GOOGLE, count = 3)
+        val cfAvg = if (cfSamples.isNotEmpty()) cfSamples.average().toInt().coerceAtLeast(1) else -1
+        val ggAvg = if (ggSamples.isNotEmpty()) ggSamples.average().toInt().coerceAtLeast(1) else -1
+
+        val (fastest, chosenSamples, chosenAvg) = when {
+            cfAvg > 0 && (ggAvg <= 0 || cfAvg <= ggAvg) -> Triple(DnsProvider.CLOUDFLARE, cfSamples, cfAvg)
+            ggAvg > 0 -> Triple(DnsProvider.GOOGLE, ggSamples, ggAvg)
+            else -> Triple(DnsProvider.CLOUDFLARE, emptyList(), -1)
+        }
+
+        val jitterMs = computeJitterMs(chosenSamples)
+        val baselineMs = if (currentProvider == DnsProvider.CLOUDFLARE || currentProvider == DnsProvider.GOOGLE) {
+            maxOf(cfAvg, ggAvg).coerceAtLeast(chosenAvg)
+        } else {
+            val currentPing = pingDnsProvider(currentProvider)
+            if (currentPing > 0) currentPing else chosenAvg
+        }
+        val reductionMs = if (chosenAvg > 0 && baselineMs > chosenAvg) {
+            baselineMs - chosenAvg
+        } else {
+            0
+        }
+
+        GamingLatencyMeasurement(
+            pingMs = chosenAvg,
+            jitterMs = jitterMs,
+            fastestProvider = fastest,
+            cloudflarePingMs = cfAvg,
+            googlePingMs = ggAvg,
+            pingReductionMs = reductionMs
+        )
     }
 
     suspend fun runQuickDnsAndLatencyCheck(
@@ -566,6 +639,15 @@ class NetworkAuditEngine(private val context: Context) {
             if (clean.isEmpty() || clean.length > 64) return false
             if (IPV4_REGEX.matches(clean)) return true
             return clean.contains(':') && IPV6_CHAR_REGEX.matches(clean)
+        }
+
+        fun computeJitterMs(samples: List<Int>): Int {
+            if (samples.size < 2) return if (samples.size == 1) 1 else -1
+            var diffSum = 0
+            for (i in 1 until samples.size) {
+                diffSum += kotlin.math.abs(samples[i] - samples[i - 1])
+            }
+            return (diffSum.toFloat() / (samples.size - 1)).toInt().coerceAtLeast(1)
         }
     }
 }

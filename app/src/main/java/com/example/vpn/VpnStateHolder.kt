@@ -35,6 +35,13 @@ data class VpnRuntimeState(
     val sessionAppTrackerCounts: Map<String, Int> = emptyMap(),
     val isRotatingIp: Boolean = false,
     val splitTunnelPendingApply: Boolean = false,
+    val isGameBoosterActive: Boolean = false,
+    val boostedGamePackage: String = "",
+    val boostedGameName: String = "",
+    val gamePingMs: Int = -1,
+    val gameJitterMs: Int = -1,
+    val gamePingReductionMs: Int = 0,
+    val gameDnsLabel: String = "",
     val errorMessage: String? = null
 ) {
     val estimatedDataSavedBytes: Long
@@ -199,6 +206,39 @@ class VpnStateHolder {
             } else {
                 it
             }
+        }
+    }
+
+    fun setGameBoosterState(
+        active: Boolean,
+        gamePackage: String = "",
+        gameName: String = "",
+        pingMs: Int = -1,
+        jitterMs: Int = -1,
+        pingReductionMs: Int = 0,
+        dnsLabel: String = ""
+    ) {
+        _state.update {
+            it.copy(
+                isGameBoosterActive = active,
+                boostedGamePackage = if (active) gamePackage else "",
+                boostedGameName = if (active) gameName else "",
+                gamePingMs = pingMs,
+                gameJitterMs = jitterMs,
+                gamePingReductionMs = if (active) pingReductionMs.coerceAtLeast(0) else 0,
+                gameDnsLabel = dnsLabel
+            )
+        }
+    }
+
+    fun clearGameBoosterState() {
+        _state.update {
+            it.copy(
+                isGameBoosterActive = false,
+                boostedGamePackage = "",
+                boostedGameName = "",
+                gamePingReductionMs = 0
+            )
         }
     }
 }

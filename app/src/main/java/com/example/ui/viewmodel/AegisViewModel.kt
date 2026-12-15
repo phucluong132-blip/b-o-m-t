@@ -20,6 +20,7 @@ import com.example.data.preferences.DnsProvider
 import com.example.data.preferences.SplitTunnelMode
 import com.example.data.preferences.UserSecurityPreferences
 import com.example.data.repository.InstalledAppItem
+import com.example.data.repository.SecurityDataRepository
 import com.example.update.AppReleaseInfo
 import com.example.update.AppUpdateManager
 import com.example.update.AppUpdateStatus
@@ -27,6 +28,7 @@ import com.example.update.ReleaseCheckResult
 import com.example.vpn.AegisVpnService
 import com.example.vpn.AppAttributionHelper
 import com.example.vpn.DomainFilterEngine
+import com.example.vpn.GamingLatencyMeasurement
 import com.example.vpn.Ikev2AuthType
 import com.example.vpn.Ikev2ConfigCodec
 import com.example.vpn.Ikev2ConnectOutcome
@@ -110,6 +112,35 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     val appSearchQuery: StateFlow<String> = _appSearchQuery.asStateFlow()
 
     private val _allApps = MutableStateFlow<List<InstalledAppItem>>(emptyList())
+
+    val gamePickerApps: StateFlow<List<InstalledAppItem>> = _allApps
+        .map { apps ->
+            apps.sortedWith(
+                compareByDescending<InstalledAppItem> { it.isGame }
+                    .thenBy { it.appName.lowercase() }
+            )
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val selectedGameApp: StateFlow<InstalledAppItem?> = combine(
+        gamePickerApps,
+        preferences
+    ) { apps, prefs ->
+        val savedPkg = prefs.gameBoosterPackage
+        apps.firstOrNull { it.packageName == savedPkg }
+            ?: apps.firstOrNull { it.isGame }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    private val _gamingLatency = MutableStateFlow<GamingLatencyMeasurement?>(null)
+    val gamingLatency: StateFlow<GamingLatencyMeasurement?> = _gamingLatency.asStateFlow()
+
+    private val _isMeasuringGamingLatency = MutableStateFlow(false)
+    val isMeasuringGamingLatency: StateFlow<Boolean> = _isMeasuringGamingLatency.asStateFlow()
+
+    private val _isActivatingGameBooster = MutableStateFlow(false)
+    val isActivatingGameBooster: StateFlow<Boolean> = _isActivatingGameBooster.asStateFlow()
+
+    private val _pendingLaunchGamePackage = MutableStateFlow<String?>(null)
+    val pendingLaunchGamePackage: StateFlow<String?> = _pendingLaunchGamePackage.asStateFlow()
 
     val filteredApps: StateFlow<List<InstalledAppItem>> = combine(
         _allApps,
@@ -200,6 +231,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             refreshPublicIp()
             loadInstalledApps()
             refreshBatteryOptimizationStatus()
+            measureGamingPingAndJitter()
             checkForAppUpdateInternal(isAutoCheck = true)
         }
         startRotationTicker()
@@ -305,17 +337,23 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             app.cancelQuickPauseOnUserAction()
             val profile = repository.getSelectedServer()
             val prefs = repository.preferencesFlow.first()
-            val splitPackages = repository.getSplitTunnelPackages()
+            val storedSplitPackages = repository.getSplitTunnelPackages()
+            val isGameFocus = prefs.gameBoosterEnabled && prefs.gameBoosterPackage.isNotBlank()
+            val effectiveSplitMode = SecurityDataRepository.resolveEffectiveSplitMode(prefs)
+            val splitPackages = SecurityDataRepository.resolveEffectiveSplitPackages(prefs, storedSplitPackages)
 
             runCatching { repository.setVpnDesiredActive(true) }
 
-            if (profile != null && !profile.isLocalDnsOnly && profile.rawConfig.isNotBlank()) {
+            if (profile != null && !profile.isLocalDnsOnly && profile.rawConfig.isNotBlank() &&
+                !(isGameFocus && profile.protocol == VpnProtocol.IKEV2.name)
+            ) {
                 val preVpnIp = _publicIpInfo.value.ip
                 val adDns = WireGuardTunnelManager.resolveAdBlockDns(
                     adBlockEnabled = prefs.adBlockEnabled,
                     trackerBlockEnabled = prefs.trackerBlockEnabled,
                     malwareBlockEnabled = prefs.malwareBlockEnabled,
-                    preferredDnsProvider = prefs.dnsProvider
+                    preferredDnsProvider = prefs.dnsProvider,
+                    gameBoosterEnabled = isGameFocus
                 )
 
                 when (profile.protocol) {
@@ -346,7 +384,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
                         openVpnManager.connect(
                             profile = profile,
-                            splitMode = prefs.splitTunnelMode,
+                            splitMode = effectiveSplitMode,
                             splitPackages = splitPackages,
                             adBlockDnsServers = adDns,
                             isRotation = isRotation
@@ -406,7 +444,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
                         wgManager.connect(
                             profile = profile,
-                            splitMode = prefs.splitTunnelMode,
+                            splitMode = effectiveSplitMode,
                             splitPackages = splitPackages,
                             adBlockDnsServers = adDns,
                             isRotation = isRotation
@@ -421,6 +459,9 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 app.syncKeepAliveForRemoteVpn(false)
                 stopOtherTunnelsLocked(keepProtocol = VpnProtocol.LOCAL_SHIELD.name)
+                if (AegisVpnService.isRunning) {
+                    stopLocalDnsServiceAndAwait()
+                }
                 startLocalDnsServiceOnly()
                 schedulePublicIpRefreshAfterConnect(expectVpnNetwork = false, previousIpToReplace = "")
             }
@@ -512,6 +553,8 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             pendingIkev2Profile = null
             _pendingIkev2ConsentIntent.value = null
             runCatching { repository.setVpnDesiredActive(false) }
+            runCatching { repository.disableGameBoosterAndRestore() }
+            stateHolder.clearGameBoosterState()
             app.syncKeepAliveForRemoteVpn(false)
             if (wgManager.isTunnelRunning) {
                 wgManager.disconnect()
@@ -532,6 +575,96 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         } catch (_: Throwable) {
             stateHolder.setDisconnected()
         }
+    }
+
+    fun selectGameForBooster(appItem: InstalledAppItem) {
+        viewModelScope.launch {
+            runCatching {
+                repository.setSelectedGameApp(appItem.packageName, appItem.appName)
+            }
+            if (preferences.value.gameBoosterEnabled &&
+                vpnState.value.connectionState == VpnConnectionState.CONNECTED
+            ) {
+                activateGameBoosterAndLaunch(appItem, launchAfter = false)
+            }
+        }
+    }
+
+    fun measureGamingPingAndJitter() {
+        viewModelScope.launch {
+            _isMeasuringGamingLatency.value = true
+            try {
+                val prefs = preferences.value
+                val result = auditEngine.measureGamingLatencyAndDns(
+                    currentProvider = prefs.dnsProvider,
+                    preferVpnNetwork = isAnyRemoteTunnelRunning
+                )
+                _gamingLatency.value = result
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Keep UI responsive offline
+            } finally {
+                _isMeasuringGamingLatency.value = false
+            }
+        }
+    }
+
+    fun activateGameBoosterAndLaunch(
+        game: InstalledAppItem,
+        launchAfter: Boolean = true
+    ) {
+        viewModelScope.launch {
+            _isActivatingGameBooster.value = true
+            try {
+                vpnControlMutex.withLock {
+                    app.cancelQuickPauseOnUserAction()
+                    val currentPrefs = preferences.value
+                    val measurement = auditEngine.measureGamingLatencyAndDns(
+                        currentProvider = currentPrefs.dnsProvider,
+                        preferVpnNetwork = isAnyRemoteTunnelRunning
+                    )
+                    _gamingLatency.value = measurement
+
+                    val fastestDns = measurement.fastestProvider
+                    repository.enableGameBooster(
+                        packageName = game.packageName,
+                        appName = game.appName,
+                        fastestDnsProvider = fastestDns
+                    )
+                    stateHolder.setGameBoosterState(
+                        active = true,
+                        gamePackage = game.packageName,
+                        gameName = game.appName,
+                        pingMs = measurement.pingMs,
+                        jitterMs = measurement.jitterMs,
+                        pingReductionMs = measurement.pingReductionMs,
+                        dnsLabel = fastestDns.ipAddress
+                    )
+                    startVpnServiceLocked()
+                }
+                if (launchAfter) {
+                    delay(450L)
+                    _pendingLaunchGamePackage.value = game.packageName
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                stateHolder.setError(t.message ?: "Unable to activate Game Booster")
+            } finally {
+                _isActivatingGameBooster.value = false
+            }
+        }
+    }
+
+    fun deactivateGameBooster() {
+        app.stopGameBoosterAsync {
+            measureGamingPingAndJitter()
+        }
+    }
+
+    fun consumePendingLaunchGame() {
+        _pendingLaunchGamePackage.value = null
     }
 
     fun quickPause5Minutes() {

@@ -54,6 +54,11 @@ data class UserSecurityPreferences(
     val autoReconnectEnabled: Boolean = true,
     val autoIpRotationEnabled: Boolean = false,
     val autoIpRotationIntervalMinutes: Int = 5,
+    val gameBoosterEnabled: Boolean = false,
+    val gameBoosterPackage: String = "",
+    val gameBoosterAppName: String = "",
+    val gameBoosterBackupSplitMode: SplitTunnelMode? = null,
+    val gameBoosterBackupDnsProvider: DnsProvider? = null,
     val updateRepo: String = AppUpdateManager.DEFAULT_UPDATE_REPO
 )
 
@@ -76,6 +81,11 @@ class UserPreferencesRepository(private val context: Context) {
         val AUTO_RECONNECT = booleanPreferencesKey("auto_reconnect_enabled")
         val AUTO_IP_ROTATION_ENABLED = booleanPreferencesKey("auto_ip_rotation_enabled")
         val AUTO_IP_ROTATION_INTERVAL = intPreferencesKey("auto_ip_rotation_interval_min")
+        val GAME_BOOSTER_ENABLED = booleanPreferencesKey("game_booster_enabled")
+        val GAME_BOOSTER_PACKAGE = stringPreferencesKey("game_booster_package")
+        val GAME_BOOSTER_APP_NAME = stringPreferencesKey("game_booster_app_name")
+        val GAME_BOOSTER_BACKUP_SPLIT = stringPreferencesKey("game_booster_backup_split_mode")
+        val GAME_BOOSTER_BACKUP_DNS = stringPreferencesKey("game_booster_backup_dns_provider")
     }
 
     val preferencesFlow: Flow<UserSecurityPreferences> = context.aegisDataStore.data.map { prefs ->
@@ -103,6 +113,15 @@ class UserPreferencesRepository(private val context: Context) {
             autoReconnectEnabled = prefs[Keys.AUTO_RECONNECT] ?: true,
             autoIpRotationEnabled = prefs[Keys.AUTO_IP_ROTATION_ENABLED] ?: false,
             autoIpRotationIntervalMinutes = validInterval,
+            gameBoosterEnabled = prefs[Keys.GAME_BOOSTER_ENABLED] ?: false,
+            gameBoosterPackage = prefs[Keys.GAME_BOOSTER_PACKAGE].orEmpty(),
+            gameBoosterAppName = prefs[Keys.GAME_BOOSTER_APP_NAME].orEmpty(),
+            gameBoosterBackupSplitMode = prefs[Keys.GAME_BOOSTER_BACKUP_SPLIT]?.let {
+                runCatching { SplitTunnelMode.valueOf(it) }.getOrNull()
+            },
+            gameBoosterBackupDnsProvider = prefs[Keys.GAME_BOOSTER_BACKUP_DNS]?.let {
+                runCatching { DnsProvider.valueOf(it) }.getOrNull()
+            },
             updateRepo = AppUpdateManager.DEFAULT_UPDATE_REPO
         )
     }
@@ -174,5 +193,49 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setAutoReconnectEnabled(enabled: Boolean) {
         context.aegisDataStore.edit { it[Keys.AUTO_RECONNECT] = enabled }
+    }
+
+    suspend fun setSelectedGameApp(packageName: String, appName: String) {
+        context.aegisDataStore.edit {
+            it[Keys.GAME_BOOSTER_PACKAGE] = packageName
+            it[Keys.GAME_BOOSTER_APP_NAME] = appName
+        }
+    }
+
+    suspend fun enableGameBooster(
+        packageName: String,
+        appName: String,
+        fastestDnsProvider: DnsProvider
+    ) {
+        context.aegisDataStore.edit { prefs ->
+            val wasEnabled = prefs[Keys.GAME_BOOSTER_ENABLED] ?: false
+            if (!wasEnabled) {
+                val currentSplit = prefs[Keys.SPLIT_MODE] ?: SplitTunnelMode.EXCLUDE_SELECTED.name
+                val currentDns = prefs[Keys.DNS_PROVIDER] ?: DnsProvider.ADGUARD.name
+                prefs[Keys.GAME_BOOSTER_BACKUP_SPLIT] = currentSplit
+                prefs[Keys.GAME_BOOSTER_BACKUP_DNS] = currentDns
+            }
+            prefs[Keys.GAME_BOOSTER_ENABLED] = true
+            prefs[Keys.GAME_BOOSTER_PACKAGE] = packageName
+            prefs[Keys.GAME_BOOSTER_APP_NAME] = appName
+            prefs[Keys.SPLIT_MODE] = SplitTunnelMode.INCLUDE_ONLY_SELECTED.name
+            prefs[Keys.DNS_PROVIDER] = fastestDnsProvider.name
+        }
+    }
+
+    suspend fun disableGameBoosterAndRestore() {
+        context.aegisDataStore.edit { prefs ->
+            val backupSplit = prefs[Keys.GAME_BOOSTER_BACKUP_SPLIT]
+            val backupDns = prefs[Keys.GAME_BOOSTER_BACKUP_DNS]
+            prefs[Keys.GAME_BOOSTER_ENABLED] = false
+            if (!backupSplit.isNullOrBlank()) {
+                prefs[Keys.SPLIT_MODE] = backupSplit
+            }
+            if (!backupDns.isNullOrBlank()) {
+                prefs[Keys.DNS_PROVIDER] = backupDns
+            }
+            prefs.remove(Keys.GAME_BOOSTER_BACKUP_SPLIT)
+            prefs.remove(Keys.GAME_BOOSTER_BACKUP_DNS)
+        }
     }
 }

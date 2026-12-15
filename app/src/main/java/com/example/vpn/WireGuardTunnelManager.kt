@@ -212,8 +212,12 @@ class WireGuardTunnelManager(
             adBlockEnabled: Boolean,
             trackerBlockEnabled: Boolean,
             malwareBlockEnabled: Boolean,
-            preferredDnsProvider: com.example.data.preferences.DnsProvider
+            preferredDnsProvider: com.example.data.preferences.DnsProvider,
+            gameBoosterEnabled: Boolean = false
         ): String? {
+            if (gameBoosterEnabled) {
+                return "${preferredDnsProvider.ipAddress}, ${preferredDnsProvider.secondaryIp}"
+            }
             if (!adBlockEnabled && !trackerBlockEnabled && !malwareBlockEnabled) return null
             return if (preferredDnsProvider == com.example.data.preferences.DnsProvider.MULLVAD) {
                 MULLVAD_ADBLOCK_DNS

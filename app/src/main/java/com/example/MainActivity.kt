@@ -153,6 +153,12 @@ fun AegisRootApp(viewModel: AegisViewModel) {
     val isAuditing by viewModel.isAuditing.collectAsStateWithLifecycle()
     val quickDnsCheckResult by viewModel.quickDnsCheckResult.collectAsStateWithLifecycle()
     val isCheckingQuickDns by viewModel.isCheckingQuickDns.collectAsStateWithLifecycle()
+    val selectedGameApp by viewModel.selectedGameApp.collectAsStateWithLifecycle()
+    val gamePickerApps by viewModel.gamePickerApps.collectAsStateWithLifecycle()
+    val gamingLatency by viewModel.gamingLatency.collectAsStateWithLifecycle()
+    val isMeasuringGamingLatency by viewModel.isMeasuringGamingLatency.collectAsStateWithLifecycle()
+    val isActivatingGameBooster by viewModel.isActivatingGameBooster.collectAsStateWithLifecycle()
+    val pendingLaunchGamePackage by viewModel.pendingLaunchGamePackage.collectAsStateWithLifecycle()
     val dnsProviderLatencies by viewModel.dnsProviderLatencies.collectAsStateWithLifecycle()
     val isPingingDnsProviders by viewModel.isPingingDnsProviders.collectAsStateWithLifecycle()
     val isPinging by viewModel.isPingingServers.collectAsStateWithLifecycle()
@@ -162,6 +168,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
     val pendingInstallApk by viewModel.pendingInstallApk.collectAsStateWithLifecycle()
     val pendingIkev2ConsentIntent by viewModel.pendingIkev2ConsentIntent.collectAsStateWithLifecycle()
     val pendingOpenVpnAuthProfile by viewModel.pendingOpenVpnAuthProfile.collectAsStateWithLifecycle()
+    var pendingGameBoostItem by remember { mutableStateOf<com.example.data.repository.InstalledAppItem?>(null) }
     val wireGuardPoolCount = remember(servers) {
         servers.count { !it.isLocalDnsOnly && it.rawConfig.isNotBlank() }
     }
@@ -246,10 +253,33 @@ fun AegisRootApp(viewModel: AegisViewModel) {
         }
     }
 
+    val launchGamePackage: (String) -> Unit = { pkg ->
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (launchIntent != null && runCatching { context.startActivity(launchIntent) }.isSuccess) {
+            Unit
+        } else {
+            scope.launch { snackbarHostState.showSnackbar(strings.gameNoLaunchableError) }
+        }
+    }
+
+    LaunchedEffect(pendingLaunchGamePackage) {
+        val pkg = pendingLaunchGamePackage ?: return@LaunchedEffect
+        viewModel.consumePendingLaunchGame()
+        launchGamePackage(pkg)
+    }
+
     val notificationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) {
-        viewModel.startVpnService()
+        val pendingGame = pendingGameBoostItem
+        pendingGameBoostItem = null
+        if (pendingGame != null) {
+            viewModel.activateGameBoosterAndLaunch(pendingGame)
+        } else {
+            viewModel.startVpnService()
+        }
     }
 
     val startVpnAfterPermission = {
@@ -259,12 +289,24 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
             if (granted) {
-                viewModel.startVpnService()
+                val pendingGame = pendingGameBoostItem
+                pendingGameBoostItem = null
+                if (pendingGame != null) {
+                    viewModel.activateGameBoosterAndLaunch(pendingGame)
+                } else {
+                    viewModel.startVpnService()
+                }
             } else {
                 notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         } else {
-            viewModel.startVpnService()
+            val pendingGame = pendingGameBoostItem
+            pendingGameBoostItem = null
+            if (pendingGame != null) {
+                viewModel.activateGameBoosterAndLaunch(pendingGame)
+            } else {
+                viewModel.startVpnService()
+            }
         }
     }
 
@@ -296,6 +338,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
         if (result.resultCode == Activity.RESULT_OK) {
             startVpnAfterPermission()
         } else {
+            pendingGameBoostItem = null
             scope.launch {
                 snackbarHostState.showSnackbar(strings.vpnPermissionDenied)
             }
@@ -303,7 +346,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
     }
 
     val launchSystemPermissionChain: () -> Unit = {
-        val isIkev2Selected = selectedServer?.protocol == VpnProtocol.IKEV2.name
+        val isIkev2Selected = pendingGameBoostItem == null && selectedServer?.protocol == VpnProtocol.IKEV2.name
         if (isIkev2Selected) {
             startVpnAfterPermission()
         } else {
@@ -358,6 +401,28 @@ fun AegisRootApp(viewModel: AegisViewModel) {
             showDisclosureDialog = true
         } else {
             viewModel.rotateIpNow()
+        }
+    }
+
+    val requestBoostAndPlayGame: (com.example.data.repository.InstalledAppItem) -> Unit = { game ->
+        val needsVpnPrepare = (runCatching {
+            com.wireguard.android.backend.GoBackend.VpnService.prepare(context)
+        }.getOrNull() ?: runCatching { VpnService.prepare(context) }.getOrNull()) != null
+        val needsNotifPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+
+        if (!preferences.hasAcceptedDisclosure || needsVpnPrepare || needsNotifPermission) {
+            pendingGameBoostItem = game
+            if (!preferences.hasAcceptedDisclosure) {
+                showDisclosureDialog = true
+            } else {
+                launchSystemPermissionChain()
+            }
+        } else {
+            viewModel.activateGameBoosterAndLaunch(game)
         }
     }
 
@@ -507,6 +572,11 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 isFetchingIp = isFetchingIp,
                                 quickDnsResult = quickDnsCheckResult,
                                 isCheckingQuickDns = isCheckingQuickDns,
+                                selectedGameApp = selectedGameApp,
+                                gamePickerApps = gamePickerApps,
+                                gamingLatency = gamingLatency,
+                                isMeasuringGamingLatency = isMeasuringGamingLatency,
+                                isActivatingGameBooster = isActivatingGameBooster,
                                 customRules = filterRules,
                                 threatLogs = threatLogs,
                                 totalBlockedEver = totalBlockedEver,
@@ -519,6 +589,11 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 onResumeQuickPause = viewModel::resumeQuickPause,
                                 onRefreshIp = { viewModel.refreshPublicIp() },
                                 onRunQuickDnsCheck = viewModel::runQuickDnsLatencyCheck,
+                                onSelectGameApp = viewModel::selectGameForBooster,
+                                onMeasureGamingLatency = viewModel::measureGamingPingAndJitter,
+                                onBoostAndPlayGame = requestBoostAndPlayGame,
+                                onRelaunchGame = launchGamePackage,
+                                onStopGameBooster = viewModel::deactivateGameBooster,
                                 onOpenServers = { navigateTo(ROUTE_SERVERS) },
                                 onQuickSwitchToWireGuard = {
                                     viewModel.switchToWireGuardAndConnect {
@@ -597,6 +672,12 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 selectedCount = selectedSplitCount,
                                 pendingApply = vpnState.splitTunnelPendingApply,
                                 isIkev2Selected = selectedServer?.protocol == VpnProtocol.IKEV2.name,
+                                activeBoostedGameName = if (preferences.gameBoosterEnabled) {
+                                    preferences.gameBoosterAppName.ifBlank { preferences.gameBoosterPackage }
+                                } else {
+                                    ""
+                                },
+                                onStopGameBooster = viewModel::deactivateGameBooster,
                                 onSearchChange = viewModel::updateAppSearchQuery,
                                 onModeChange = viewModel::setSplitTunnelMode,
                                 onToggleApp = viewModel::toggleSplitApp,
@@ -638,7 +719,10 @@ fun AegisRootApp(viewModel: AegisViewModel) {
 
         if (showDisclosureDialog) {
             PermissionDisclosureDialog(
-                onDismiss = { showDisclosureDialog = false },
+                onDismiss = {
+                    showDisclosureDialog = false
+                    pendingGameBoostItem = null
+                },
                 onAgree = {
                     showDisclosureDialog = false
                     viewModel.acceptPermissionDisclosure()

@@ -2,8 +2,10 @@ package com.example.data.repository
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
+import android.os.Build
 import com.example.data.local.AegisDatabase
 import com.example.data.local.DefaultSecuritySeed
 import com.example.data.local.FilterRuleEntity
@@ -29,7 +31,8 @@ data class InstalledAppItem(
     val appName: String,
     val icon: Drawable?,
     val isSelectedForSplit: Boolean,
-    val blockedTrackerCount: Int = 0
+    val blockedTrackerCount: Int = 0,
+    val isGame: Boolean = false
 )
 
 class SecurityDataRepository(
@@ -204,11 +207,14 @@ class SecurityDataRepository(
                     if (pkg == context.packageName || !seen.add(pkg)) return@mapNotNull null
                     val label = info.loadLabel(pm).toString().ifBlank { pkg }
                     val icon = runCatching { info.loadIcon(pm) }.getOrNull()
+                    val appInfo = info.activityInfo?.applicationInfo
+                    val isGameApp = isLikelyGameApp(pkg, appInfo)
                     InstalledAppItem(
                         packageName = pkg,
                         appName = label,
                         icon = icon,
-                        isSelectedForSplit = selectedPackages.contains(pkg)
+                        isSelectedForSplit = selectedPackages.contains(pkg),
+                        isGame = isGameApp
                     )
                 }.sortedBy { it.appName.lowercase() }
             }.getOrDefault(emptyList())
@@ -230,4 +236,87 @@ class SecurityDataRepository(
     suspend fun setAutoIpRotationIntervalMinutes(minutes: Int) = prefsRepo.setAutoIpRotationIntervalMinutes(minutes)
     suspend fun setVpnDesiredActive(desired: Boolean) = prefsRepo.setVpnDesiredActive(desired)
     suspend fun setAutoReconnectEnabled(enabled: Boolean) = prefsRepo.setAutoReconnectEnabled(enabled)
+    suspend fun setSelectedGameApp(packageName: String, appName: String) =
+        prefsRepo.setSelectedGameApp(packageName, appName)
+    suspend fun enableGameBooster(packageName: String, appName: String, fastestDnsProvider: DnsProvider) =
+        prefsRepo.enableGameBooster(packageName, appName, fastestDnsProvider)
+    suspend fun disableGameBoosterAndRestore() = prefsRepo.disableGameBoosterAndRestore()
+
+    companion object {
+        val GAME_CORE_SYSTEM_PACKAGES = listOf(
+            "com.google.android.gms",
+            "com.google.android.gsf",
+            "com.android.vending",
+            "com.google.android.play.games"
+        )
+
+        private val KNOWN_GAME_PACKAGE_MARKERS = listOf(
+            "com.garena.",
+            "com.riotgames.",
+            "com.mobile.legends",
+            "com.tencent.",
+            "com.pubg.",
+            "com.mihoyo.",
+            "com.hoyoverse.",
+            "com.supercell.",
+            "com.dts.freefire",
+            "com.roblox.",
+            "com.activision.",
+            "com.mojang.",
+            "com.vng.",
+            "com.netease.",
+            "com.epicgames.",
+            "com.ea.gp.",
+            "com.gameloft.",
+            "com.innersloth.",
+            "com.kiloo.",
+            "com.miniclip.",
+            "com.zing.game",
+            "com.nintendo.",
+            "com.bandainamco",
+            "com.square_enix"
+        )
+
+        fun buildGameFocusWhitelist(gamePackage: String): List<String> {
+            return (listOf(gamePackage.trim()) + GAME_CORE_SYSTEM_PACKAGES)
+                .filter { it.isNotBlank() }
+                .distinct()
+        }
+
+        fun resolveEffectiveSplitMode(prefs: UserSecurityPreferences): SplitTunnelMode {
+            return if (prefs.gameBoosterEnabled && prefs.gameBoosterPackage.isNotBlank()) {
+                SplitTunnelMode.INCLUDE_ONLY_SELECTED
+            } else {
+                prefs.splitTunnelMode
+            }
+        }
+
+        fun resolveEffectiveSplitPackages(
+            prefs: UserSecurityPreferences,
+            storedSplitPackages: List<String>
+        ): List<String> {
+            return if (prefs.gameBoosterEnabled && prefs.gameBoosterPackage.isNotBlank()) {
+                buildGameFocusWhitelist(prefs.gameBoosterPackage)
+            } else {
+                storedSplitPackages
+            }
+        }
+
+        fun isLikelyGameApp(packageName: String, appInfo: ApplicationInfo?): Boolean {
+            if (appInfo != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    appInfo.category == ApplicationInfo.CATEGORY_GAME
+                ) {
+                    return true
+                }
+                @Suppress("DEPRECATION")
+                if ((appInfo.flags and ApplicationInfo.FLAG_IS_GAME) != 0) {
+                    return true
+                }
+            }
+            val lower = packageName.lowercase()
+            return KNOWN_GAME_PACKAGE_MARKERS.any { lower.contains(it) } ||
+                lower.contains(".game.")
+        }
+    }
 }

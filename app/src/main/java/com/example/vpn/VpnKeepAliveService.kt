@@ -74,6 +74,10 @@ class VpnKeepAliveService : Service() {
                 app.resumeQuickPauseAsync()
                 return START_NOT_STICKY
             }
+            ACTION_STOP_GAME_BOOSTER -> {
+                app?.stopGameBoosterAsync()
+                return START_STICKY
+            }
             ACTION_STOP -> {
                 stopForegroundAndSelf()
                 return START_NOT_STICKY
@@ -166,6 +170,43 @@ class VpnKeepAliveService : Service() {
                 .setCategory(NotificationCompat.CATEGORY_SERVICE)
                 .setContentIntent(openAppIntent)
                 .addAction(0, resumeLabel, resumeIntent)
+                .addAction(0, disconnectLabel, disconnectIntent)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .build()
+        }
+
+        if (state.isGameBoosterActive && state.boostedGameName.isNotBlank()) {
+            val stopBoostIntent = PendingIntent.getService(
+                this,
+                14,
+                Intent(this, VpnKeepAliveService::class.java).apply {
+                    action = ACTION_STOP_GAME_BOOSTER
+                },
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            val dnsPart = state.gameDnsLabel.ifBlank { state.dnsServer }
+            val pingPart = if (state.gamePingMs > 0) " • ${state.gamePingMs}ms" else ""
+            val title = if (isVi) {
+                "Tăng tốc Game: ${state.boostedGameName}"
+            } else {
+                "Game Booster: ${state.boostedGameName}"
+            }
+            val text = if (isVi) {
+                "Tập trung băng thông • DNS $dnsPart$pingPart"
+            } else {
+                "Focus Tunnel active • DNS $dnsPart$pingPart"
+            }
+            val stopBoostLabel = if (isVi) "Tắt tăng tốc" else "Stop Boost"
+            val disconnectLabel = if (isVi) "Ngắt VPN" else "Disconnect"
+            return NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_shield_notification)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setCategory(NotificationCompat.CATEGORY_SERVICE)
+                .setContentIntent(openAppIntent)
+                .addAction(0, stopBoostLabel, stopBoostIntent)
                 .addAction(0, disconnectLabel, disconnectIntent)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .build()
@@ -313,6 +354,7 @@ class VpnKeepAliveService : Service() {
         const val ACTION_QUICK_PAUSE = "com.example.vpn.ACTION_QUICK_PAUSE"
         const val ACTION_RESUME_PAUSE = "com.example.vpn.ACTION_RESUME_PAUSE"
         const val ACTION_START_QUICK_PAUSE = "com.example.vpn.ACTION_START_QUICK_PAUSE"
+        const val ACTION_STOP_GAME_BOOSTER = "com.example.vpn.ACTION_KEEPALIVE_STOP_GAME_BOOSTER"
 
         @Volatile
         var isRunning: Boolean = false

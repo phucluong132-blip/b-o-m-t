@@ -19,6 +19,7 @@ import com.example.data.local.VpnProtocol
 import com.example.data.preferences.AppLanguage
 import com.example.data.preferences.DnsProvider
 import com.example.data.preferences.SplitTunnelMode
+import com.example.data.repository.SecurityDataRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -48,6 +49,7 @@ class AegisVpnService : VpnService() {
         const val ACTION_DISCONNECT = "com.example.vpn.ACTION_DISCONNECT"
         const val ACTION_USER_DISCONNECT = "com.example.vpn.ACTION_USER_DISCONNECT"
         const val ACTION_RELOAD_RULES = "com.example.vpn.ACTION_RELOAD_RULES"
+        const val ACTION_STOP_GAME_BOOSTER = "com.example.vpn.ACTION_STOP_GAME_BOOSTER"
 
         private const val CHANNEL_ID = "aegis_vpn_channel"
         private const val ALERT_CHANNEL_ID = "aegis_alert_channel"
@@ -70,6 +72,7 @@ class AegisVpnService : VpnService() {
     private var vpnInterface: ParcelFileDescriptor? = null
     private var tunnelJob: Job? = null
     private var rulesObserverJob: Job? = null
+    private var stateObserverJob: Job? = null
 
     private val dohClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -105,6 +108,11 @@ class AegisVpnService : VpnService() {
                 stopVpnTunnel()
                 return START_NOT_STICKY
             }
+            ACTION_STOP_GAME_BOOSTER -> {
+                val app = application as? AegisApplication
+                app?.stopGameBoosterAsync()
+                return START_STICKY
+            }
             ACTION_RELOAD_RULES -> {
                 serviceScope.launch {
                     runCatching { reloadRulesSnapshot() }
@@ -120,6 +128,7 @@ class AegisVpnService : VpnService() {
                 VpnKeepAliveService.stop(this)
                 if (startForegroundWithNotification()) {
                     isRunning = true
+                    observeStateForNotification()
                     startVpnTunnel()
                     return START_STICKY
                 } else {
@@ -131,44 +140,83 @@ class AegisVpnService : VpnService() {
         }
     }
 
+    private fun buildServiceNotification(app: AegisApplication): android.app.Notification {
+        val openAppIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val disconnectIntent = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, AegisVpnService::class.java).apply { action = ACTION_USER_DISCONNECT },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val isVi = app.currentLanguageSnapshot() == AppLanguage.VI
+        val state = app.vpnStateHolder.state.value
+        val disconnectLabel = if (isVi) "Ngắt VPN" else "Disconnect"
+
+        if (state.isGameBoosterActive && state.boostedGameName.isNotBlank()) {
+            val stopBoostIntent = PendingIntent.getService(
+                this,
+                3,
+                Intent(this, AegisVpnService::class.java).apply { action = ACTION_STOP_GAME_BOOSTER },
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            val dnsPart = state.gameDnsLabel.ifBlank { state.dnsServer }
+            val pingPart = if (state.gamePingMs > 0) " • ${state.gamePingMs}ms" else ""
+            val title = if (isVi) {
+                "Tăng tốc Game: ${state.boostedGameName}"
+            } else {
+                "Game Booster: ${state.boostedGameName}"
+            }
+            val text = if (isVi) {
+                "Tập trung băng thông • DNS $dnsPart$pingPart"
+            } else {
+                "Focus Tunnel active • DNS $dnsPart$pingPart"
+            }
+            val stopBoostLabel = if (isVi) "Tắt tăng tốc" else "Stop Boost"
+            return NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_shield_notification)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(openAppIntent)
+                .addAction(0, stopBoostLabel, stopBoostIntent)
+                .addAction(0, disconnectLabel, disconnectIntent)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .build()
+        }
+
+        val quickPauseIntent = PendingIntent.getService(
+            this,
+            2,
+            Intent(this, VpnKeepAliveService::class.java).apply {
+                action = VpnKeepAliveService.ACTION_QUICK_PAUSE
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val pauseLabel = if (isVi) "Tạm dừng 5p" else "Pause 5m"
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_shield_notification)
+            .setContentTitle("AegisGuard VPN")
+            .setContentText("${state.activeProfileName} • DoH & Threat Shield")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openAppIntent)
+            .addAction(0, pauseLabel, quickPauseIntent)
+            .addAction(0, disconnectLabel, disconnectIntent)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+    }
+
     private fun startForegroundWithNotification(): Boolean {
         return try {
             createChannels()
             val app = application as AegisApplication
-            val openAppIntent = PendingIntent.getActivity(
-                this,
-                0,
-                Intent(this, MainActivity::class.java),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
-            val quickPauseIntent = PendingIntent.getService(
-                this,
-                2,
-                Intent(this, VpnKeepAliveService::class.java).apply {
-                    action = VpnKeepAliveService.ACTION_QUICK_PAUSE
-                },
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
-            val disconnectIntent = PendingIntent.getService(
-                this,
-                1,
-                Intent(this, AegisVpnService::class.java).apply { action = ACTION_USER_DISCONNECT },
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
-            val isVi = app.currentLanguageSnapshot() == AppLanguage.VI
-            val pauseLabel = if (isVi) "Tạm dừng 5p" else "Pause 5m"
-            val disconnectLabel = if (isVi) "Ngắt VPN" else "Disconnect"
-            val state = app.vpnStateHolder.state.value
-            val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_shield_notification)
-                .setContentTitle("AegisGuard VPN")
-                .setContentText("${state.activeProfileName} • DoH & Threat Shield")
-                .setOngoing(true)
-                .setContentIntent(openAppIntent)
-                .addAction(0, pauseLabel, quickPauseIntent)
-                .addAction(0, disconnectLabel, disconnectIntent)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
-                .build()
+            val notification = buildServiceNotification(app)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 startForeground(
@@ -184,6 +232,18 @@ class AegisVpnService : VpnService() {
             val app = application as? AegisApplication
             app?.vpnStateHolder?.setError(t.message ?: "Unable to start VPN foreground service")
             false
+        }
+    }
+
+    private fun observeStateForNotification() {
+        if (stateObserverJob?.isActive == true) return
+        val app = application as? AegisApplication ?: return
+        stateObserverJob = serviceScope.launch {
+            app.vpnStateHolder.state.collect {
+                if (!isRunning) return@collect
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                runCatching { nm?.notify(NOTIFICATION_ID, buildServiceNotification(app)) }
+            }
         }
     }
 
@@ -205,10 +265,21 @@ class AegisVpnService : VpnService() {
                     stopSelf()
                     return@launch
                 }
-                val splitApps = repo.getSplitTunnelPackages()
+                val storedSplitApps = repo.getSplitTunnelPackages()
+                val isGameFocusMode = prefs.gameBoosterEnabled && prefs.gameBoosterPackage.isNotBlank()
+                val effectiveSplitMode = SecurityDataRepository.resolveEffectiveSplitMode(prefs)
+                val splitApps = SecurityDataRepository.resolveEffectiveSplitPackages(prefs, storedSplitApps)
 
-                val profileName = profile?.name ?: "Aegis Local Privacy Shield"
-                val regionLabel = profile?.regionLabel ?: "Giữ nguyên IP gốc • Lọc DNS DoH nội bộ"
+                val profileName = if (isGameFocusMode) {
+                    "Game Focus: ${prefs.gameBoosterAppName.ifBlank { prefs.gameBoosterPackage }}"
+                } else {
+                    profile?.name ?: "Aegis Local Privacy Shield"
+                }
+                val regionLabel = if (isGameFocusMode) {
+                    "Chỉ cho phép Game + Play Services • DNS ${prefs.dnsProvider.ipAddress}"
+                } else {
+                    profile?.regionLabel ?: "Giữ nguyên IP gốc • Lọc DNS DoH nội bộ"
+                }
                 val protocolLabel = profile?.protocol?.let {
                     runCatching { VpnProtocol.valueOf(it).displayName }.getOrNull()
                 } ?: VpnProtocol.LOCAL_SHIELD.displayName
@@ -228,35 +299,46 @@ class AegisVpnService : VpnService() {
                 reloadRulesSnapshot()
                 observeRulesReactively()
 
-                // Route ONLY DNS virtual IP (10.88.0.1/32, port 53) into TUN — NEVER block 0.0.0.0/0 —
-                // so web browsing, gaming, and streaming never drop connectivity on Android 14-16 / HyperOS.
                 val builder = Builder()
                     .setSession(profileName)
                     .setMtu(mtu)
                     .addAddress(virtualIp, 24)
-                    .addDnsServer(VIRTUAL_DNS_V4)
-                    .addRoute(VIRTUAL_DNS_V4, 32)
                     .setBlocking(true)
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     builder.setMetered(false)
                 }
 
-                // VpnService.Builder forbids mixing addDisallowedApplication and addAllowedApplication.
-                // In INCLUDE_ONLY_SELECTED mode, allowing only the user's chosen apps automatically
-                // excludes our own package so DoH HTTPS & fallback UDP queries never loop into TUN.
-                val externalAllowedApps = splitApps.filter { it != packageName }
-                if (prefs.splitTunnelMode == SplitTunnelMode.INCLUDE_ONLY_SELECTED &&
-                    externalAllowedApps.isNotEmpty()
-                ) {
-                    for (pkg in externalAllowedApps) {
-                        runCatching { builder.addAllowedApplication(pkg) }
+                if (isGameFocusMode) {
+                    // Game Focus Tunnel: capture all non-game background apps into 0.0.0.0/0 sinkhole TUN
+                    // while allowing only the selected game, Google Play Services, and AegisGuard direct hardware access
+                    // with the fastest measured Gaming DNS (1.1.1.1 / 8.8.8.8).
+                    builder.addDnsServer(prefs.dnsProvider.ipAddress)
+                    builder.addDnsServer(prefs.dnsProvider.secondaryIp)
+                    builder.addRoute("0.0.0.0", 0)
+                    val bypassPackages = (splitApps + packageName).distinct()
+                    for (pkg in bypassPackages) {
+                        runCatching { builder.addDisallowedApplication(pkg) }
                     }
                 } else {
-                    runCatching { builder.addDisallowedApplication(packageName) }
-                    if (prefs.splitTunnelMode == SplitTunnelMode.EXCLUDE_SELECTED) {
-                        for (pkg in splitApps) {
-                            runCatching { builder.addDisallowedApplication(pkg) }
+                    // Normal Local Privacy Shield: route ONLY DNS virtual IP (10.88.0.1/32, port 53) into TUN
+                    // so browsing, gaming, and streaming never drop connectivity on Android 14-16 / HyperOS.
+                    builder.addDnsServer(VIRTUAL_DNS_V4)
+                    builder.addRoute(VIRTUAL_DNS_V4, 32)
+
+                    val externalAllowedApps = splitApps.filter { it != packageName }
+                    if (effectiveSplitMode == SplitTunnelMode.INCLUDE_ONLY_SELECTED &&
+                        externalAllowedApps.isNotEmpty()
+                    ) {
+                        for (pkg in externalAllowedApps) {
+                            runCatching { builder.addAllowedApplication(pkg) }
+                        }
+                    } else {
+                        runCatching { builder.addDisallowedApplication(packageName) }
+                        if (effectiveSplitMode == SplitTunnelMode.EXCLUDE_SELECTED) {
+                            for (pkg in splitApps) {
+                                runCatching { builder.addDisallowedApplication(pkg) }
+                            }
                         }
                     }
                 }
@@ -270,13 +352,12 @@ class AegisVpnService : VpnService() {
                 }
                 vpnInterface = pfd
                 isRunning = true
-                stateHolder.setConnected(VIRTUAL_DNS_V4)
+                stateHolder.setConnected(if (isGameFocusMode) prefs.dnsProvider.ipAddress else VIRTUAL_DNS_V4)
 
-                // Resolve active DoH URL + fallback UDP resolver IP (Cloudflare 1.1.1.1 / Quad9 9.9.9.9)
                 val primaryDohUrl = prefs.dnsProvider.dohUrl
                 val fallbackDnsIp = profile?.dnsServer?.takeIf { it.contains('.') } ?: prefs.dnsProvider.ipAddress
 
-                runPacketLoop(pfd, primaryDohUrl, fallbackDnsIp)
+                runPacketLoop(pfd, primaryDohUrl, fallbackDnsIp, isGameFocusMode)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
@@ -309,7 +390,8 @@ class AegisVpnService : VpnService() {
     private fun runPacketLoop(
         pfd: ParcelFileDescriptor,
         primaryDohUrl: String,
-        fallbackDnsIp: String
+        fallbackDnsIp: String,
+        isGameFocusMode: Boolean
     ) {
         val buffer = ByteArray(32767)
         val app = application as AegisApplication
@@ -324,6 +406,9 @@ class AegisVpnService : VpnService() {
                         break
                     }
                     if (length <= 0) continue
+                    // In Game Focus Tunnel mode, background apps' traffic hits 0.0.0.0/0 TUN and is silently dropped
+                    // so only the selected game + Play Services use network bandwidth.
+                    if (isGameFocusMode) continue
 
                     val parsed = DnsPacketProcessor.parseIpv4UdpDns(buffer, length) ?: continue
                     serviceScope.launch {
@@ -482,6 +567,7 @@ class AegisVpnService : VpnService() {
         isRunning = false
         tunnelJob?.cancel()
         rulesObserverJob?.cancel()
+        stateObserverJob?.cancel()
         closeTunnelDescriptor()
         val app = application as? AegisApplication
         app?.vpnStateHolder?.setDisconnected()
@@ -517,6 +603,7 @@ class AegisVpnService : VpnService() {
     override fun onDestroy() {
         val wasUnexpectedStop = isRunning
         isRunning = false
+        stateObserverJob?.cancel()
         closeTunnelDescriptor()
         serviceScope.cancel()
         if (wasUnexpectedStop) {

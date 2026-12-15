@@ -124,6 +124,15 @@ class AegisApplication : Application() {
 
         appScope.launch {
             runCatching { repository.ensureSeeded() }
+            val initialPrefs = runCatching { repository.preferencesFlow.first() }.getOrNull()
+            if (initialPrefs?.gameBoosterEnabled == true && initialPrefs.gameBoosterPackage.isNotBlank()) {
+                vpnStateHolder.setGameBoosterState(
+                    active = true,
+                    gamePackage = initialPrefs.gameBoosterPackage,
+                    gameName = initialPrefs.gameBoosterAppName.ifBlank { initialPrefs.gameBoosterPackage },
+                    dnsLabel = initialPrefs.dnsProvider.ipAddress
+                )
+            }
             delay(800L)
             restoreDesiredVpnIfNeeded()
         }
@@ -257,6 +266,35 @@ class AegisApplication : Application() {
         vpnStateHolder.clearQuickPause()
         runCatching { repository.setVpnDesiredActive(true) }
         restoreDesiredVpnIfNeeded()
+    }
+
+    fun stopGameBoosterAsync(onFinished: () -> Unit = {}) {
+        if (!::repository.isInitialized) {
+            onFinished()
+            return
+        }
+        appScope.launch {
+            try {
+                vpnControlMutex.withLock {
+                    runCatching { repository.disableGameBoosterAndRestore() }
+                    vpnStateHolder.clearGameBoosterState()
+                    val wasConnected = isAnyTunnelCurrentlyRunning()
+                    if (wasConnected) {
+                        disconnectAllActiveTunnelsOnlyLocked()
+                        delay(200L)
+                        val prefs = runCatching { repository.preferencesFlow.first() }.getOrNull()
+                        if (prefs?.vpnDesiredActive == true) {
+                            restoreDesiredVpnInternalLocked()
+                        } else {
+                            vpnStateHolder.setDisconnected()
+                            VpnKeepAliveService.stop(this@AegisApplication)
+                        }
+                    }
+                }
+            } finally {
+                onFinished()
+            }
+        }
     }
 
     private suspend fun disconnectAllActiveTunnelsOnlyLocked() {
@@ -400,101 +438,122 @@ class AegisApplication : Application() {
     suspend fun restoreDesiredVpnIfNeeded() {
         if (!::repository.isInitialized) return
         vpnControlMutex.withLock {
-            try {
-                repository.ensureSeeded()
-                val prefs = repository.preferencesFlow.first()
-                if (!prefs.vpnDesiredActive) {
-                    VpnKeepAliveService.stop(this)
-                    return@withLock
-                }
-                if (isAnyTunnelCurrentlyRunning()) {
-                    val selected = repository.getSelectedServer()
-                    if (selected != null && !selected.isLocalDnsOnly && !AegisVpnService.isRunning) {
-                        VpnKeepAliveService.start(this)
-                    }
-                    return@withLock
-                }
-
-                val profile = repository.getSelectedServer()
-                if (profile != null && !profile.isLocalDnsOnly && profile.rawConfig.isNotBlank()) {
-                    val splitApps = repository.getSplitTunnelPackages()
-                    val adDns = WireGuardTunnelManager.resolveAdBlockDns(
-                        adBlockEnabled = prefs.adBlockEnabled,
-                        trackerBlockEnabled = prefs.trackerBlockEnabled,
-                        malwareBlockEnabled = prefs.malwareBlockEnabled,
-                        preferredDnsProvider = prefs.dnsProvider
-                    )
-                    when (profile.protocol) {
-                        VpnProtocol.OPENVPN.name -> {
-                            val hasConsent = runCatching { VpnService.prepare(this) }.getOrNull() == null
-                            if (!hasConsent) {
-                                repository.setVpnDesiredActive(false)
-                                VpnKeepAliveService.stop(this)
-                                return@withLock
-                            }
-                            val parsed = OpenVpnConfigParser.parse(profile.rawConfig, profile.name).getOrNull()
-                            if (parsed?.requiresUserPassPrompt == true && profile.authUsername.isBlank()) {
-                                repository.setVpnDesiredActive(false)
-                                VpnKeepAliveService.stop(this)
-                                return@withLock
-                            }
-                            VpnKeepAliveService.start(this)
-                            openVpnTunnelManager.connect(
-                                profile = profile,
-                                splitMode = prefs.splitTunnelMode,
-                                splitPackages = splitApps,
-                                adBlockDnsServers = adDns
-                            ) {}
-                        }
-                        VpnProtocol.IKEV2.name -> {
-                            VpnKeepAliveService.start(this)
-                            val outcome = ikev2TunnelManager.connect(profile = profile) {}
-                            if (outcome is Ikev2ConnectOutcome.NeedsConsent) {
-                                repository.setVpnDesiredActive(false)
-                                vpnStateHolder.setDisconnected()
-                                VpnKeepAliveService.stop(this)
-                            }
-                        }
-                        else -> {
-                            val hasConsent = (runCatching { GoBackend.VpnService.prepare(this) }.getOrNull()
-                                ?: runCatching { VpnService.prepare(this) }.getOrNull()) == null
-                            if (!hasConsent) {
-                                repository.setVpnDesiredActive(false)
-                                VpnKeepAliveService.stop(this)
-                                return@withLock
-                            }
-                            VpnKeepAliveService.start(this)
-                            wireGuardTunnelManager.connect(
-                                profile = profile,
-                                splitMode = prefs.splitTunnelMode,
-                                splitPackages = splitApps,
-                                adBlockDnsServers = adDns
-                            ) {}
-                        }
-                    }
-                } else {
-                    val hasConsent = runCatching { VpnService.prepare(this) }.getOrNull() == null
-                    if (!hasConsent) {
-                        repository.setVpnDesiredActive(false)
-                        VpnKeepAliveService.stop(this)
-                        return@withLock
-                    }
-                    VpnKeepAliveService.stop(this)
-                    val intent = Intent(this, AegisVpnService::class.java).apply {
-                        action = AegisVpnService.ACTION_CONNECT
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        startForegroundService(intent)
-                    } else {
-                        startService(intent)
-                    }
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                Log.w("AegisApplication", "Unable to auto-restore VPN", t)
-            }
+            restoreDesiredVpnInternalLocked()
         }
+    }
+
+    suspend fun restoreDesiredVpnInternalLocked() {
+        if (!::repository.isInitialized) return
+        try {
+            repository.ensureSeeded()
+            val prefs = repository.preferencesFlow.first()
+            if (!prefs.vpnDesiredActive) {
+                VpnKeepAliveService.stop(this)
+                return
+            }
+            if (isAnyTunnelCurrentlyRunning()) {
+                val selected = repository.getSelectedServer()
+                if (selected != null && !selected.isLocalDnsOnly && !AegisVpnService.isRunning) {
+                    VpnKeepAliveService.start(this)
+                }
+                return
+            }
+
+            val profile = repository.getSelectedServer()
+            val isGameFocus = prefs.gameBoosterEnabled && prefs.gameBoosterPackage.isNotBlank()
+            val storedSplitApps = repository.getSplitTunnelPackages()
+            val effectiveSplitMode = SecurityDataRepository.resolveEffectiveSplitMode(prefs)
+            val effectiveSplitApps = SecurityDataRepository.resolveEffectiveSplitPackages(prefs, storedSplitApps)
+
+            if (profile != null && !profile.isLocalDnsOnly && profile.rawConfig.isNotBlank() &&
+                !(isGameFocus && profile.protocol == VpnProtocol.IKEV2.name)
+            ) {
+                val adDns = WireGuardTunnelManager.resolveAdBlockDns(
+                    adBlockEnabled = prefs.adBlockEnabled,
+                    trackerBlockEnabled = prefs.trackerBlockEnabled,
+                    malwareBlockEnabled = prefs.malwareBlockEnabled,
+                    preferredDnsProvider = prefs.dnsProvider,
+                    gameBoosterEnabled = isGameFocus
+                )
+                when (profile.protocol) {
+                    VpnProtocol.OPENVPN.name -> {
+                        val hasConsent = runCatching { VpnService.prepare(this) }.getOrNull() == null
+                        if (!hasConsent) {
+                            repository.setVpnDesiredActive(false)
+                            VpnKeepAliveService.stop(this)
+                            return
+                        }
+                        val parsed = OpenVpnConfigParser.parse(profile.rawConfig, profile.name).getOrNull()
+                        if (parsed?.requiresUserPassPrompt == true && profile.authUsername.isBlank()) {
+                            repository.setVpnDesiredActive(false)
+                            VpnKeepAliveService.stop(this)
+                            return
+                        }
+                        VpnKeepAliveService.start(this)
+                        openVpnManagerConnect(profile, effectiveSplitMode, effectiveSplitApps, adDns)
+                    }
+                    VpnProtocol.IKEV2.name -> {
+                        VpnKeepAliveService.start(this)
+                        val outcome = ikev2TunnelManager.connect(profile = profile) {}
+                        if (outcome is Ikev2ConnectOutcome.NeedsConsent) {
+                            repository.setVpnDesiredActive(false)
+                            vpnStateHolder.setDisconnected()
+                            VpnKeepAliveService.stop(this)
+                        }
+                    }
+                    else -> {
+                        val hasConsent = (runCatching { GoBackend.VpnService.prepare(this) }.getOrNull()
+                            ?: runCatching { VpnService.prepare(this) }.getOrNull()) == null
+                        if (!hasConsent) {
+                            repository.setVpnDesiredActive(false)
+                            VpnKeepAliveService.stop(this)
+                            return
+                        }
+                        VpnKeepAliveService.start(this)
+                        wireGuardTunnelManager.connect(
+                            profile = profile,
+                            splitMode = effectiveSplitMode,
+                            splitPackages = effectiveSplitApps,
+                            adBlockDnsServers = adDns
+                        ) {}
+                    }
+                }
+            } else {
+                val hasConsent = runCatching { VpnService.prepare(this) }.getOrNull() == null
+                if (!hasConsent) {
+                    repository.setVpnDesiredActive(false)
+                    VpnKeepAliveService.stop(this)
+                    return
+                }
+                VpnKeepAliveService.stop(this)
+                val intent = Intent(this, AegisVpnService::class.java).apply {
+                    action = AegisVpnService.ACTION_CONNECT
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(intent)
+                } else {
+                    startService(intent)
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.w("AegisApplication", "Unable to auto-restore VPN", t)
+        }
+    }
+
+    private suspend fun openVpnManagerConnect(
+        profile: com.example.data.local.VpnServerProfile,
+        splitMode: com.example.data.preferences.SplitTunnelMode,
+        splitApps: List<String>,
+        adDns: String?
+    ) {
+        openVpnTunnelManager.connect(
+            profile = profile,
+            splitMode = splitMode,
+            splitPackages = splitApps,
+            adBlockDnsServers = adDns
+        ) {}
     }
 
     companion object {

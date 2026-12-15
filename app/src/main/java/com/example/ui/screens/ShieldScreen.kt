@@ -117,7 +117,9 @@ import com.example.data.local.VpnProtocol
 import com.example.data.local.VpnServerProfile
 import com.example.data.preferences.AppLanguage
 import com.example.data.preferences.UserSecurityPreferences
+import com.example.data.repository.InstalledAppItem
 import com.example.ui.components.AutoIpRotationCard
+import com.example.ui.components.GameBoosterCard
 import com.example.ui.strings.AppStrings
 import com.example.ui.strings.LocalAppStrings
 import com.example.ui.theme.CyberAmber
@@ -125,6 +127,7 @@ import com.example.ui.theme.CyberEmerald
 import com.example.ui.theme.CyberViolet
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.vpn.GamingLatencyMeasurement
 import com.example.vpn.PublicIpInfo
 import com.example.vpn.QuickDnsLatencyResult
 import com.example.vpn.VpnConnectionState
@@ -143,6 +146,11 @@ fun ShieldScreen(
     isFetchingIp: Boolean,
     quickDnsResult: QuickDnsLatencyResult?,
     isCheckingQuickDns: Boolean,
+    selectedGameApp: InstalledAppItem?,
+    gamePickerApps: List<InstalledAppItem>,
+    gamingLatency: GamingLatencyMeasurement?,
+    isMeasuringGamingLatency: Boolean,
+    isActivatingGameBooster: Boolean,
     customRules: List<FilterRuleEntity>,
     threatLogs: List<ThreatLogEntity>,
     totalBlockedEver: Int,
@@ -155,6 +163,11 @@ fun ShieldScreen(
     onResumeQuickPause: () -> Unit,
     onRefreshIp: () -> Unit,
     onRunQuickDnsCheck: () -> Unit,
+    onSelectGameApp: (InstalledAppItem) -> Unit,
+    onMeasureGamingLatency: () -> Unit,
+    onBoostAndPlayGame: (InstalledAppItem) -> Unit,
+    onRelaunchGame: (String) -> Unit,
+    onStopGameBooster: () -> Unit,
     onOpenServers: () -> Unit,
     onQuickSwitchToWireGuard: () -> Unit,
     onFixBatteryOptimization: () -> Unit = {},
@@ -515,6 +528,23 @@ fun ShieldScreen(
                     onRunQuickDnsCheck = onRunQuickDnsCheck,
                     onOpenServers = onOpenServers,
                     onQuickSwitchToWireGuard = onQuickSwitchToWireGuard
+                )
+            }
+
+            item {
+                GameBoosterCard(
+                    vpnState = vpnState,
+                    preferences = preferences,
+                    selectedGame = selectedGameApp,
+                    allAppsForPicker = gamePickerApps,
+                    gamingLatency = gamingLatency,
+                    isMeasuringLatency = isMeasuringGamingLatency,
+                    isActivatingBooster = isActivatingGameBooster,
+                    onSelectGame = onSelectGameApp,
+                    onMeasureLatency = onMeasureGamingLatency,
+                    onBoostAndPlay = onBoostAndPlayGame,
+                    onRelaunchGame = onRelaunchGame,
+                    onStopBooster = onStopGameBooster
                 )
             }
 

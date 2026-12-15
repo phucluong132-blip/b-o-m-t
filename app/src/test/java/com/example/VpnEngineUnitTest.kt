@@ -381,4 +381,94 @@ class VpnEngineUnitTest {
         assertFalse(holder.state.value.isQuickPaused)
         assertEquals(0, holder.state.value.quickPauseRemainingSeconds)
     }
+
+    @Test
+    fun gameBooster_overridesSplitTunnelingWithGameAndPlayServicesAndRestoresOriginal() {
+        val storedUserApps = listOf("com.android.chrome", "com.zing.zalo")
+        val boostedPrefs = UserSecurityPreferences(
+            splitTunnelMode = com.example.data.preferences.SplitTunnelMode.INCLUDE_ONLY_SELECTED,
+            dnsProvider = com.example.data.preferences.DnsProvider.CLOUDFLARE,
+            gameBoosterEnabled = true,
+            gameBoosterPackage = "com.garena.game.kgvn",
+            gameBoosterAppName = "Lien Quan Mobile",
+            gameBoosterBackupSplitMode = com.example.data.preferences.SplitTunnelMode.EXCLUDE_SELECTED,
+            gameBoosterBackupDnsProvider = com.example.data.preferences.DnsProvider.ADGUARD
+        )
+
+        val effectiveMode = com.example.data.repository.SecurityDataRepository.resolveEffectiveSplitMode(boostedPrefs)
+        val effectivePkgs = com.example.data.repository.SecurityDataRepository.resolveEffectiveSplitPackages(
+            boostedPrefs,
+            storedUserApps
+        )
+
+        assertEquals(com.example.data.preferences.SplitTunnelMode.INCLUDE_ONLY_SELECTED, effectiveMode)
+        assertTrue(effectivePkgs.contains("com.garena.game.kgvn"))
+        assertTrue(effectivePkgs.contains("com.google.android.gms"))
+        assertFalse(effectivePkgs.contains("com.android.chrome"))
+        assertFalse(effectivePkgs.contains("com.zing.zalo"))
+
+        val gamingDns = com.example.vpn.WireGuardTunnelManager.resolveAdBlockDns(
+            adBlockEnabled = true,
+            trackerBlockEnabled = true,
+            malwareBlockEnabled = true,
+            preferredDnsProvider = com.example.data.preferences.DnsProvider.CLOUDFLARE,
+            gameBoosterEnabled = true
+        )
+        assertEquals("1.1.1.1, 1.0.0.1", gamingDns)
+
+        val restoredPrefs = UserSecurityPreferences(
+            splitTunnelMode = com.example.data.preferences.SplitTunnelMode.EXCLUDE_SELECTED,
+            dnsProvider = com.example.data.preferences.DnsProvider.ADGUARD,
+            gameBoosterEnabled = false
+        )
+        assertEquals(
+            com.example.data.preferences.SplitTunnelMode.EXCLUDE_SELECTED,
+            com.example.data.repository.SecurityDataRepository.resolveEffectiveSplitMode(restoredPrefs)
+        )
+        assertEquals(
+            storedUserApps,
+            com.example.data.repository.SecurityDataRepository.resolveEffectiveSplitPackages(
+                restoredPrefs,
+                storedUserApps
+            )
+        )
+    }
+
+    @Test
+    fun gameBooster_computesJitterDetectsGamesAndUpdatesRuntimeState() {
+        assertEquals(4, com.example.vpn.NetworkAuditEngine.computeJitterMs(listOf(20, 25, 22)))
+        assertEquals(-1, com.example.vpn.NetworkAuditEngine.computeJitterMs(emptyList()))
+        assertTrue(
+            com.example.data.repository.SecurityDataRepository.isLikelyGameApp(
+                "com.garena.game.kgvn",
+                null
+            )
+        )
+        assertFalse(
+            com.example.data.repository.SecurityDataRepository.isLikelyGameApp(
+                "com.android.chrome",
+                null
+            )
+        )
+
+        val holder = com.example.vpn.VpnStateHolder()
+        holder.setGameBoosterState(
+            active = true,
+            gamePackage = "com.garena.game.kgvn",
+            gameName = "Lien Quan Mobile",
+            pingMs = 19,
+            jitterMs = 3,
+            pingReductionMs = 14,
+            dnsLabel = "1.1.1.1"
+        )
+        assertTrue(holder.state.value.isGameBoosterActive)
+        assertEquals("Lien Quan Mobile", holder.state.value.boostedGameName)
+        assertEquals(19, holder.state.value.gamePingMs)
+        assertEquals(3, holder.state.value.gameJitterMs)
+        assertEquals(14, holder.state.value.gamePingReductionMs)
+
+        holder.clearGameBoosterState()
+        assertFalse(holder.state.value.isGameBoosterActive)
+        assertEquals("", holder.state.value.boostedGamePackage)
+    }
 }

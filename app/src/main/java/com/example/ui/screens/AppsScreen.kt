@@ -36,6 +36,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -67,6 +68,8 @@ fun AppsScreen(
     selectedCount: Int,
     pendingApply: Boolean,
     isIkev2Selected: Boolean = false,
+    activeBoostedGameName: String = "",
+    onStopGameBooster: () -> Unit = {},
     onSearchChange: (String) -> Unit,
     onModeChange: (SplitTunnelMode) -> Unit,
     onToggleApp: (String, Boolean) -> Unit,
@@ -102,7 +105,38 @@ fun AppsScreen(
                 }
             }
 
-            if (isIkev2Selected) {
+            if (activeBoostedGameName.isNotBlank()) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = ElectricCyan.copy(alpha = 0.12f)),
+                        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.55f)),
+                        shape = MaterialTheme.shapes.medium
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = String.format(strings.gameAppsOverrideBannerFormat, activeBoostedGameName),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ElectricCyan
+                            )
+                            OutlinedButton(
+                                onClick = onStopGameBooster,
+                                border = BorderStroke(1.dp, CyberAmber.copy(alpha = 0.7f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = CyberAmber),
+                                modifier = Modifier.heightIn(min = 40.dp)
+                            ) {
+                                Text(strings.gameStopBoostButton)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (isIkev2Selected && activeBoostedGameName.isBlank()) {
                 item {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = CyberAmberDim),
