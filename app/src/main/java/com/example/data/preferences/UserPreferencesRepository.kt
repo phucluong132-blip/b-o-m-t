@@ -32,6 +32,7 @@ enum class DnsProvider(val label: String, val dohUrl: String, val ipAddress: Str
     CLOUDFLARE("Cloudflare 1.1.1.1", "https://cloudflare-dns.com/dns-query", "1.1.1.1", "1.0.0.1"),
     QUAD9("Quad9 Malware Shield", "https://dns.quad9.net/dns-query", "9.9.9.9", "149.112.112.112"),
     ADGUARD("AdGuard DNS (Ad + Malware)", "https://dns.adguard-dns.com/dns-query", "94.140.14.14", "94.140.15.15"),
+    GOOGLE("Google DNS (8.8.8.8)", "https://dns.google/dns-query", "8.8.8.8", "8.8.4.4"),
     MULLVAD("Mullvad Adblock DNS", "https://adblock.dns.mullvad.net/dns-query", "194.242.2.4", "94.140.14.14")
 }
 
@@ -40,6 +41,8 @@ data class UserSecurityPreferences(
     val adBlockEnabled: Boolean = true,
     val trackerBlockEnabled: Boolean = true,
     val malwareBlockEnabled: Boolean = true,
+    val socialBlockEnabled: Boolean = true,
+    val gamblingBlockEnabled: Boolean = true,
     val splitTunnelMode: SplitTunnelMode = SplitTunnelMode.EXCLUDE_SELECTED,
     val dnsProvider: DnsProvider = DnsProvider.ADGUARD,
     val killSwitchAlertEnabled: Boolean = true,
@@ -60,6 +63,8 @@ class UserPreferencesRepository(private val context: Context) {
         val AD_BLOCK = booleanPreferencesKey("ad_block_enabled")
         val TRACKER_BLOCK = booleanPreferencesKey("tracker_block_enabled")
         val MALWARE_BLOCK = booleanPreferencesKey("malware_block_enabled")
+        val SOCIAL_BLOCK = booleanPreferencesKey("social_block_enabled")
+        val GAMBLING_BLOCK = booleanPreferencesKey("gambling_block_enabled")
         val SPLIT_MODE = stringPreferencesKey("split_tunnel_mode")
         val DNS_PROVIDER = stringPreferencesKey("dns_provider")
         val KILL_SWITCH_ALERT = booleanPreferencesKey("kill_switch_alert")
@@ -81,6 +86,8 @@ class UserPreferencesRepository(private val context: Context) {
             adBlockEnabled = prefs[Keys.AD_BLOCK] ?: true,
             trackerBlockEnabled = prefs[Keys.TRACKER_BLOCK] ?: true,
             malwareBlockEnabled = prefs[Keys.MALWARE_BLOCK] ?: true,
+            socialBlockEnabled = prefs[Keys.SOCIAL_BLOCK] ?: true,
+            gamblingBlockEnabled = prefs[Keys.GAMBLING_BLOCK] ?: true,
             splitTunnelMode = prefs[Keys.SPLIT_MODE]?.let {
                 runCatching { SplitTunnelMode.valueOf(it) }.getOrNull()
             } ?: SplitTunnelMode.EXCLUDE_SELECTED,
@@ -114,6 +121,14 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setMalwareBlockEnabled(enabled: Boolean) {
         context.aegisDataStore.edit { it[Keys.MALWARE_BLOCK] = enabled }
+    }
+
+    suspend fun setSocialBlockEnabled(enabled: Boolean) {
+        context.aegisDataStore.edit { it[Keys.SOCIAL_BLOCK] = enabled }
+    }
+
+    suspend fun setGamblingBlockEnabled(enabled: Boolean) {
+        context.aegisDataStore.edit { it[Keys.GAMBLING_BLOCK] = enabled }
     }
 
     suspend fun setSplitTunnelMode(mode: SplitTunnelMode) {

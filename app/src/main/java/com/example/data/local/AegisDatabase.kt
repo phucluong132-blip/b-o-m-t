@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ThreatLogEntity::class,
         SplitTunnelAppEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AegisDatabase : RoomDatabase() {
@@ -39,6 +39,17 @@ abstract class AegisDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE threat_logs ADD COLUMN appPackageName TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE threat_logs ADD COLUMN appLabel TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AegisDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -46,7 +57,7 @@ abstract class AegisDatabase : RoomDatabase() {
                     AegisDatabase::class.java,
                     "aegis_guard_db"
                 )
-                    .addMigrations(MIGRATION_3_4)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }
@@ -220,12 +231,12 @@ object DefaultSecuritySeed {
         "google-analytics.com" to RuleCategory.TRACKER,
         "ssl.google-analytics.com" to RuleCategory.TRACKER,
         "googletagmanager.com" to RuleCategory.TRACKER,
-        "pixel.facebook.com" to RuleCategory.TRACKER,
-        "an.facebook.com" to RuleCategory.TRACKER,
-        "ads.tiktok.com" to RuleCategory.TRACKER,
-        "analytics.tiktok.com" to RuleCategory.TRACKER,
-        "log-va.tiktokv.com" to RuleCategory.TRACKER,
-        "analytics-sg.tiktokv.com" to RuleCategory.TRACKER,
+        "pixel.facebook.com" to RuleCategory.SOCIAL_TRACKER,
+        "an.facebook.com" to RuleCategory.SOCIAL_TRACKER,
+        "ads.tiktok.com" to RuleCategory.SOCIAL_TRACKER,
+        "analytics.tiktok.com" to RuleCategory.SOCIAL_TRACKER,
+        "log-va.tiktokv.com" to RuleCategory.SOCIAL_TRACKER,
+        "analytics-sg.tiktokv.com" to RuleCategory.SOCIAL_TRACKER,
         "mixpanel.com" to RuleCategory.TRACKER,
         "api-js.mixpanel.com" to RuleCategory.TRACKER,
         "amplitude.com" to RuleCategory.TRACKER,
@@ -341,7 +352,44 @@ object DefaultSecuritySeed {
         "botnet-c2-relay.ru" to RuleCategory.MALWARE,
         "stealer-panel.top" to RuleCategory.MALWARE,
         "keylogger-drop.cc" to RuleCategory.MALWARE,
-        "spam-sms-redirect.click" to RuleCategory.MALWARE
+        "spam-sms-redirect.click" to RuleCategory.MALWARE,
+
+        // Preset 1-Tap Social Ads & Trackers (TikTok / Facebook / Instagram / Snap / X)
+        "analytics.facebook.com" to RuleCategory.SOCIAL_TRACKER,
+        "ads.facebook.com" to RuleCategory.SOCIAL_TRACKER,
+        "connect.facebook.net" to RuleCategory.SOCIAL_TRACKER,
+        "graph.instagram.com" to RuleCategory.SOCIAL_TRACKER,
+        "logs.instagram.com" to RuleCategory.SOCIAL_TRACKER,
+        "mon.tiktokv.com" to RuleCategory.SOCIAL_TRACKER,
+        "mon-va.tiktokv.com" to RuleCategory.SOCIAL_TRACKER,
+        "log.tiktokv.com" to RuleCategory.SOCIAL_TRACKER,
+        "business-api.tiktok.com" to RuleCategory.SOCIAL_TRACKER,
+        "ads-sg.tiktok.com" to RuleCategory.SOCIAL_TRACKER,
+        "ads.snapchat.com" to RuleCategory.SOCIAL_TRACKER,
+        "app-analytics.snapchat.com" to RuleCategory.SOCIAL_TRACKER,
+
+        // Preset 1-Tap Gambling & Scam Shield
+        "888casino.com" to RuleCategory.GAMBLING,
+        "bet365.com" to RuleCategory.GAMBLING,
+        "1xbet.com" to RuleCategory.GAMBLING,
+        "kubet.com" to RuleCategory.GAMBLING,
+        "kubet77.win" to RuleCategory.GAMBLING,
+        "sunwin.vin" to RuleCategory.GAMBLING,
+        "go88.vin" to RuleCategory.GAMBLING,
+        "789club.win" to RuleCategory.GAMBLING,
+        "jun88.com" to RuleCategory.GAMBLING,
+        "hi88.com" to RuleCategory.GAMBLING,
+        "shbet.com" to RuleCategory.GAMBLING,
+        "new88.com" to RuleCategory.GAMBLING,
+        "f8bet.com" to RuleCategory.GAMBLING,
+        "fun88.com" to RuleCategory.GAMBLING,
+        "w88.com" to RuleCategory.GAMBLING,
+        "m88.com" to RuleCategory.GAMBLING,
+        "fb88.com" to RuleCategory.GAMBLING,
+        "bk8.com" to RuleCategory.GAMBLING,
+        "stake.com" to RuleCategory.GAMBLING,
+        "taixiu-online.vip" to RuleCategory.GAMBLING,
+        "nhacai-uytin.xyz" to RuleCategory.GAMBLING
     ).distinctBy { it.first }.map { (domain, category) ->
         FilterRuleEntity(domain = domain, category = category.name, isEnabled = true)
     }

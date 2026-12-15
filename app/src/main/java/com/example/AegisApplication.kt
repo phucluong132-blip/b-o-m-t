@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.TrafficStats
 import android.net.VpnService
 import android.os.Build
 import android.util.Log
@@ -22,6 +23,7 @@ import com.example.vpn.NetworkAuditEngine
 import com.example.vpn.OpenVpnConfigParser
 import com.example.vpn.OpenVpnSplitTunnelStore
 import com.example.vpn.OpenVpnTunnelManager
+import com.example.vpn.VpnConnectionState
 import com.example.vpn.VpnKeepAliveService
 import com.example.vpn.VpnStateHolder
 import com.example.vpn.WireGuardTunnelManager
@@ -56,6 +58,8 @@ class AegisApplication : Application() {
     private var latestLanguage: AppLanguage = AppLanguage.VI
     private var networkRecoveryJob: Job? = null
     private var unexpectedDropJob: Job? = null
+    private var speedSamplerJob: Job? = null
+    private var quickPauseJob: Job? = null
     private var networkCallbackRegistered: Boolean = false
 
     lateinit var database: AegisDatabase
@@ -116,12 +120,54 @@ class AegisApplication : Application() {
         }
 
         registerNetworkRecoveryCallback()
+        startSpeedSampler()
 
         appScope.launch {
             runCatching { repository.ensureSeeded() }
             delay(800L)
             restoreDesiredVpnIfNeeded()
         }
+    }
+
+    private fun startSpeedSampler() {
+        speedSamplerJob?.cancel()
+        speedSamplerJob = appScope.launch {
+            var lastRx = readTotalRxBytes()
+            var lastTx = readTotalTxBytes()
+            var lastSampleMs = System.currentTimeMillis()
+            while (true) {
+                delay(1000L)
+                val now = System.currentTimeMillis()
+                val currentRx = readTotalRxBytes()
+                val currentTx = readTotalTxBytes()
+                val isConnected = ::vpnStateHolder.isInitialized &&
+                    vpnStateHolder.state.value.connectionState == VpnConnectionState.CONNECTED
+
+                if (isConnected && lastRx >= 0L && currentRx >= 0L && lastTx >= 0L && currentTx >= 0L) {
+                    val elapsedMs = (now - lastSampleMs).coerceAtLeast(500L)
+                    val deltaRx = (currentRx - lastRx).coerceAtLeast(0L)
+                    val deltaTx = (currentTx - lastTx).coerceAtLeast(0L)
+                    val rxBps = deltaRx * 1000L / elapsedMs
+                    val txBps = deltaTx * 1000L / elapsedMs
+                    vpnStateHolder.updateSpeedStats(rxBps, txBps)
+                } else if (::vpnStateHolder.isInitialized) {
+                    vpnStateHolder.updateSpeedStats(0L, 0L)
+                }
+                lastRx = currentRx
+                lastTx = currentTx
+                lastSampleMs = now
+            }
+        }
+    }
+
+    private fun readTotalRxBytes(): Long {
+        val v = runCatching { TrafficStats.getTotalRxBytes() }.getOrDefault(TrafficStats.UNSUPPORTED.toLong())
+        return if (v == TrafficStats.UNSUPPORTED.toLong() || v < 0L) -1L else v
+    }
+
+    private fun readTotalTxBytes(): Long {
+        val v = runCatching { TrafficStats.getTotalTxBytes() }.getOrDefault(TrafficStats.UNSUPPORTED.toLong())
+        return if (v == TrafficStats.UNSUPPORTED.toLong() || v < 0L) -1L else v
     }
 
     fun currentLanguageSnapshot(): AppLanguage = latestLanguage
@@ -142,6 +188,102 @@ class AegisApplication : Application() {
         }
     }
 
+    fun cancelQuickPauseOnUserAction() {
+        quickPauseJob?.cancel()
+        quickPauseJob = null
+        VpnKeepAliveService.cancelQuickPauseResumeAlarm(this)
+        if (::vpnStateHolder.isInitialized) {
+            vpnStateHolder.clearQuickPause()
+        }
+    }
+
+    fun quickPause5MinutesAsync(onFinished: () -> Unit = {}) {
+        if (!::repository.isInitialized) {
+            onFinished()
+            return
+        }
+        appScope.launch {
+            try {
+                vpnControlMutex.withLock {
+                    quickPauseJob?.cancel()
+                    VpnKeepAliveService.cancelQuickPauseResumeAlarm(this@AegisApplication)
+                    runCatching { repository.setVpnDesiredActive(false) }
+                    disconnectAllActiveTunnelsOnlyLocked()
+                    vpnStateHolder.setQuickPaused(QUICK_PAUSE_DURATION_SECONDS)
+                    VpnKeepAliveService.startQuickPauseMonitor(this@AegisApplication)
+                    VpnKeepAliveService.scheduleQuickPauseResumeAlarm(
+                        this@AegisApplication,
+                        QUICK_PAUSE_DURATION_SECONDS * 1000L
+                    )
+                    quickPauseJob = appScope.launch {
+                        var remaining = QUICK_PAUSE_DURATION_SECONDS
+                        while (remaining > 0) {
+                            delay(1000L)
+                            remaining -= 1
+                            if (!vpnStateHolder.state.value.isQuickPaused) return@launch
+                            if (remaining > 0) {
+                                vpnStateHolder.setQuickPaused(remaining)
+                            }
+                        }
+                        if (vpnStateHolder.state.value.isQuickPaused) {
+                            resumeQuickPauseInternal()
+                        }
+                    }
+                }
+            } finally {
+                onFinished()
+            }
+        }
+    }
+
+    fun resumeQuickPauseAsync(onFinished: () -> Unit = {}) {
+        if (!::repository.isInitialized) {
+            onFinished()
+            return
+        }
+        appScope.launch {
+            try {
+                resumeQuickPauseInternal()
+            } finally {
+                onFinished()
+            }
+        }
+    }
+
+    private suspend fun resumeQuickPauseInternal() {
+        quickPauseJob?.cancel()
+        quickPauseJob = null
+        VpnKeepAliveService.cancelQuickPauseResumeAlarm(this)
+        vpnStateHolder.clearQuickPause()
+        runCatching { repository.setVpnDesiredActive(true) }
+        restoreDesiredVpnIfNeeded()
+    }
+
+    private suspend fun disconnectAllActiveTunnelsOnlyLocked() {
+        if (wireGuardTunnelManager.isTunnelRunning) {
+            runCatching { wireGuardTunnelManager.disconnect() }
+        }
+        if (openVpnTunnelManager.isTunnelRunning) {
+            runCatching { openVpnTunnelManager.disconnect() }
+        }
+        if (ikev2TunnelManager.isTunnelRunning) {
+            runCatching { ikev2TunnelManager.disconnect() }
+        }
+        if (AegisVpnService.isRunning) {
+            runCatching {
+                val stopIntent = Intent(this@AegisApplication, AegisVpnService::class.java).apply {
+                    action = AegisVpnService.ACTION_DISCONNECT
+                }
+                startService(stopIntent)
+            }
+            var waited = 0
+            while (AegisVpnService.isRunning && waited < 1000) {
+                delay(50L)
+                waited += 50
+            }
+        }
+    }
+
     fun disconnectAllByUserAsync(onFinished: () -> Unit = {}) {
         if (!::repository.isInitialized) {
             VpnKeepAliveService.stop(this)
@@ -151,24 +293,9 @@ class AegisApplication : Application() {
         appScope.launch {
             try {
                 vpnControlMutex.withLock {
+                    cancelQuickPauseOnUserAction()
                     runCatching { repository.setVpnDesiredActive(false) }
-                    if (wireGuardTunnelManager.isTunnelRunning) {
-                        runCatching { wireGuardTunnelManager.disconnect() }
-                    }
-                    if (openVpnTunnelManager.isTunnelRunning) {
-                        runCatching { openVpnTunnelManager.disconnect() }
-                    }
-                    if (ikev2TunnelManager.isTunnelRunning) {
-                        runCatching { ikev2TunnelManager.disconnect() }
-                    }
-                    if (AegisVpnService.isRunning) {
-                        runCatching {
-                            val stopIntent = Intent(this@AegisApplication, AegisVpnService::class.java).apply {
-                                action = AegisVpnService.ACTION_DISCONNECT
-                            }
-                            startService(stopIntent)
-                        }
-                    }
+                    disconnectAllActiveTunnelsOnlyLocked()
                     vpnStateHolder.setDisconnected()
                     VpnKeepAliveService.stop(this@AegisApplication)
                 }
@@ -368,5 +495,9 @@ class AegisApplication : Application() {
                 Log.w("AegisApplication", "Unable to auto-restore VPN", t)
             }
         }
+    }
+
+    companion object {
+        const val QUICK_PAUSE_DURATION_SECONDS = 5 * 60
     }
 }

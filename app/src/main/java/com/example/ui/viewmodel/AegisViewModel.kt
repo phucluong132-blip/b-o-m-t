@@ -25,6 +25,7 @@ import com.example.update.AppUpdateManager
 import com.example.update.AppUpdateStatus
 import com.example.update.ReleaseCheckResult
 import com.example.vpn.AegisVpnService
+import com.example.vpn.AppAttributionHelper
 import com.example.vpn.DomainFilterEngine
 import com.example.vpn.Ikev2AuthType
 import com.example.vpn.Ikev2ConfigCodec
@@ -32,6 +33,7 @@ import com.example.vpn.Ikev2ConnectOutcome
 import com.example.vpn.NetworkAuditReport
 import com.example.vpn.OpenVpnConfigParser
 import com.example.vpn.PublicIpInfo
+import com.example.vpn.QuickDnsLatencyResult
 import com.example.vpn.VpnConnectionState
 import com.example.vpn.VpnRuntimeState
 import com.example.vpn.WireGuardConfigParser
@@ -112,14 +114,25 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     val filteredApps: StateFlow<List<InstalledAppItem>> = combine(
         _allApps,
         repository.splitAppsFlow,
-        _appSearchQuery
-    ) { apps, splitEntities, query ->
+        _appSearchQuery,
+        vpnState
+    ) { apps, splitEntities, query, state ->
         val selectedSet = splitEntities.filter { it.isBypassed }.map { it.packageName }.toSet()
         val q = query.trim().lowercase()
-        apps.map { it.copy(isSelectedForSplit = selectedSet.contains(it.packageName)) }
+        apps.map {
+            it.copy(
+                isSelectedForSplit = selectedSet.contains(it.packageName),
+                blockedTrackerCount = state.sessionAppTrackerCounts[it.packageName] ?: 0
+            )
+        }
             .filter {
                 q.isEmpty() || it.appName.lowercase().contains(q) || it.packageName.lowercase().contains(q)
             }
+            .sortedWith(
+                compareByDescending<InstalledAppItem> { it.blockedTrackerCount > 0 }
+                    .thenByDescending { it.blockedTrackerCount }
+                    .thenBy { it.appName.lowercase() }
+            )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val selectedSplitCount: StateFlow<Int> = repository.splitAppsFlow
@@ -132,6 +145,18 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isAuditing = MutableStateFlow(false)
     val isAuditing: StateFlow<Boolean> = _isAuditing.asStateFlow()
+
+    private val _quickDnsCheckResult = MutableStateFlow<QuickDnsLatencyResult?>(null)
+    val quickDnsCheckResult: StateFlow<QuickDnsLatencyResult?> = _quickDnsCheckResult.asStateFlow()
+
+    private val _isCheckingQuickDns = MutableStateFlow(false)
+    val isCheckingQuickDns: StateFlow<Boolean> = _isCheckingQuickDns.asStateFlow()
+
+    private val _dnsProviderLatencies = MutableStateFlow<Map<DnsProvider, Int>>(emptyMap())
+    val dnsProviderLatencies: StateFlow<Map<DnsProvider, Int>> = _dnsProviderLatencies.asStateFlow()
+
+    private val _isPingingDnsProviders = MutableStateFlow(false)
+    val isPingingDnsProviders: StateFlow<Boolean> = _isPingingDnsProviders.asStateFlow()
 
     private val _isPingingServers = MutableStateFlow(false)
     val isPingingServers: StateFlow<Boolean> = _isPingingServers.asStateFlow()
@@ -277,6 +302,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun startVpnServiceLocked(isRotation: Boolean = false) {
         try {
+            app.cancelQuickPauseOnUserAction()
             val profile = repository.getSelectedServer()
             val prefs = repository.preferencesFlow.first()
             val splitPackages = repository.getSplitTunnelPackages()
@@ -481,6 +507,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun stopVpnServiceLocked() {
         try {
+            app.cancelQuickPauseOnUserAction()
             ipRefreshJob?.cancel()
             pendingIkev2Profile = null
             _pendingIkev2ConsentIntent.value = null
@@ -504,6 +531,59 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             throw ce
         } catch (_: Throwable) {
             stateHolder.setDisconnected()
+        }
+    }
+
+    fun quickPause5Minutes() {
+        ipRefreshJob?.cancel()
+        app.quickPause5MinutesAsync()
+    }
+
+    fun resumeQuickPause() {
+        app.resumeQuickPauseAsync()
+    }
+
+    fun runQuickDnsLatencyCheck() {
+        viewModelScope.launch {
+            _isCheckingQuickDns.value = true
+            try {
+                val isVpn = vpnState.value.connectionState == VpnConnectionState.CONNECTED
+                val isLocalDns = isVpn && !isAnyRemoteTunnelRunning
+                val res = auditEngine.runQuickDnsAndLatencyCheck(
+                    vpnActive = isVpn,
+                    isLocalDnsOnly = isLocalDns,
+                    selectedDnsProvider = preferences.value.dnsProvider
+                )
+                _quickDnsCheckResult.value = res
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Keep UI responsive
+            } finally {
+                _isCheckingQuickDns.value = false
+            }
+        }
+    }
+
+    fun pingAllDnsProviders() {
+        viewModelScope.launch {
+            _isPingingDnsProviders.value = true
+            try {
+                val results = mutableMapOf<DnsProvider, Int>()
+                for (provider in DnsProvider.entries) {
+                    val ms = auditEngine.pingDnsProvider(provider)
+                    if (ms > 0) {
+                        results[provider] = ms
+                    }
+                }
+                _dnsProviderLatencies.value = results
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Ignore transient ping error
+            } finally {
+                _isPingingDnsProviders.value = false
+            }
         }
     }
 
@@ -851,9 +931,9 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     fun setAdBlockEnabled(enabled: Boolean) {
         viewModelScope.launch {
             val prev = preferences.value
-            val prevAny = prev.adBlockEnabled || prev.trackerBlockEnabled || prev.malwareBlockEnabled
+            val prevAny = hasAnyFilterActive(prev)
             runCatching { repository.setAdBlockEnabled(enabled) }
-            val nextAny = enabled || prev.trackerBlockEnabled || prev.malwareBlockEnabled
+            val nextAny = hasAnyFilterActive(prev.copy(adBlockEnabled = enabled))
             handleFilterShieldToggleChanged(prevAny != nextAny)
         }
     }
@@ -861,9 +941,9 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     fun setTrackerBlockEnabled(enabled: Boolean) {
         viewModelScope.launch {
             val prev = preferences.value
-            val prevAny = prev.adBlockEnabled || prev.trackerBlockEnabled || prev.malwareBlockEnabled
+            val prevAny = hasAnyFilterActive(prev)
             runCatching { repository.setTrackerBlockEnabled(enabled) }
-            val nextAny = prev.adBlockEnabled || enabled || prev.malwareBlockEnabled
+            val nextAny = hasAnyFilterActive(prev.copy(trackerBlockEnabled = enabled))
             handleFilterShieldToggleChanged(prevAny != nextAny)
         }
     }
@@ -871,11 +951,35 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     fun setMalwareBlockEnabled(enabled: Boolean) {
         viewModelScope.launch {
             val prev = preferences.value
-            val prevAny = prev.adBlockEnabled || prev.trackerBlockEnabled || prev.malwareBlockEnabled
+            val prevAny = hasAnyFilterActive(prev)
             runCatching { repository.setMalwareBlockEnabled(enabled) }
-            val nextAny = prev.adBlockEnabled || prev.trackerBlockEnabled || enabled
+            val nextAny = hasAnyFilterActive(prev.copy(malwareBlockEnabled = enabled))
             handleFilterShieldToggleChanged(prevAny != nextAny)
         }
+    }
+
+    fun setSocialBlockEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            val prev = preferences.value
+            val prevAny = hasAnyFilterActive(prev)
+            runCatching { repository.setSocialBlockEnabled(enabled) }
+            val nextAny = hasAnyFilterActive(prev.copy(socialBlockEnabled = enabled))
+            handleFilterShieldToggleChanged(prevAny != nextAny)
+        }
+    }
+
+    fun setGamblingBlockEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            val prev = preferences.value
+            val prevAny = hasAnyFilterActive(prev)
+            runCatching { repository.setGamblingBlockEnabled(enabled) }
+            val nextAny = hasAnyFilterActive(prev.copy(gamblingBlockEnabled = enabled))
+            handleFilterShieldToggleChanged(prevAny != nextAny)
+        }
+    }
+
+    private fun hasAnyFilterActive(p: UserSecurityPreferences): Boolean {
+        return p.adBlockEnabled || p.trackerBlockEnabled || p.malwareBlockEnabled || p.socialBlockEnabled || p.gamblingBlockEnabled
     }
 
     private suspend fun handleFilterShieldToggleChanged(tunnelDnsModeChanged: Boolean) {
@@ -892,6 +996,13 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val category = if (isAllowlist) RuleCategory.ALLOWLIST else RuleCategory.CUSTOM_BLOCK
             runCatching { repository.addCustomRule(domain, category) }
+            notifyServiceReloadRules()
+        }
+    }
+
+    fun whitelistThreatLogDomain(domain: String) {
+        viewModelScope.launch {
+            runCatching { repository.addCustomRule(domain, RuleCategory.ALLOWLIST) }
             notifyServiceReloadRules()
         }
     }
@@ -919,8 +1030,20 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                     val decision = engine.evaluate(domain)
                     if (decision.isBlocked) {
                         val cat = decision.matchedCategory ?: RuleCategory.MALWARE
-                        stateHolder.recordBlocked(isAd = (cat == RuleCategory.AD))
-                        repository.recordThreatLog(domain, cat, "BLOCKED")
+                        val attribution = AppAttributionHelper.inferFromInstalledAppByDomain(app, domain)
+                        val pkg = attribution?.packageName.orEmpty()
+                        val label = attribution?.appLabel.orEmpty()
+                        stateHolder.recordBlocked(
+                            isAd = (cat == RuleCategory.AD || cat == RuleCategory.SOCIAL_TRACKER),
+                            appPackageName = pkg
+                        )
+                        repository.recordThreatLog(
+                            domain = domain,
+                            category = cat,
+                            actionTaken = "BLOCKED",
+                            appPackageName = pkg,
+                            appLabel = label
+                        )
                     }
                 }
             }

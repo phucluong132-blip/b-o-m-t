@@ -47,12 +47,31 @@ class VpnKeepAliveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val app = application as? AegisApplication
         when (intent?.action) {
             ACTION_USER_DISCONNECT -> {
-                val app = application as? AegisApplication
                 app?.disconnectAllByUserAsync {
                     stopForegroundAndSelf()
                 } ?: stopForegroundAndSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_QUICK_PAUSE -> {
+                if (app == null) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                promoteToForeground(app)
+                isRunning = true
+                observeVpnStateUpdates(app)
+                app.quickPause5MinutesAsync()
+                return START_STICKY
+            }
+            ACTION_RESUME_PAUSE -> {
+                if (app == null) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                app.resumeQuickPauseAsync()
                 return START_NOT_STICKY
             }
             ACTION_STOP -> {
@@ -60,7 +79,6 @@ class VpnKeepAliveService : Service() {
                 return START_NOT_STICKY
             }
             else -> {
-                val app = application as? AegisApplication
                 if (app == null) {
                     stopSelf()
                     return START_NOT_STICKY
@@ -71,7 +89,9 @@ class VpnKeepAliveService : Service() {
                 }
                 isRunning = true
                 observeVpnStateUpdates(app)
-                startWatchdogLoop(app)
+                if (intent?.action != ACTION_START_QUICK_PAUSE) {
+                    startWatchdogLoop(app)
+                }
                 return START_STICKY
             }
         }
@@ -99,9 +119,7 @@ class VpnKeepAliveService : Service() {
 
     private fun buildNotification(app: AegisApplication): android.app.Notification {
         val state = app.vpnStateHolder.state.value
-        val isVi = app.preferencesRepository.let {
-            app.currentLanguageSnapshot() == AppLanguage.VI
-        }
+        val isVi = app.currentLanguageSnapshot() == AppLanguage.VI
 
         val openAppIntent = PendingIntent.getActivity(
             this,
@@ -120,6 +138,48 @@ class VpnKeepAliveService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        if (state.isQuickPaused) {
+            val mins = state.quickPauseRemainingSeconds / 60
+            val secs = state.quickPauseRemainingSeconds % 60
+            val countdown = String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
+            val resumeIntent = PendingIntent.getService(
+                this,
+                12,
+                Intent(this, VpnKeepAliveService::class.java).apply {
+                    action = ACTION_RESUME_PAUSE
+                },
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            val pauseText = if (isVi) {
+                "Tạm dừng • Tự bật lại sau $countdown"
+            } else {
+                "Paused • Auto-resuming in $countdown"
+            }
+            val resumeLabel = if (isVi) "Tiếp tục ngay" else "Resume now"
+            val disconnectLabel = if (isVi) "Ngắt hẳn" else "Stop"
+            return NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_shield_notification)
+                .setContentTitle(if (isVi) "AegisGuard đang tạm dừng" else "AegisGuard Paused")
+                .setContentText(pauseText)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setCategory(NotificationCompat.CATEGORY_SERVICE)
+                .setContentIntent(openAppIntent)
+                .addAction(0, resumeLabel, resumeIntent)
+                .addAction(0, disconnectLabel, disconnectIntent)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .build()
+        }
+
+        val quickPauseIntent = PendingIntent.getService(
+            this,
+            13,
+            Intent(this, VpnKeepAliveService::class.java).apply {
+                action = ACTION_QUICK_PAUSE
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
         val statusLine = when (state.connectionState) {
             VpnConnectionState.CONNECTED -> "${state.activeProfileName} • ${state.activeProtocol}"
             VpnConnectionState.CONNECTING -> if (isVi) {
@@ -134,6 +194,7 @@ class VpnKeepAliveService : Service() {
             }
         }
 
+        val pauseLabel = if (isVi) "Tạm dừng 5p" else "Pause 5m"
         val disconnectLabel = if (isVi) "Ngắt VPN" else "Disconnect"
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_shield_notification)
@@ -143,6 +204,7 @@ class VpnKeepAliveService : Service() {
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(openAppIntent)
+            .addAction(0, pauseLabel, quickPauseIntent)
             .addAction(0, disconnectLabel, disconnectIntent)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
@@ -153,7 +215,8 @@ class VpnKeepAliveService : Service() {
         stateObserverJob = serviceScope.launch {
             app.vpnStateHolder.state.collect { state ->
                 if (!isRunning) return@collect
-                if (state.connectionState == VpnConnectionState.CONNECTED ||
+                if (state.isQuickPaused ||
+                    state.connectionState == VpnConnectionState.CONNECTED ||
                     state.connectionState == VpnConnectionState.CONNECTING
                 ) {
                     val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -169,6 +232,7 @@ class VpnKeepAliveService : Service() {
             while (isActive && isRunning) {
                 delay(15_000L)
                 try {
+                    if (app.vpnStateHolder.state.value.isQuickPaused) continue
                     val prefs = app.repository.preferencesFlow.first()
                     if (!prefs.vpnDesiredActive) {
                         stopForegroundAndSelf()
@@ -246,6 +310,9 @@ class VpnKeepAliveService : Service() {
         const val ACTION_START = "com.example.vpn.ACTION_KEEPALIVE_START"
         const val ACTION_STOP = "com.example.vpn.ACTION_KEEPALIVE_STOP"
         const val ACTION_USER_DISCONNECT = "com.example.vpn.ACTION_KEEPALIVE_USER_DISCONNECT"
+        const val ACTION_QUICK_PAUSE = "com.example.vpn.ACTION_QUICK_PAUSE"
+        const val ACTION_RESUME_PAUSE = "com.example.vpn.ACTION_RESUME_PAUSE"
+        const val ACTION_START_QUICK_PAUSE = "com.example.vpn.ACTION_START_QUICK_PAUSE"
 
         @Volatile
         var isRunning: Boolean = false
@@ -262,6 +329,17 @@ class VpnKeepAliveService : Service() {
             }
         }
 
+        fun startQuickPauseMonitor(context: Context) {
+            runCatching {
+                val intent = Intent(context.applicationContext, VpnKeepAliveService::class.java).apply {
+                    action = ACTION_START_QUICK_PAUSE
+                }
+                ContextCompat.startForegroundService(context.applicationContext, intent)
+            }.onFailure { err ->
+                Log.w(TAG, "Failed to start quick pause monitor", err)
+            }
+        }
+
         fun stop(context: Context) {
             if (!isRunning) return
             runCatching {
@@ -269,6 +347,44 @@ class VpnKeepAliveService : Service() {
                     action = ACTION_STOP
                 }
                 context.applicationContext.startService(intent)
+            }
+        }
+
+        fun scheduleQuickPauseResumeAlarm(context: Context, delayMs: Long = 300_000L) {
+            runCatching {
+                val resumeIntent = Intent(context.applicationContext, BootRestoreReceiver::class.java).apply {
+                    action = BootRestoreReceiver.ACTION_RESUME_QUICK_PAUSE
+                }
+                val pending = PendingIntent.getBroadcast(
+                    context.applicationContext,
+                    1102,
+                    resumeIntent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+                val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+                val triggerAt = SystemClock.elapsedRealtime() + delayMs
+                alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    triggerAt,
+                    pending
+                )
+            }
+        }
+
+        fun cancelQuickPauseResumeAlarm(context: Context) {
+            runCatching {
+                val resumeIntent = Intent(context.applicationContext, BootRestoreReceiver::class.java).apply {
+                    action = BootRestoreReceiver.ACTION_RESUME_QUICK_PAUSE
+                }
+                val pending = PendingIntent.getBroadcast(
+                    context.applicationContext,
+                    1102,
+                    resumeIntent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE
+                ) ?: return
+                val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+                alarmManager.cancel(pending)
+                pending.cancel()
             }
         }
 

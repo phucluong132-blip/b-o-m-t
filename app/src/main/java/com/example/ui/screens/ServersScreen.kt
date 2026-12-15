@@ -1,9 +1,12 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -33,6 +36,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Visibility
@@ -61,7 +66,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,7 +84,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.VpnProtocol
 import com.example.data.local.VpnServerProfile
+import com.example.data.preferences.DnsProvider
 import com.example.ui.components.AutoIpRotationCard
+import com.example.ui.components.QrCameraScannerDialog
+import com.example.ui.components.decodeQrCodeFromImageUri
 import com.example.ui.strings.LocalAppStrings
 import com.example.ui.theme.CyberAmber
 import com.example.ui.theme.CyberEmerald
@@ -90,12 +101,17 @@ import com.example.vpn.VpnRuntimeState
 fun ServersScreen(
     servers: List<VpnServerProfile>,
     vpnState: VpnRuntimeState,
+    selectedDnsProvider: DnsProvider,
+    dnsLatencies: Map<DnsProvider, Int>,
+    isPingingDns: Boolean,
     autoRotateEnabled: Boolean,
     rotateIntervalMinutes: Int,
     rotationCountdownSeconds: Int,
     nextRotationServer: VpnServerProfile?,
     isPinging: Boolean,
     onSelectServer: (VpnServerProfile) -> Unit,
+    onSelectDnsProvider: (DnsProvider) -> Unit,
+    onPingAllDns: () -> Unit,
     onPingAll: () -> Unit,
     onToggleAutoRotate: (Boolean) -> Unit,
     onSelectRotateInterval: (Int) -> Unit,
@@ -123,8 +139,11 @@ fun ServersScreen(
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
+    val scope = rememberCoroutineScope()
     var showAddDialog by remember { mutableStateOf(false) }
     var addDialogInitialTab by remember { mutableIntStateOf(0) }
+    var showQrSourceChooser by remember { mutableStateOf(false) }
+    var showLiveQrScanner by remember { mutableStateOf(false) }
     var pendingOvpnCredentialsPrompt by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val localDnsServers = remember(servers) { servers.filter { it.isLocalDnsOnly } }
@@ -165,6 +184,32 @@ fun ServersScreen(
             onImportVpnConfig(rawText, fileName, "", "") { outcome ->
                 handleImportOutcome(outcome)
             }
+        }
+    }
+
+    val qrGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val decoded = decodeQrCodeFromImageUri(context, uri)
+            if (decoded.isNullOrBlank()) {
+                onShowMessage(strings.scanQrNotFoundInImage)
+            } else {
+                onImportVpnConfig(decoded, "QR VPN Profile", "", "") { outcome ->
+                    handleImportOutcome(outcome)
+                }
+            }
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            showLiveQrScanner = true
+        } else {
+            onShowMessage(strings.scanQrPermissionDenied)
         }
     }
 
@@ -214,12 +259,12 @@ fun ServersScreen(
                     }
                 }
 
-                // Action Row: Import .conf / .ovpn + Add IKEv2 + Ping
+                // Action Row: Import .conf / .ovpn + Scan QR + Add IKEv2 + Ping
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Button(
                                 onClick = { confPickerLauncher.launch(arrayOf("*/*")) },
@@ -227,6 +272,7 @@ fun ServersScreen(
                                     containerColor = MaterialTheme.colorScheme.secondary,
                                     contentColor = MaterialTheme.colorScheme.onSecondary
                                 ),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .weight(1.25f)
                                     .heightIn(min = 48.dp)
@@ -246,13 +292,43 @@ fun ServersScreen(
                             }
 
                             OutlinedButton(
+                                onClick = { showQrSourceChooser = true },
+                                border = BorderStroke(1.dp, CyberEmerald.copy(alpha = 0.65f)),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .weight(0.95f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("scan_qr_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.QrCodeScanner,
+                                    contentDescription = strings.scanQrButton,
+                                    tint = CyberEmerald,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = strings.scanQrButton,
+                                    color = CyberEmerald,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
                                 onClick = {
                                     addDialogInitialTab = 1
                                     showAddDialog = true
                                 },
                                 border = BorderStroke(1.dp, CyberAmber.copy(alpha = 0.65f)),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                 modifier = Modifier
-                                    .weight(0.95f)
+                                    .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .testTag("add_ikev2_button")
                             ) {
@@ -270,40 +346,41 @@ fun ServersScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                        }
 
-                        OutlinedButton(
-                            onClick = onPingAll,
-                            enabled = !isPinging,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("ping_servers_button")
-                        ) {
-                            if (isPinging) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.Speed,
-                                    contentDescription = strings.pingAllAction,
-                                    modifier = Modifier.size(18.dp)
+                            OutlinedButton(
+                                onClick = onPingAll,
+                                enabled = !isPinging,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("ping_servers_button")
+                            ) {
+                                if (isPinging) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.Speed,
+                                        contentDescription = strings.pingAllAction,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = strings.pingAllAction,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = strings.pingAllAction,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
                         }
                     }
                 }
 
-                // Section 1: Local DNS Shield (Keeps Original IP)
+                // Section 1: Local DNS Shield (Keeps Original IP) + Quick DNS Picker & Ping
                 if (localDnsServers.isNotEmpty()) {
                     item {
                         SectionHeaderCard(
@@ -319,6 +396,16 @@ fun ServersScreen(
                             profile = server,
                             onSelect = { onSelectServer(server) },
                             onDelete = { onDeleteServer(server.id) }
+                        )
+                    }
+
+                    item {
+                        DnsQuickPickerCard(
+                            selectedProvider = selectedDnsProvider,
+                            latencies = dnsLatencies,
+                            isPinging = isPingingDns,
+                            onSelectProvider = onSelectDnsProvider,
+                            onPingAll = onPingAllDns
                         )
                     }
                 }
@@ -436,6 +523,93 @@ fun ServersScreen(
         )
     }
 
+    if (showQrSourceChooser) {
+        AlertDialog(
+            onDismissRequest = { showQrSourceChooser = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.QrCodeScanner,
+                    contentDescription = null,
+                    tint = CyberEmerald
+                )
+            },
+            title = { Text(strings.scanQrDialogTitle) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = {
+                            showQrSourceChooser = false
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.CAMERA
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (granted) {
+                                showLiveQrScanner = true
+                            } else {
+                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = CyberEmerald),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("qr_camera_option_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.QrCodeScanner,
+                            contentDescription = strings.scanQrCameraOption,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(strings.scanQrCameraOption)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            showQrSourceChooser = false
+                            qrGalleryLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("qr_gallery_option_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PhotoLibrary,
+                            contentDescription = strings.scanQrGalleryOption,
+                            tint = ElectricCyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(strings.scanQrGalleryOption, color = ElectricCyan)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showQrSourceChooser = false }) {
+                    Text(strings.cancelAction)
+                }
+            }
+        )
+    }
+
+    if (showLiveQrScanner) {
+        QrCameraScannerDialog(
+            hintText = strings.scanQrCameraHint,
+            onDismiss = { showLiveQrScanner = false },
+            onQrDetected = { rawText ->
+                showLiveQrScanner = false
+                onImportVpnConfig(rawText, "QR VPN Profile", "", "") { outcome ->
+                    handleImportOutcome(outcome)
+                }
+            }
+        )
+    }
+
     pendingOvpnCredentialsPrompt?.let { (rawText, fileName) ->
         OpenVpnCredentialsDialog(
             title = strings.openVpnCredentialsTitle,
@@ -448,6 +622,135 @@ fun ServersScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun DnsQuickPickerCard(
+    selectedProvider: DnsProvider,
+    latencies: Map<DnsProvider, Int>,
+    isPinging: Boolean,
+    onSelectProvider: (DnsProvider) -> Unit,
+    onPingAll: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        shape = MaterialTheme.shapes.large
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.dnsQuickPickerTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = strings.dnsQuickPickerSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = onPingAll,
+                    enabled = !isPinging,
+                    border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.6f)),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .heightIn(min = 40.dp)
+                        .testTag("ping_all_dns_button")
+                ) {
+                    if (isPinging) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Speed,
+                            contentDescription = strings.pingDnsButton,
+                            tint = ElectricCyan,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = strings.pingDnsButton,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ElectricCyan
+                    )
+                }
+            }
+
+            DnsProvider.entries.forEach { provider ->
+                val isSelected = provider == selectedProvider
+                val pingMs = latencies[provider]
+                val pingColor = when {
+                    pingMs == null -> MaterialTheme.colorScheme.onSurfaceVariant
+                    pingMs < 60 -> CyberEmerald
+                    pingMs < 130 -> CyberAmber
+                    else -> MaterialTheme.colorScheme.error
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        )
+                        .clickable { onSelectProvider(provider) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .testTag("dns_quick_option_${provider.name}"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = provider.label,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                            ),
+                            color = if (isSelected) CyberEmerald else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${provider.ipAddress} • DoH",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (pingMs != null) {
+                        Text(
+                            text = "$pingMs ms",
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                            color = pingColor,
+                            modifier = Modifier.padding(end = 8.dp)
+                        )
+                    }
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = strings.activeTag,
+                            tint = CyberEmerald,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

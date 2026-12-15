@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import com.example.data.preferences.DnsProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -52,6 +53,13 @@ data class NetworkAuditReport(
     val items: List<AuditCheckItem>,
     val timestampMillis: Long = System.currentTimeMillis(),
     val publicIpInfo: PublicIpInfo = PublicIpInfo(publicIp)
+)
+
+data class QuickDnsLatencyResult(
+    val latencyMs: Int,
+    val dnsLeakFree: Boolean,
+    val activeDnsDisplay: String,
+    val isVpnActive: Boolean
 )
 
 class NetworkAuditEngine(private val context: Context) {
@@ -246,6 +254,71 @@ class NetworkAuditEngine(private val context: Context) {
         if (reachable) (System.currentTimeMillis() - icmpStart).toInt().coerceAtLeast(5) else -1
     }
 
+    suspend fun pingDnsProvider(provider: DnsProvider): Int = withContext(Dispatchers.IO) {
+        val start = System.currentTimeMillis()
+        val tcpHttps = runCatching {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress(provider.ipAddress, 443), 1800)
+            }
+            true
+        }.getOrDefault(false)
+        if (tcpHttps) {
+            return@withContext (System.currentTimeMillis() - start).toInt().coerceAtLeast(3)
+        }
+        measureTcpLatency(provider.ipAddress, 53)
+    }
+
+    suspend fun runQuickDnsAndLatencyCheck(
+        vpnActive: Boolean,
+        isLocalDnsOnly: Boolean,
+        selectedDnsProvider: DnsProvider
+    ): QuickDnsLatencyResult = withContext(Dispatchers.IO) {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val activeNetwork = cm?.activeNetwork
+        val caps = activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        val linkProps = activeNetwork?.let { cm.getLinkProperties(it) }
+
+        val hasVpnTransport = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true || vpnActive
+        val dnsServers = linkProps?.dnsServers?.mapNotNull { it.hostAddress }.orEmpty()
+        val protectedDnsIps = setOf(
+            "94.140.14.14", "94.140.15.15", "194.242.2.4",
+            "1.1.1.1", "1.0.0.1", "9.9.9.9", "149.112.112.112",
+            "8.8.8.8", "8.8.4.4"
+        )
+        val usingTunnelDns = dnsServers.any {
+            it.startsWith("10.") || it.startsWith("100.64.") || it.startsWith("fd") || it.startsWith("fc") || protectedDnsIps.contains(it)
+        }
+        val dnsLeakFree = hasVpnTransport && (usingTunnelDns || dnsServers.isEmpty())
+
+        val bindToRemoteVpn = hasVpnTransport && !isLocalDnsOnly
+        val vpnNetwork = if (bindToRemoteVpn) findActiveVpnNetwork() else null
+        val start = System.currentTimeMillis()
+        val probeMs = runCatching {
+            val socket = vpnNetwork?.socketFactory?.createSocket() ?: Socket()
+            socket.use { s ->
+                s.connect(InetSocketAddress(selectedDnsProvider.ipAddress, 443), 2200)
+            }
+            (System.currentTimeMillis() - start).toInt().coerceAtLeast(3)
+        }.getOrElse {
+            pingDnsProvider(selectedDnsProvider)
+        }
+
+        val dnsDisplay = if (dnsServers.isNotEmpty() && dnsLeakFree) {
+            selectedDnsProvider.label
+        } else if (dnsServers.isNotEmpty()) {
+            dnsServers.joinToString(", ")
+        } else {
+            selectedDnsProvider.ipAddress
+        }
+
+        QuickDnsLatencyResult(
+            latencyMs = probeMs,
+            dnsLeakFree = dnsLeakFree,
+            activeDnsDisplay = dnsDisplay,
+            isVpnActive = hasVpnTransport
+        )
+    }
+
     suspend fun runFullAudit(
         vpnActive: Boolean,
         ipv6ProtectionEnabled: Boolean,
@@ -313,7 +386,7 @@ class NetworkAuditEngine(private val context: Context) {
 
         // 2. DNS Leak Inspection
         val dnsJoined = if (dnsServers.isEmpty()) "System default" else dnsServers.joinToString(", ")
-        val protectedDnsIps = setOf("94.140.14.14", "94.140.15.15", "194.242.2.4", "1.1.1.1", "1.0.0.1", "9.9.9.9", "149.112.112.112")
+        val protectedDnsIps = setOf("94.140.14.14", "94.140.15.15", "194.242.2.4", "1.1.1.1", "1.0.0.1", "9.9.9.9", "149.112.112.112", "8.8.8.8", "8.8.4.4")
         val usingTunnelDns = dnsServers.any {
             it.startsWith("10.") || it.startsWith("100.64.") || it.startsWith("fd") || it.startsWith("fc") || protectedDnsIps.contains(it)
         }

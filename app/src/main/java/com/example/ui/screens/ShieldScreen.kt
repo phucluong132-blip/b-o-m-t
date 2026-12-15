@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Context
+import android.content.pm.PackageManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -12,6 +14,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -39,16 +43,21 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.GppBad
 import androidx.compose.material.icons.filled.GppGood
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PauseCircleOutline
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TrackChanges
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -59,7 +68,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -84,10 +95,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -95,6 +109,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.drawable.toBitmap
 import com.example.data.local.FilterRuleEntity
 import com.example.data.local.RuleCategory
 import com.example.data.local.ThreatLogEntity
@@ -103,12 +118,15 @@ import com.example.data.local.VpnServerProfile
 import com.example.data.preferences.AppLanguage
 import com.example.data.preferences.UserSecurityPreferences
 import com.example.ui.components.AutoIpRotationCard
+import com.example.ui.strings.AppStrings
 import com.example.ui.strings.LocalAppStrings
 import com.example.ui.theme.CyberAmber
 import com.example.ui.theme.CyberEmerald
+import com.example.ui.theme.CyberViolet
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.vpn.PublicIpInfo
+import com.example.vpn.QuickDnsLatencyResult
 import com.example.vpn.VpnConnectionState
 import com.example.vpn.VpnRuntimeState
 import kotlinx.coroutines.delay
@@ -123,6 +141,8 @@ fun ShieldScreen(
     selectedServer: VpnServerProfile?,
     publicIpInfo: PublicIpInfo,
     isFetchingIp: Boolean,
+    quickDnsResult: QuickDnsLatencyResult?,
+    isCheckingQuickDns: Boolean,
     customRules: List<FilterRuleEntity>,
     threatLogs: List<ThreatLogEntity>,
     totalBlockedEver: Int,
@@ -131,7 +151,10 @@ fun ShieldScreen(
     nextRotationServer: VpnServerProfile?,
     isIgnoringBatteryOptimizations: Boolean = true,
     onToggleVpn: () -> Unit,
+    onQuickPause5m: () -> Unit,
+    onResumeQuickPause: () -> Unit,
     onRefreshIp: () -> Unit,
+    onRunQuickDnsCheck: () -> Unit,
     onOpenServers: () -> Unit,
     onQuickSwitchToWireGuard: () -> Unit,
     onFixBatteryOptimization: () -> Unit = {},
@@ -142,21 +165,26 @@ fun ShieldScreen(
     onToggleAdBlock: (Boolean) -> Unit,
     onToggleTrackerBlock: (Boolean) -> Unit,
     onToggleMalwareBlock: (Boolean) -> Unit,
+    onToggleSocialBlock: (Boolean) -> Unit,
+    onToggleGamblingBlock: (Boolean) -> Unit,
     onAddRule: (String, Boolean) -> Unit,
+    onWhitelistDomain: (String) -> Unit,
     onDeleteRule: (Long) -> Unit,
     onTestFilter: () -> Unit,
     onClearLogs: () -> Unit,
+    onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
     val haptic = LocalHapticFeedback.current
     var showAddRuleDialog by remember { mutableStateOf(false) }
+    var pendingWhitelistLog by remember { mutableStateOf<ThreatLogEntity?>(null) }
 
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(vpnState.connectionState, vpnState.connectedSinceMillis) {
-        while (vpnState.connectionState == VpnConnectionState.CONNECTED) {
+    LaunchedEffect(vpnState.connectionState, vpnState.connectedSinceMillis, threatLogs.size) {
+        while (true) {
             nowMillis = System.currentTimeMillis()
-            delay(1000L)
+            delay(if (vpnState.connectionState == VpnConnectionState.CONNECTED) 1000L else 15_000L)
         }
     }
 
@@ -166,16 +194,50 @@ fun ShieldScreen(
 
     val isLocalDns = selectedServer?.isLocalDnsOnly ?: vpnState.isLocalDnsOnly
 
+    val ambientGlowColor by animateColorAsState(
+        targetValue = when {
+            vpnState.isQuickPaused -> CyberAmber
+            vpnState.connectionState == VpnConnectionState.CONNECTED -> CyberEmerald
+            vpnState.connectionState == VpnConnectionState.CONNECTING -> ElectricCyan
+            vpnState.connectionState == VpnConnectionState.ERROR -> MaterialTheme.colorScheme.error
+            else -> Color(0xFF475569)
+        },
+        animationSpec = spring(),
+        label = "ambientGlow"
+    )
+
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
+        // Dynamic top ambient status glow
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(260.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            ambientGlowColor.copy(
+                                alpha = when {
+                                    vpnState.connectionState == VpnConnectionState.CONNECTED -> 0.22f
+                                    vpnState.isQuickPaused -> 0.18f
+                                    vpnState.connectionState == VpnConnectionState.CONNECTING -> 0.16f
+                                    else -> 0.08f
+                                }
+                            ),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 680.dp),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
                 Row(
@@ -191,13 +253,13 @@ fun ShieldScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.primaryContainer),
+                                .background(ambientGlowColor.copy(alpha = 0.16f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Shield,
                                 contentDescription = strings.appTitle,
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = ambientGlowColor,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -259,6 +321,44 @@ fun ShieldScreen(
                 }
             }
 
+            // Top Telemetry Strip: Blocked, Data Saved, Live Speed
+            item {
+                val totalBlockedDisplay = vpnState.adsBlockedSession + vpnState.threatsBlockedSession + totalBlockedEver
+                val savedBytes = vpnState.estimatedDataSavedBytes + totalBlockedEver * 38_000L
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TelemetryStatTile(
+                        label = "${strings.adsBlockedLabel} & ${strings.threatsBlockedLabel}",
+                        value = "$totalBlockedDisplay",
+                        accent = CyberEmerald,
+                        modifier = Modifier
+                            .weight(0.95f)
+                            .fillMaxHeight()
+                    )
+                    TelemetryStatTile(
+                        label = strings.dataSavedLabel,
+                        value = formatBytes(savedBytes),
+                        accent = ElectricCyan,
+                        modifier = Modifier
+                            .weight(0.9f)
+                            .fillMaxHeight()
+                    )
+                    TelemetryStatTile(
+                        label = strings.liveSpeedLabel,
+                        value = "↓${formatSpeedCompact(vpnState.rxSpeedBytesPerSec)} ↑${formatSpeedCompact(vpnState.txSpeedBytesPerSec)}",
+                        accent = CyberAmber,
+                        valueFontSizeSp = 12f,
+                        modifier = Modifier
+                            .weight(1.25f)
+                            .fillMaxHeight()
+                    )
+                }
+            }
+
             item {
                 HeroShieldCard(
                     vpnState = vpnState,
@@ -268,6 +368,14 @@ fun ShieldScreen(
                     onToggle = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         onToggleVpn()
+                    },
+                    onQuickPause5m = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onQuickPause5m()
+                    },
+                    onResumeQuickPause = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onResumeQuickPause()
                     }
                 )
             }
@@ -287,7 +395,7 @@ fun ShieldScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
@@ -319,13 +427,92 @@ fun ShieldScreen(
                 }
             }
 
+            // Compact Unified Filter Card: 3 Core Pillars + 2 Preset 1-Tap Blocklists
+            item {
+                Text(
+                    text = strings.protectionPillarsTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+            }
+
+            item {
+                UnifiedProtectionSwitchesCard(
+                    preferences = preferences,
+                    onToggleAdBlock = onToggleAdBlock,
+                    onToggleTrackerBlock = onToggleTrackerBlock,
+                    onToggleMalwareBlock = onToggleMalwareBlock,
+                    onToggleSocialBlock = onToggleSocialBlock,
+                    onToggleGamblingBlock = onToggleGamblingBlock
+                )
+            }
+
+            // Recent Blocked Activity (visible right near the top / minimal scrolling)
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = strings.threatLogTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    if (threatLogs.isNotEmpty()) {
+                        TextButton(onClick = onClearLogs) {
+                            Text(strings.clearLogs)
+                        }
+                    }
+                }
+            }
+
+            if (threatLogs.isEmpty()) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.VerifiedUser,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = strings.threatLogEmpty,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(threatLogs.take(10), key = { it.id }) { log ->
+                    ThreatLogRow(
+                        log = log,
+                        nowMillis = nowMillis,
+                        onClickAllowlist = { pendingWhitelistLog = log }
+                    )
+                }
+            }
+
             item {
                 IpAndNodeCard(
                     vpnState = vpnState,
                     selectedServer = selectedServer,
                     publicIpInfo = publicIpInfo,
                     isFetchingIp = isFetchingIp,
+                    quickDnsResult = quickDnsResult,
+                    isCheckingQuickDns = isCheckingQuickDns,
                     onRefreshIp = onRefreshIp,
+                    onRunQuickDnsCheck = onRunQuickDnsCheck,
                     onOpenServers = onOpenServers,
                     onQuickSwitchToWireGuard = onQuickSwitchToWireGuard
                 )
@@ -346,97 +533,14 @@ fun ShieldScreen(
             }
 
             item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(IntrinsicSize.Min),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    TelemetryStatTile(
-                        label = strings.adsBlockedLabel,
-                        value = "${vpnState.adsBlockedSession}",
-                        accent = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                    )
-                    TelemetryStatTile(
-                        label = strings.threatsBlockedLabel,
-                        value = "${vpnState.threatsBlockedSession + totalBlockedEver}",
-                        accent = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                    )
-                    TelemetryStatTile(
-                        label = if (!isLocalDns && vpnState.connectionState == VpnConnectionState.CONNECTED) {
-                            strings.wireguardTrafficLabel
-                        } else {
-                            strings.trafficLabel
-                        },
-                        value = if (!isLocalDns && vpnState.connectionState == VpnConnectionState.CONNECTED) {
-                            formatBytes(vpnState.rxBytes + vpnState.txBytes)
-                        } else {
-                            "${vpnState.queriesInspectedSession}"
-                        },
-                        accent = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                    )
-                }
-            }
-
-            item {
-                Text(
-                    text = strings.protectionPillarsTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-            }
-
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ShieldToggleRow(
-                        icon = Icons.Filled.Block,
-                        title = strings.adBlockerTitle,
-                        description = strings.adBlockerDesc,
-                        checked = preferences.adBlockEnabled,
-                        accentColor = MaterialTheme.colorScheme.primary,
-                        testTag = "toggle_ad_block",
-                        onCheckedChange = onToggleAdBlock
-                    )
-                    ShieldToggleRow(
-                        icon = Icons.Filled.TrackChanges,
-                        title = strings.trackerBlockerTitle,
-                        description = strings.trackerBlockerDesc,
-                        checked = preferences.trackerBlockEnabled,
-                        accentColor = MaterialTheme.colorScheme.secondary,
-                        testTag = "toggle_tracker_block",
-                        onCheckedChange = onToggleTrackerBlock
-                    )
-                    ShieldToggleRow(
-                        icon = Icons.Filled.Security,
-                        title = strings.malwareBlockerTitle,
-                        description = strings.malwareBlockerDesc,
-                        checked = preferences.malwareBlockEnabled,
-                        accentColor = MaterialTheme.colorScheme.error,
-                        testTag = "toggle_malware_block",
-                        onCheckedChange = onToggleMalwareBlock
-                    )
-                }
-            }
-
-            item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     shape = MaterialTheme.shapes.large
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -478,7 +582,7 @@ fun ShieldScreen(
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(MaterialTheme.colorScheme.surfaceVariant)
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
@@ -525,57 +629,6 @@ fun ShieldScreen(
                 }
             }
 
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = strings.threatLogTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    if (threatLogs.isNotEmpty()) {
-                        TextButton(onClick = onClearLogs) {
-                            Text(strings.clearLogs)
-                        }
-                    }
-                }
-            }
-
-            if (threatLogs.isEmpty()) {
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.VerifiedUser,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = strings.threatLogEmpty,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            } else {
-                items(threatLogs.take(10), key = { it.id }) { log ->
-                    ThreatLogRow(log = log)
-                }
-            }
-
             item { Spacer(modifier = Modifier.height(12.dp)) }
         }
     }
@@ -589,6 +642,44 @@ fun ShieldScreen(
             }
         )
     }
+
+    pendingWhitelistLog?.let { log ->
+        AlertDialog(
+            onDismissRequest = { pendingWhitelistLog = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.CheckCircle,
+                    contentDescription = null,
+                    tint = CyberEmerald
+                )
+            },
+            title = { Text(strings.whitelistDialogTitle) },
+            text = {
+                Text(
+                    text = String.format(strings.whitelistDialogBodyFormat, log.domain),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onWhitelistDomain(log.domain)
+                        pendingWhitelistLog = null
+                        onShowMessage(String.format(strings.whitelistAddedMessageFormat, log.domain))
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CyberEmerald),
+                    modifier = Modifier.testTag("whitelist_confirm_button")
+                ) {
+                    Text(strings.whitelistConfirmButton)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingWhitelistLog = null }) {
+                    Text(strings.cancelAction)
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -597,23 +688,33 @@ private fun HeroShieldCard(
     selectedIsLocalDnsOnly: Boolean,
     selectedProtocol: String?,
     elapsedSeconds: Long,
-    onToggle: () -> Unit
+    onToggle: () -> Unit,
+    onQuickPause5m: () -> Unit,
+    onResumeQuickPause: () -> Unit
 ) {
     val strings = LocalAppStrings.current
     val isConnected = vpnState.connectionState == VpnConnectionState.CONNECTED
     val isConnecting = vpnState.connectionState == VpnConnectionState.CONNECTING
+    val isPaused = vpnState.isQuickPaused
     val isError = vpnState.connectionState == VpnConnectionState.ERROR
 
     val coreColor by animateColorAsState(
-        targetValue = when (vpnState.connectionState) {
-            VpnConnectionState.CONNECTED -> CyberEmerald
-            VpnConnectionState.CONNECTING -> ElectricCyan
-            VpnConnectionState.ERROR -> MaterialTheme.colorScheme.error
-            VpnConnectionState.DISCONNECTED -> Color(0xFF475569)
+        targetValue = when {
+            isPaused -> CyberAmber
+            vpnState.connectionState == VpnConnectionState.CONNECTED -> CyberEmerald
+            vpnState.connectionState == VpnConnectionState.CONNECTING -> ElectricCyan
+            vpnState.connectionState == VpnConnectionState.ERROR -> MaterialTheme.colorScheme.error
+            else -> Color(0xFF64748B)
         },
         animationSpec = spring(),
         label = "coreColor"
     )
+
+    val secondaryGlow = when {
+        isConnected -> ElectricCyan
+        isPaused -> CyberAmber
+        else -> coreColor
+    }
 
     val infiniteTransition = rememberInfiniteTransition(label = "radarPulse")
     val pulseRadius by infiniteTransition.animateFloat(
@@ -638,8 +739,12 @@ private fun HeroShieldCard(
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(
-            width = 1.dp,
-            color = if (isConnected) CyberEmerald.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline
+            width = if (isConnected || isPaused) 1.5.dp else 1.dp,
+            color = when {
+                isConnected -> CyberEmerald.copy(alpha = 0.55f)
+                isPaused -> CyberAmber.copy(alpha = 0.55f)
+                else -> MaterialTheme.colorScheme.outline
+            }
         ),
         shape = MaterialTheme.shapes.extraLarge
     ) {
@@ -649,17 +754,17 @@ private fun HeroShieldCard(
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            coreColor.copy(alpha = if (isConnected) 0.14f else 0.06f),
+                            secondaryGlow.copy(alpha = if (isConnected) 0.16f else if (isPaused) 0.14f else 0.05f),
                             Color.Transparent
                         ),
                         radius = 650f
                     )
                 )
-                .padding(vertical = 24.dp, horizontal = 20.dp),
+                .padding(vertical = 16.dp, horizontal = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
-                modifier = Modifier.size(196.dp),
+                modifier = Modifier.size(156.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
@@ -667,7 +772,7 @@ private fun HeroShieldCard(
                     val maxR = size.minDimension / 2f
 
                     drawCircle(
-                        color = coreColor.copy(alpha = 0.16f),
+                        color = coreColor.copy(alpha = 0.18f),
                         radius = maxR * 0.92f,
                         center = center,
                         style = Stroke(width = 1.5.dp.toPx())
@@ -676,14 +781,14 @@ private fun HeroShieldCard(
                     if (isConnected || isConnecting) {
                         val alphaPulse = (1f - pulseRadius).coerceIn(0f, 0.5f)
                         drawCircle(
-                            color = coreColor.copy(alpha = alphaPulse),
+                            color = secondaryGlow.copy(alpha = alphaPulse),
                             radius = maxR * pulseRadius,
                             center = center,
                             style = Stroke(width = 2.dp.toPx())
                         )
 
                         drawArc(
-                            color = coreColor.copy(alpha = 0.75f),
+                            color = coreColor.copy(alpha = 0.8f),
                             startAngle = sweepAngle,
                             sweepAngle = 72f,
                             useCenter = false,
@@ -694,16 +799,20 @@ private fun HeroShieldCard(
 
                 Surface(
                     shape = CircleShape,
-                    color = if (isConnected) CyberEmerald else MaterialTheme.colorScheme.surfaceVariant,
+                    color = when {
+                        isConnected -> CyberEmerald
+                        isPaused -> CyberAmber.copy(alpha = 0.2f)
+                        else -> MaterialTheme.colorScheme.surfaceVariant
+                    },
                     border = BorderStroke(
-                        width = 2.dp,
+                        width = 2.5.dp,
                         color = coreColor
                     ),
-                    shadowElevation = if (isConnected) 16.dp else 4.dp,
+                    shadowElevation = if (isConnected) 16.dp else 2.dp,
                     modifier = Modifier
-                        .size(124.dp)
+                        .size(104.dp)
                         .clip(CircleShape)
-                        .clickable(onClick = onToggle)
+                        .clickable(onClick = if (isPaused) onResumeQuickPause else onToggle)
                         .testTag("vpn_toggle_button")
                 ) {
                     Column(
@@ -712,14 +821,23 @@ private fun HeroShieldCard(
                         verticalArrangement = Arrangement.Center
                     ) {
                         Icon(
-                            imageVector = if (isConnected) Icons.Filled.GppGood else Icons.Filled.PowerSettingsNew,
+                            imageVector = when {
+                                isConnected -> Icons.Filled.GppGood
+                                isPaused -> Icons.Filled.PlayArrow
+                                else -> Icons.Filled.PowerSettingsNew
+                            },
                             contentDescription = if (isConnected) strings.tapToDisconnect else strings.tapToConnect,
                             tint = if (isConnected) MaterialTheme.colorScheme.onPrimary else coreColor,
-                            modifier = Modifier.size(44.dp)
+                            modifier = Modifier.size(36.dp)
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = if (isConnected) "ON" else if (isConnecting) "..." else "OFF",
+                            text = when {
+                                isConnected -> "ON"
+                                isConnecting -> "..."
+                                isPaused -> formatMmSs(vpnState.quickPauseRemainingSeconds)
+                                else -> "OFF"
+                            },
                             style = MaterialTheme.typography.labelLarge.copy(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontWeight = FontWeight.Bold
@@ -730,74 +848,261 @@ private fun HeroShieldCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Text(
-                text = when (vpnState.connectionState) {
-                    VpnConnectionState.CONNECTED -> strings.statusProtected
-                    VpnConnectionState.CONNECTING -> strings.statusConnecting
-                    VpnConnectionState.ERROR -> strings.statusError
-                    VpnConnectionState.DISCONNECTED -> strings.statusUnprotected
+                text = when {
+                    isPaused -> strings.quickPausedStatus
+                    vpnState.connectionState == VpnConnectionState.CONNECTED -> strings.statusProtected
+                    vpnState.connectionState == VpnConnectionState.CONNECTING -> strings.statusConnecting
+                    vpnState.connectionState == VpnConnectionState.ERROR -> strings.statusError
+                    else -> strings.statusUnprotected
                 },
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                 color = coreColor,
                 textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(2.dp))
 
             Text(
-                text = when (vpnState.connectionState) {
-                    VpnConnectionState.CONNECTED -> when {
+                text = when {
+                    isPaused -> "${strings.quickPausedSubtitle} ${formatMmSs(vpnState.quickPauseRemainingSeconds)}"
+                    vpnState.connectionState == VpnConnectionState.CONNECTED -> when {
                         selectedIsLocalDnsOnly -> strings.protectedLocalDnsSubtitle
                         selectedProtocol == VpnProtocol.OPENVPN.name -> strings.protectedOpenVpnSubtitle
                         selectedProtocol == VpnProtocol.IKEV2.name -> strings.protectedIkev2Subtitle
                         else -> strings.protectedSubtitle
                     }
-                    VpnConnectionState.CONNECTING -> strings.connectingSubtitle
-                    VpnConnectionState.ERROR -> vpnState.errorMessage ?: strings.unprotectedSubtitle
-                    VpnConnectionState.DISCONNECTED -> strings.unprotectedSubtitle
+                    vpnState.connectionState == VpnConnectionState.CONNECTING -> strings.connectingSubtitle
+                    vpnState.connectionState == VpnConnectionState.ERROR -> vpnState.errorMessage ?: strings.unprotectedSubtitle
+                    else -> strings.unprotectedSubtitle
                 },
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
 
             AnimatedVisibility(visible = isConnected) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                    modifier = Modifier.padding(top = 12.dp)
+                Row(
+                    modifier = Modifier.padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = null,
+                                tint = CyberEmerald,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = formatElapsed(elapsedSeconds),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                color = CyberEmerald
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onQuickPause5m,
+                        border = BorderStroke(1.dp, CyberAmber.copy(alpha = 0.65f)),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
+                            .testTag("quick_pause_5m_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Lock,
-                            contentDescription = null,
-                            tint = CyberEmerald,
-                            modifier = Modifier.size(14.dp)
+                            imageVector = Icons.Filled.PauseCircleOutline,
+                            contentDescription = strings.quickPause5mButton,
+                            tint = CyberAmber,
+                            modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "${strings.durationLabel}: ${formatElapsed(elapsedSeconds)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = CyberEmerald
+                            text = strings.quickPause5mButton,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CyberAmber,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            AnimatedVisibility(visible = isPaused) {
+                Button(
+                    onClick = onResumeQuickPause,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CyberAmber,
+                        contentColor = Color(0xFF1F1600)
+                    ),
+                    modifier = Modifier
+                        .padding(top = 10.dp)
+                        .heightIn(min = 44.dp)
+                        .testTag("resume_quick_pause_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = strings.resumeNowButton,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = strings.resumeNowButton,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
 
-            Text(
-                text = if (isConnected) strings.tapToDisconnect else strings.tapToConnect,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
+            if (!isConnected && !isPaused) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = strings.tapToConnect,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UnifiedProtectionSwitchesCard(
+    preferences: UserSecurityPreferences,
+    onToggleAdBlock: (Boolean) -> Unit,
+    onToggleTrackerBlock: (Boolean) -> Unit,
+    onToggleMalwareBlock: (Boolean) -> Unit,
+    onToggleSocialBlock: (Boolean) -> Unit,
+    onToggleGamblingBlock: (Boolean) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        shape = MaterialTheme.shapes.large
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            CompactShieldToggleItem(
+                icon = Icons.Filled.Block,
+                title = strings.adBlockerTitle,
+                description = strings.adBlockerDesc,
+                checked = preferences.adBlockEnabled,
+                accentColor = MaterialTheme.colorScheme.primary,
+                testTag = "toggle_ad_block",
+                onCheckedChange = onToggleAdBlock
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+            CompactShieldToggleItem(
+                icon = Icons.Filled.TrackChanges,
+                title = strings.trackerBlockerTitle,
+                description = strings.trackerBlockerDesc,
+                checked = preferences.trackerBlockEnabled,
+                accentColor = MaterialTheme.colorScheme.secondary,
+                testTag = "toggle_tracker_block",
+                onCheckedChange = onToggleTrackerBlock
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+            CompactShieldToggleItem(
+                icon = Icons.Filled.Security,
+                title = strings.malwareBlockerTitle,
+                description = strings.malwareBlockerDesc,
+                checked = preferences.malwareBlockEnabled,
+                accentColor = MaterialTheme.colorScheme.error,
+                testTag = "toggle_malware_block",
+                onCheckedChange = onToggleMalwareBlock
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+            CompactShieldToggleItem(
+                icon = Icons.Filled.Share,
+                title = strings.socialBlockerTitle,
+                description = strings.socialBlockerDesc,
+                checked = preferences.socialBlockEnabled,
+                accentColor = CyberViolet,
+                testTag = "toggle_social_block",
+                onCheckedChange = onToggleSocialBlock
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+            CompactShieldToggleItem(
+                icon = Icons.Filled.Casino,
+                title = strings.gamblingBlockerTitle,
+                description = strings.gamblingBlockerDesc,
+                checked = preferences.gamblingBlockEnabled,
+                accentColor = CyberAmber,
+                testTag = "toggle_gambling_block",
+                onCheckedChange = onToggleGamblingBlock
             )
         }
+    }
+}
+
+@Composable
+private fun CompactShieldToggleItem(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    checked: Boolean,
+    accentColor: Color,
+    testTag: String,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(accentColor.copy(alpha = if (checked) 0.16f else 0.08f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = if (checked) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(testTag),
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                checkedTrackColor = accentColor
+            )
+        )
     }
 }
 
@@ -807,7 +1112,10 @@ private fun IpAndNodeCard(
     selectedServer: VpnServerProfile?,
     publicIpInfo: PublicIpInfo,
     isFetchingIp: Boolean,
+    quickDnsResult: QuickDnsLatencyResult?,
+    isCheckingQuickDns: Boolean,
     onRefreshIp: () -> Unit,
+    onRunQuickDnsCheck: () -> Unit,
     onOpenServers: () -> Unit,
     onQuickSwitchToWireGuard: () -> Unit
 ) {
@@ -821,14 +1129,14 @@ private fun IpAndNodeCard(
         shape = MaterialTheme.shapes.large
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Column(
                     modifier = Modifier
@@ -952,6 +1260,60 @@ private fun IpAndNodeCard(
                 }
             }
 
+            // Quick Latency & DNS Leak Check row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                    .clickable(enabled = !isCheckingQuickDns, onClick = onRunQuickDnsCheck)
+                    .padding(horizontal = 12.dp, vertical = 9.dp)
+                    .testTag("quick_dns_latency_button"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (isCheckingQuickDns) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = ElectricCyan
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.Speed,
+                        contentDescription = strings.quickDnsTestButton,
+                        tint = if (quickDnsResult?.dnsLeakFree == true) CyberEmerald else ElectricCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                val quickStatusText = when {
+                    isCheckingQuickDns -> strings.quickDnsChecking
+                    quickDnsResult == null -> strings.quickDnsTestButton
+                    quickDnsResult.dnsLeakFree -> String.format(
+                        strings.quickDnsLeakFreeFormat,
+                        quickDnsResult.latencyMs.coerceAtLeast(1),
+                        quickDnsResult.activeDnsDisplay
+                    )
+                    else -> String.format(
+                        strings.quickDnsLeakWarningFormat,
+                        quickDnsResult.latencyMs.coerceAtLeast(1),
+                        quickDnsResult.activeDnsDisplay
+                    )
+                }
+                Text(
+                    text = quickStatusText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = when {
+                        quickDnsResult == null -> ElectricCyan
+                        quickDnsResult.dnsLeakFree -> CyberEmerald
+                        else -> CyberAmber
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -959,7 +1321,7 @@ private fun IpAndNodeCard(
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
                     .clickable(onClick = onOpenServers)
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
                     .testTag("selected_server_row"),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1056,6 +1418,7 @@ private fun TelemetryStatTile(
     label: String,
     value: String,
     accent: Color,
+    valueFontSizeSp: Float = 16f,
     modifier: Modifier = Modifier
 ) {
     Card(
@@ -1067,25 +1430,26 @@ private fun TelemetryStatTile(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+                .padding(horizontal = 10.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
                 text = value,
-                style = MaterialTheme.typography.titleLarge.copy(
+                style = MaterialTheme.typography.titleMedium.copy(
                     fontFamily = JetBrainsMonoFontFamily,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    fontSize = valueFontSizeSp.sp
                 ),
                 color = accent,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall.copy(lineHeight = 15.sp),
+                style = MaterialTheme.typography.labelSmall.copy(lineHeight = 14.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -1093,94 +1457,61 @@ private fun TelemetryStatTile(
 }
 
 @Composable
-private fun ShieldToggleRow(
-    icon: ImageVector,
-    title: String,
-    description: String,
-    checked: Boolean,
-    accentColor: Color,
-    testTag: String,
-    onCheckedChange: (Boolean) -> Unit
+private fun ThreatLogRow(
+    log: ThreatLogEntity,
+    nowMillis: Long,
+    onClickAllowlist: () -> Unit
 ) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (checked) accentColor.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outline
-        ),
-        shape = MaterialTheme.shapes.medium
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { onCheckedChange(!checked) }
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(accentColor.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = accentColor,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-            Spacer(modifier = Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Switch(
-                checked = checked,
-                onCheckedChange = onCheckedChange,
-                modifier = Modifier.testTag(testTag),
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                    checkedTrackColor = accentColor
-                )
-            )
-        }
+    val context = LocalContext.current
+    val strings = LocalAppStrings.current
+    val appIconBitmap = rememberAppIconBitmap(context, log.appPackageName)
+    val relativeTimeText = remember(log.timestamp, nowMillis, strings) {
+        formatRelativeTime(log.timestamp, nowMillis, strings)
     }
-}
 
-@Composable
-private fun ThreatLogRow(log: ThreatLogEntity) {
-    val timeText = remember(log.timestamp) {
-        SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(log.timestamp))
-    }
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        shape = MaterialTheme.shapes.medium
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(onClick = onClickAllowlist)
+            .testTag("threat_log_row_${log.id}")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = Icons.Filled.GppBad,
-                contentDescription = log.actionTaken,
-                tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(modifier = Modifier.width(12.dp))
+            if (appIconBitmap != null) {
+                Image(
+                    bitmap = appIconBitmap,
+                    contentDescription = log.appLabel.ifBlank { log.appPackageName },
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.error.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.GppBad,
+                        contentDescription = log.actionTaken,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(10.dp))
+
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = log.domain,
@@ -1189,18 +1520,45 @@ private fun ThreatLogRow(log: ThreatLogEntity) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val appMeta = if (log.appLabel.isNotBlank()) "${log.appLabel} • " else ""
                 Text(
-                    text = "${log.category} • $timeText",
+                    text = "$appMeta${log.category} • $relativeTimeText",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            Icon(
-                imageVector = Icons.Filled.CheckCircle,
-                contentDescription = log.actionTaken,
-                tint = CyberEmerald,
-                modifier = Modifier.size(16.dp)
-            )
+
+            Spacer(modifier = Modifier.width(6.dp))
+
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = CyberEmerald.copy(alpha = 0.14f)
+            ) {
+                Text(
+                    text = strings.tapToAllowHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CyberEmerald,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun rememberAppIconBitmap(context: Context, packageName: String): ImageBitmap? {
+    return remember(packageName) {
+        if (packageName.isBlank()) {
+            null
+        } else {
+            runCatching {
+                val drawable = context.packageManager.getApplicationIcon(packageName)
+                drawable.toBitmap(72, 72).asImageBitmap()
+            }.getOrNull()
         }
     }
 }
@@ -1259,6 +1617,16 @@ private fun AddDomainRuleDialog(
     )
 }
 
+private fun formatRelativeTime(timestampMs: Long, nowMs: Long, strings: AppStrings): String {
+    val diffSec = ((nowMs - timestampMs) / 1000L).coerceAtLeast(0L)
+    return when {
+        diffSec < 60L -> strings.relativeJustNow
+        diffSec < 3600L -> String.format(strings.relativeMinutesAgoFormat, (diffSec / 60L).toInt())
+        diffSec < 86_400L -> String.format(strings.relativeHoursAgoFormat, (diffSec / 3600L).toInt())
+        else -> SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timestampMs))
+    }
+}
+
 private fun formatElapsed(totalSeconds: Long): String {
     val hours = totalSeconds / 3600
     val minutes = (totalSeconds % 3600) / 60
@@ -1266,11 +1634,25 @@ private fun formatElapsed(totalSeconds: Long): String {
     return String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, seconds)
 }
 
+private fun formatMmSs(totalSeconds: Int): String {
+    val safe = totalSeconds.coerceAtLeast(0)
+    return String.format(Locale.US, "%02d:%02d", safe / 60, safe % 60)
+}
+
 private fun formatBytes(bytes: Long): String {
     return when {
-        bytes < 1024L -> "${bytes} B"
+        bytes < 1024L -> "$bytes B"
         bytes < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
         bytes < 1024L * 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
         else -> String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+    }
+}
+
+private fun formatSpeedCompact(bytesPerSec: Long): String {
+    val kbps = bytesPerSec / 1024.0
+    return when {
+        bytesPerSec <= 0L -> "0K"
+        kbps < 1024.0 -> String.format(Locale.US, "%.0fK", kbps)
+        else -> String.format(Locale.US, "%.1fM", kbps / 1024.0)
     }
 }

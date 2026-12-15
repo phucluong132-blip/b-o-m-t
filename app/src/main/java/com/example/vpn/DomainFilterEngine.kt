@@ -51,6 +51,8 @@ class DomainFilterEngine {
             RuleCategory.AD -> prefs.adBlockEnabled
             RuleCategory.TRACKER -> prefs.trackerBlockEnabled
             RuleCategory.MALWARE -> prefs.malwareBlockEnabled
+            RuleCategory.SOCIAL_TRACKER -> prefs.socialBlockEnabled
+            RuleCategory.GAMBLING -> prefs.gamblingBlockEnabled
             RuleCategory.CUSTOM_BLOCK -> true
             RuleCategory.ALLOWLIST -> false
         }

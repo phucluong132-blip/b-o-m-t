@@ -39,6 +39,8 @@ enum class RuleCategory {
     AD,
     TRACKER,
     MALWARE,
+    SOCIAL_TRACKER,
+    GAMBLING,
     CUSTOM_BLOCK,
     ALLOWLIST
 }
@@ -57,7 +59,9 @@ data class ThreatLogEntity(
     val domain: String,
     val category: String,
     val actionTaken: String,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val appPackageName: String = "",
+    val appLabel: String = ""
 )
 
 @Entity(tableName = "split_tunnel_apps")

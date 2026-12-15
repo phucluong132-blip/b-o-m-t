@@ -28,10 +28,18 @@ data class VpnRuntimeState(
     val queriesInspectedSession: Int = 0,
     val rxBytes: Long = 0L,
     val txBytes: Long = 0L,
+    val rxSpeedBytesPerSec: Long = 0L,
+    val txSpeedBytesPerSec: Long = 0L,
+    val isQuickPaused: Boolean = false,
+    val quickPauseRemainingSeconds: Int = 0,
+    val sessionAppTrackerCounts: Map<String, Int> = emptyMap(),
     val isRotatingIp: Boolean = false,
     val splitTunnelPendingApply: Boolean = false,
     val errorMessage: String? = null
-)
+) {
+    val estimatedDataSavedBytes: Long
+        get() = adsBlockedSession * 55_000L + threatsBlockedSession * 28_000L
+}
 
 class VpnStateHolder {
     private val _state = MutableStateFlow(VpnRuntimeState())
@@ -57,6 +65,8 @@ class VpnStateHolder {
                 virtualIp = virtualIp,
                 rxBytes = if (isRotatingIp) it.rxBytes else 0L,
                 txBytes = if (isRotatingIp) it.txBytes else 0L,
+                isQuickPaused = false,
+                quickPauseRemainingSeconds = 0,
                 isRotatingIp = isRotatingIp,
                 errorMessage = null
             )
@@ -75,6 +85,10 @@ class VpnStateHolder {
                 queriesInspectedSession = if (keepSessionStart) it.queriesInspectedSession else 0,
                 rxBytes = 0L,
                 txBytes = 0L,
+                rxSpeedBytesPerSec = 0L,
+                txSpeedBytesPerSec = 0L,
+                isQuickPaused = false,
+                quickPauseRemainingSeconds = 0,
                 isRotatingIp = false,
                 splitTunnelPendingApply = false,
                 errorMessage = null
@@ -89,9 +103,37 @@ class VpnStateHolder {
                 connectedSinceMillis = 0L,
                 rxBytes = 0L,
                 txBytes = 0L,
+                rxSpeedBytesPerSec = 0L,
+                txSpeedBytesPerSec = 0L,
                 isRotatingIp = false,
                 splitTunnelPendingApply = false,
                 errorMessage = null
+            )
+        }
+    }
+
+    fun setQuickPaused(remainingSeconds: Int) {
+        _state.update {
+            it.copy(
+                connectionState = VpnConnectionState.DISCONNECTED,
+                connectedSinceMillis = 0L,
+                rxBytes = 0L,
+                txBytes = 0L,
+                rxSpeedBytesPerSec = 0L,
+                txSpeedBytesPerSec = 0L,
+                isQuickPaused = true,
+                quickPauseRemainingSeconds = remainingSeconds.coerceAtLeast(0),
+                isRotatingIp = false,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun clearQuickPause() {
+        _state.update {
+            it.copy(
+                isQuickPaused = false,
+                quickPauseRemainingSeconds = 0
             )
         }
     }
@@ -101,6 +143,10 @@ class VpnStateHolder {
             it.copy(
                 connectionState = VpnConnectionState.ERROR,
                 connectedSinceMillis = 0L,
+                rxSpeedBytesPerSec = 0L,
+                txSpeedBytesPerSec = 0L,
+                isQuickPaused = false,
+                quickPauseRemainingSeconds = 0,
                 isRotatingIp = false,
                 errorMessage = message
             )
@@ -115,18 +161,35 @@ class VpnStateHolder {
         _state.update { it.copy(queriesInspectedSession = it.queriesInspectedSession + 1) }
     }
 
-    fun recordBlocked(isAd: Boolean) {
-        _state.update {
-            it.copy(
-                queriesInspectedSession = it.queriesInspectedSession + 1,
-                adsBlockedSession = if (isAd) it.adsBlockedSession + 1 else it.adsBlockedSession,
-                threatsBlockedSession = if (!isAd) it.threatsBlockedSession + 1 else it.threatsBlockedSession
+    fun recordBlocked(isAd: Boolean, appPackageName: String = "") {
+        _state.update { current ->
+            val updatedAppCounts = if (appPackageName.isNotBlank()) {
+                val mutable = current.sessionAppTrackerCounts.toMutableMap()
+                mutable[appPackageName] = (mutable[appPackageName] ?: 0) + 1
+                mutable.toMap()
+            } else {
+                current.sessionAppTrackerCounts
+            }
+            current.copy(
+                queriesInspectedSession = current.queriesInspectedSession + 1,
+                adsBlockedSession = if (isAd) current.adsBlockedSession + 1 else current.adsBlockedSession,
+                threatsBlockedSession = if (!isAd) current.threatsBlockedSession + 1 else current.threatsBlockedSession,
+                sessionAppTrackerCounts = updatedAppCounts
             )
         }
     }
 
     fun updateTrafficStats(rxBytes: Long, txBytes: Long) {
         _state.update { it.copy(rxBytes = rxBytes, txBytes = txBytes) }
+    }
+
+    fun updateSpeedStats(rxBytesPerSec: Long, txBytesPerSec: Long) {
+        _state.update {
+            it.copy(
+                rxSpeedBytesPerSec = rxBytesPerSec.coerceAtLeast(0L),
+                txSpeedBytesPerSec = txBytesPerSec.coerceAtLeast(0L)
+            )
+        }
     }
 
     fun markSplitTunnelDirty() {

@@ -74,6 +74,9 @@ interface FilterRuleDao {
 
     @Query("DELETE FROM filter_rules WHERE domain = :domain AND category = :category")
     suspend fun deleteDomainByCategory(domain: String, category: String)
+
+    @Query("UPDATE filter_rules SET category = :newCategory WHERE domain IN (:domains)")
+    suspend fun updateCategoryForDomains(domains: List<String>, newCategory: String)
 }
 
 @Dao

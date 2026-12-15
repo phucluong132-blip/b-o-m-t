@@ -8,6 +8,19 @@ import com.example.AegisApplication
 class BootRestoreReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
+        if (action == ACTION_RESUME_QUICK_PAUSE) {
+            val pendingResult = goAsync()
+            val app = context.applicationContext as? AegisApplication
+            if (app == null) {
+                pendingResult.finish()
+                return
+            }
+            app.resumeQuickPauseAsync {
+                pendingResult.finish()
+            }
+            return
+        }
+
         if (action == Intent.ACTION_BOOT_COMPLETED ||
             action == Intent.ACTION_MY_PACKAGE_REPLACED ||
             action == ACTION_QUICKBOOT_POWERON ||
@@ -28,6 +41,7 @@ class BootRestoreReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION_RESTORE_VPN = "com.example.vpn.ACTION_RESTORE_VPN"
+        const val ACTION_RESUME_QUICK_PAUSE = "com.example.vpn.ACTION_RESUME_QUICK_PAUSE"
         private const val ACTION_QUICKBOOT_POWERON = "android.intent.action.QUICKBOOT_POWERON"
         private const val ACTION_HTC_QUICKBOOT_POWERON = "com.htc.intent.action.QUICKBOOT_POWERON"
     }

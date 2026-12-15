@@ -28,7 +28,8 @@ data class InstalledAppItem(
     val packageName: String,
     val appName: String,
     val icon: Drawable?,
-    val isSelectedForSplit: Boolean
+    val isSelectedForSplit: Boolean,
+    val blockedTrackerCount: Int = 0
 )
 
 class SecurityDataRepository(
@@ -61,12 +62,23 @@ class SecurityDataRepository(
                     }
                 }
                 val prefs = prefsRepo.preferencesFlow.first()
-                val currentFilterVersion = 2
+                val currentFilterVersion = 3
                 if (ruleDao.countRules() == 0) {
                     ruleDao.insertAll(DefaultSecuritySeed.defaultFilterRules())
                     prefsRepo.setFilterSeedVersion(currentFilterVersion)
                 } else if (prefs.filterSeedVersion < currentFilterVersion) {
                     ruleDao.deleteDomainByCategory("graph.facebook.com", RuleCategory.TRACKER.name)
+                    ruleDao.updateCategoryForDomains(
+                        listOf(
+                            "pixel.facebook.com",
+                            "an.facebook.com",
+                            "ads.tiktok.com",
+                            "analytics.tiktok.com",
+                            "log-va.tiktokv.com",
+                            "analytics-sg.tiktokv.com"
+                        ),
+                        RuleCategory.SOCIAL_TRACKER.name
+                    )
                     val existingDomains = ruleDao.observeRules().first()
                         .map { it.domain.lowercase() }
                         .toSet()
@@ -147,16 +159,23 @@ class SecurityDataRepository(
         ruleDao.getEnabledRules()
     }
 
-    suspend fun recordThreatLog(domain: String, category: RuleCategory, actionTaken: String) =
-        withContext(Dispatchers.IO) {
-            threatLogDao.insert(
-                ThreatLogEntity(
-                    domain = domain,
-                    category = category.name,
-                    actionTaken = actionTaken
-                )
+    suspend fun recordThreatLog(
+        domain: String,
+        category: RuleCategory,
+        actionTaken: String,
+        appPackageName: String = "",
+        appLabel: String = ""
+    ) = withContext(Dispatchers.IO) {
+        threatLogDao.insert(
+            ThreatLogEntity(
+                domain = domain,
+                category = category.name,
+                actionTaken = actionTaken,
+                appPackageName = appPackageName,
+                appLabel = appLabel
             )
-        }
+        )
+    }
 
     suspend fun clearThreatLogs() = withContext(Dispatchers.IO) {
         threatLogDao.clearAll()
@@ -199,6 +218,8 @@ class SecurityDataRepository(
     suspend fun setAdBlockEnabled(enabled: Boolean) = prefsRepo.setAdBlockEnabled(enabled)
     suspend fun setTrackerBlockEnabled(enabled: Boolean) = prefsRepo.setTrackerBlockEnabled(enabled)
     suspend fun setMalwareBlockEnabled(enabled: Boolean) = prefsRepo.setMalwareBlockEnabled(enabled)
+    suspend fun setSocialBlockEnabled(enabled: Boolean) = prefsRepo.setSocialBlockEnabled(enabled)
+    suspend fun setGamblingBlockEnabled(enabled: Boolean) = prefsRepo.setGamblingBlockEnabled(enabled)
     suspend fun setSplitTunnelMode(mode: SplitTunnelMode) = prefsRepo.setSplitTunnelMode(mode)
     suspend fun setDnsProvider(provider: DnsProvider) = prefsRepo.setDnsProvider(provider)
     suspend fun setKillSwitchAlertEnabled(enabled: Boolean) = prefsRepo.setKillSwitchAlertEnabled(enabled)

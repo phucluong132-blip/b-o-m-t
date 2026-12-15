@@ -151,6 +151,10 @@ fun AegisRootApp(viewModel: AegisViewModel) {
     val selectedSplitCount by viewModel.selectedSplitCount.collectAsStateWithLifecycle()
     val auditReport by viewModel.auditReport.collectAsStateWithLifecycle()
     val isAuditing by viewModel.isAuditing.collectAsStateWithLifecycle()
+    val quickDnsCheckResult by viewModel.quickDnsCheckResult.collectAsStateWithLifecycle()
+    val isCheckingQuickDns by viewModel.isCheckingQuickDns.collectAsStateWithLifecycle()
+    val dnsProviderLatencies by viewModel.dnsProviderLatencies.collectAsStateWithLifecycle()
+    val isPingingDnsProviders by viewModel.isPingingDnsProviders.collectAsStateWithLifecycle()
     val isPinging by viewModel.isPingingServers.collectAsStateWithLifecycle()
     val rotationCountdownSeconds by viewModel.rotationCountdownSeconds.collectAsStateWithLifecycle()
     val nextRotationServer by viewModel.nextRotationServer.collectAsStateWithLifecycle()
@@ -501,6 +505,8 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 selectedServer = selectedServer,
                                 publicIpInfo = publicIpInfo,
                                 isFetchingIp = isFetchingIp,
+                                quickDnsResult = quickDnsCheckResult,
+                                isCheckingQuickDns = isCheckingQuickDns,
                                 customRules = filterRules,
                                 threatLogs = threatLogs,
                                 totalBlockedEver = totalBlockedEver,
@@ -509,7 +515,10 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 nextRotationServer = nextRotationServer,
                                 isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
                                 onToggleVpn = requestToggleVpn,
+                                onQuickPause5m = viewModel::quickPause5Minutes,
+                                onResumeQuickPause = viewModel::resumeQuickPause,
                                 onRefreshIp = { viewModel.refreshPublicIp() },
+                                onRunQuickDnsCheck = viewModel::runQuickDnsLatencyCheck,
                                 onOpenServers = { navigateTo(ROUTE_SERVERS) },
                                 onQuickSwitchToWireGuard = {
                                     viewModel.switchToWireGuardAndConnect {
@@ -528,10 +537,16 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 onToggleAdBlock = viewModel::setAdBlockEnabled,
                                 onToggleTrackerBlock = viewModel::setTrackerBlockEnabled,
                                 onToggleMalwareBlock = viewModel::setMalwareBlockEnabled,
+                                onToggleSocialBlock = viewModel::setSocialBlockEnabled,
+                                onToggleGamblingBlock = viewModel::setGamblingBlockEnabled,
                                 onAddRule = viewModel::addCustomRule,
+                                onWhitelistDomain = viewModel::whitelistThreatLogDomain,
                                 onDeleteRule = viewModel::deleteRule,
                                 onTestFilter = viewModel::verifyFilterWithSampleDomain,
-                                onClearLogs = viewModel::clearThreatLogs
+                                onClearLogs = viewModel::clearThreatLogs,
+                                onShowMessage = { msg ->
+                                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                                }
                             )
                         }
 
@@ -539,12 +554,17 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                             ServersScreen(
                                 servers = servers,
                                 vpnState = vpnState,
+                                selectedDnsProvider = preferences.dnsProvider,
+                                dnsLatencies = dnsProviderLatencies,
+                                isPingingDns = isPingingDnsProviders,
                                 autoRotateEnabled = preferences.autoIpRotationEnabled,
                                 rotateIntervalMinutes = preferences.autoIpRotationIntervalMinutes,
                                 rotationCountdownSeconds = rotationCountdownSeconds,
                                 nextRotationServer = nextRotationServer,
                                 isPinging = isPinging,
                                 onSelectServer = viewModel::selectServer,
+                                onSelectDnsProvider = viewModel::setDnsProvider,
+                                onPingAllDns = viewModel::pingAllDnsProviders,
                                 onPingAll = viewModel::pingAllServers,
                                 onToggleAutoRotate = viewModel::setAutoIpRotationEnabled,
                                 onSelectRotateInterval = viewModel::setAutoIpRotationInterval,

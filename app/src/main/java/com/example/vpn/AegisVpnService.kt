@@ -141,12 +141,23 @@ class AegisVpnService : VpnService() {
                 Intent(this, MainActivity::class.java),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
+            val quickPauseIntent = PendingIntent.getService(
+                this,
+                2,
+                Intent(this, VpnKeepAliveService::class.java).apply {
+                    action = VpnKeepAliveService.ACTION_QUICK_PAUSE
+                },
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
             val disconnectIntent = PendingIntent.getService(
                 this,
                 1,
                 Intent(this, AegisVpnService::class.java).apply { action = ACTION_USER_DISCONNECT },
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
+            val isVi = app.currentLanguageSnapshot() == AppLanguage.VI
+            val pauseLabel = if (isVi) "Tạm dừng 5p" else "Pause 5m"
+            val disconnectLabel = if (isVi) "Ngắt VPN" else "Disconnect"
             val state = app.vpnStateHolder.state.value
             val notification = NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_shield_notification)
@@ -154,7 +165,8 @@ class AegisVpnService : VpnService() {
                 .setContentText("${state.activeProfileName} • DoH & Threat Shield")
                 .setOngoing(true)
                 .setContentIntent(openAppIntent)
-                .addAction(0, "Disconnect", disconnectIntent)
+                .addAction(0, pauseLabel, quickPauseIntent)
+                .addAction(0, disconnectLabel, disconnectIntent)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .build()
 
@@ -319,12 +331,21 @@ class AegisVpnService : VpnService() {
                             val decision = filterEngine.evaluate(parsed.queryDomain)
                             val dnsReplyBytes: ByteArray? = if (decision.isBlocked) {
                                 val cat = decision.matchedCategory ?: RuleCategory.CUSTOM_BLOCK
-                                app.vpnStateHolder.recordBlocked(isAd = (cat == RuleCategory.AD))
+                                val attribution = AppAttributionHelper.resolveForDnsPacket(
+                                    this@AegisVpnService,
+                                    parsed
+                                )
+                                app.vpnStateHolder.recordBlocked(
+                                    isAd = (cat == RuleCategory.AD || cat == RuleCategory.SOCIAL_TRACKER),
+                                    appPackageName = attribution.packageName
+                                )
                                 runCatching {
                                     app.repository.recordThreatLog(
                                         domain = parsed.queryDomain,
                                         category = cat,
-                                        actionTaken = "BLOCKED"
+                                        actionTaken = "BLOCKED",
+                                        appPackageName = attribution.packageName,
+                                        appLabel = attribution.appLabel
                                     )
                                 }
                                 DnsPacketProcessor.buildNxDomainDnsPayload(parsed.dnsPayload)

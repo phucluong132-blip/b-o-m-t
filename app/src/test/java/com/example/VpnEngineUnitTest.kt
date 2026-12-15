@@ -316,4 +316,69 @@ class VpnEngineUnitTest {
         assertFalse(com.example.vpn.NetworkAuditEngine.isValidIpLiteral("999.1.1.1"))
         assertFalse(com.example.vpn.NetworkAuditEngine.isValidIpLiteral(""))
     }
+
+    @Test
+    fun domainFilterEngine_respectsSocialAndGamblingPresetBlocklists() {
+        val rules = com.example.data.local.DefaultSecuritySeed.defaultFilterRules()
+        val engine = DomainFilterEngine()
+        engine.updateRules(
+            rules,
+            UserSecurityPreferences(socialBlockEnabled = true, gamblingBlockEnabled = true)
+        )
+        val socialHit = engine.evaluate("analytics.tiktok.com")
+        assertTrue(socialHit.isBlocked)
+        assertEquals(RuleCategory.SOCIAL_TRACKER, socialHit.matchedCategory)
+
+        val gamblingHit = engine.evaluate("bet365.com")
+        assertTrue(gamblingHit.isBlocked)
+        assertEquals(RuleCategory.GAMBLING, gamblingHit.matchedCategory)
+
+        engine.updateRules(
+            rules,
+            UserSecurityPreferences(socialBlockEnabled = false, gamblingBlockEnabled = true)
+        )
+        assertFalse(engine.evaluate("analytics.tiktok.com").isBlocked)
+        assertTrue(engine.evaluate("bet365.com").isBlocked)
+
+        engine.updateRules(
+            rules,
+            UserSecurityPreferences(socialBlockEnabled = true, gamblingBlockEnabled = false)
+        )
+        assertTrue(engine.evaluate("pixel.facebook.com").isBlocked)
+        assertFalse(engine.evaluate("bet365.com").isBlocked)
+    }
+
+    @Test
+    fun dnsProvider_includesGooglePublicDnsAndAdGuard() {
+        val google = com.example.data.preferences.DnsProvider.GOOGLE
+        assertEquals("8.8.8.8", google.ipAddress)
+        assertEquals("8.8.4.4", google.secondaryIp)
+        assertTrue(google.dohUrl.startsWith("https://"))
+        assertTrue(com.example.data.preferences.DnsProvider.entries.contains(google))
+    }
+
+    @Test
+    fun vpnStateHolder_tracksQuickPauseSpeedDataSavedAndAppAttribution() {
+        val holder = com.example.vpn.VpnStateHolder()
+        holder.setConnected("10.88.0.1")
+        holder.updateSpeedStats(12_800L, 4_096L)
+        holder.recordBlocked(isAd = true, appPackageName = "com.zhiliaoapp.musically")
+        holder.recordBlocked(isAd = false, appPackageName = "com.zhiliaoapp.musically")
+
+        val active = holder.state.value
+        assertEquals(12_800L, active.rxSpeedBytesPerSec)
+        assertEquals(4_096L, active.txSpeedBytesPerSec)
+        assertEquals(2, active.sessionAppTrackerCounts["com.zhiliaoapp.musically"])
+        assertEquals(55_000L + 28_000L, active.estimatedDataSavedBytes)
+
+        holder.setQuickPaused(300)
+        val paused = holder.state.value
+        assertTrue(paused.isQuickPaused)
+        assertEquals(300, paused.quickPauseRemainingSeconds)
+        assertEquals(0L, paused.rxSpeedBytesPerSec)
+
+        holder.clearQuickPause()
+        assertFalse(holder.state.value.isQuickPaused)
+        assertEquals(0, holder.state.value.quickPauseRemainingSeconds)
+    }
 }
