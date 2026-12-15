@@ -3,6 +3,7 @@ package com.example
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.DownloadManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -87,6 +88,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.local.VpnProtocol
 import com.example.ui.components.QuickStartOnboardingDialog
+import com.example.ui.components.RollbackVersionDialog
 import com.example.ui.screens.AppsScreen
 import com.example.ui.screens.OpenVpnCredentialsDialog
 import com.example.ui.screens.SecurityAuditSettingsScreen
@@ -165,6 +167,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
     val rotationCountdownSeconds by viewModel.rotationCountdownSeconds.collectAsStateWithLifecycle()
     val nextRotationServer by viewModel.nextRotationServer.collectAsStateWithLifecycle()
     val appUpdateStatus by viewModel.appUpdateStatus.collectAsStateWithLifecycle()
+    val rollbackStatus by viewModel.rollbackStatus.collectAsStateWithLifecycle()
     val pendingInstallApk by viewModel.pendingInstallApk.collectAsStateWithLifecycle()
     val pendingIkev2ConsentIntent by viewModel.pendingIkev2ConsentIntent.collectAsStateWithLifecycle()
     val pendingOpenVpnAuthProfile by viewModel.pendingOpenVpnAuthProfile.collectAsStateWithLifecycle()
@@ -703,7 +706,8 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 onOpenAutoStartSettings = { openOemAutoStartOrAppSettings(context) },
                                 onCheckForUpdates = viewModel::checkForAppUpdate,
                                 onDownloadAndInstallUpdate = viewModel::downloadAndInstallUpdate,
-                                onInstallDownloadedApk = viewModel::requestInstallCachedApk
+                                onInstallDownloadedApk = viewModel::requestInstallCachedApk,
+                                onOpenRollbackPicker = viewModel::openRollbackVersionPicker
                             )
                         }
                     }
@@ -741,6 +745,30 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                 }
             )
         }
+
+        RollbackVersionDialog(
+            status = rollbackStatus,
+            onRetryFetch = viewModel::openRollbackVersionPicker,
+            onDownloadVersion = viewModel::downloadRollbackRelease,
+            onBackToList = viewModel::backToRollbackVersionList,
+            onDismiss = viewModel::dismissRollbackDialog,
+            onUninstallCurrentApp = {
+                val uninstallIntent = Intent(
+                    Intent.ACTION_DELETE,
+                    "package:${context.packageName}".toUri()
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching { context.startActivity(uninstallIntent) }
+            },
+            onOpenDownloadsFolder = {
+                val downloadsIntent = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching { context.startActivity(downloadsIntent) }
+            },
+            onTryDirectInstall = viewModel::requestInstallCachedApk
+        )
     }
 }
 

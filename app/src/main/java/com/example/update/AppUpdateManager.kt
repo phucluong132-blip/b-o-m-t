@@ -1,16 +1,24 @@
 package com.example.update
 
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 data class AppReleaseInfo(
@@ -20,7 +28,8 @@ data class AppReleaseInfo(
     val releaseNotes: String,
     val apkName: String,
     val apkDownloadUrl: String,
-    val apkSizeBytes: Long
+    val apkSizeBytes: Long,
+    val publishedAt: String = ""
 )
 
 sealed interface AppUpdateStatus {
@@ -31,6 +40,28 @@ sealed interface AppUpdateStatus {
     data class Downloading(val release: AppReleaseInfo, val progressPercent: Int) : AppUpdateStatus
     data class ReadyToInstall(val release: AppReleaseInfo, val apkFilePath: String) : AppUpdateStatus
     data class Error(val message: String) : AppUpdateStatus
+}
+
+sealed interface RollbackStatus {
+    data object Hidden : RollbackStatus
+    data object LoadingHistory : RollbackStatus
+    data class SelectingVersion(val releases: List<AppReleaseInfo>) : RollbackStatus
+    data class Downloading(
+        val release: AppReleaseInfo,
+        val releases: List<AppReleaseInfo>,
+        val progressPercent: Int
+    ) : RollbackStatus
+    data class ReadyToReinstall(
+        val release: AppReleaseInfo,
+        val releases: List<AppReleaseInfo>,
+        val cachedApkPath: String,
+        val savedDisplayPath: String,
+        val savedToPublicDownloads: Boolean
+    ) : RollbackStatus
+    data class Error(
+        val message: String,
+        val releases: List<AppReleaseInfo> = emptyList()
+    ) : RollbackStatus
 }
 
 sealed interface ApkInstallLaunchResult {
@@ -48,14 +79,45 @@ sealed interface ReleaseCheckResult {
     data class Failure(val reason: String) : ReleaseCheckResult
 }
 
+sealed interface ReleaseHistoryResult {
+    data class Success(val releases: List<AppReleaseInfo>) : ReleaseHistoryResult
+    data class Failure(val reason: String) : ReleaseHistoryResult
+}
+
+data class RollbackDownloadResult(
+    val cacheApkFile: File,
+    val savedDisplayPath: String,
+    val savedToPublicDownloads: Boolean
+)
+
 class AppUpdateManager(private val context: Context) {
 
+    // Prefer IPv4 addresses first so broken mobile/router IPv6 routes don't stall update checks
+    private val ipv4FirstDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val all = Dns.SYSTEM.lookup(hostname)
+            val v4 = ArrayList<InetAddress>(all.size)
+            val others = ArrayList<InetAddress>(all.size)
+            for (addr in all) {
+                if (addr is Inet4Address) v4.add(addr) else others.add(addr)
+            }
+            return v4 + others
+        }
+    }
+
     private val httpClient = OkHttpClient.Builder()
+        .dns(ipv4FirstDns)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .followRedirects(true)
         .followSslRedirects(true)
+        .build()
+
+    private val noRedirectClient = httpClient.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     private enum class ProbeOutcome {
@@ -97,99 +159,311 @@ class AppUpdateManager(private val context: Context) {
                 ProbeOutcome.NO_APK_IN_RELEASES -> ReleaseCheckResult.NoApkAssetInReleases(primarySlug)
                 ProbeOutcome.EMPTY_RELEASES -> ReleaseCheckResult.NoReleaseFound(primarySlug)
                 ProbeOutcome.REPO_NOT_FOUND -> ReleaseCheckResult.RepositoryNotFound(primarySlug)
-                ProbeOutcome.HTTP_ERROR -> ReleaseCheckResult.Failure(probe.errorMessage ?: "Update server error")
+                ProbeOutcome.HTTP_ERROR -> ReleaseCheckResult.Failure(
+                    sanitizeErrorReason(probe.errorMessage ?: "Update server error", primarySlug)
+                )
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            ReleaseCheckResult.Failure(t.localizedMessage ?: t.message ?: "Network error")
+            ReleaseCheckResult.Failure(
+                sanitizeErrorReason(t.localizedMessage ?: t.message ?: "Network error", primarySlug)
+            )
         }
     }
 
+    suspend fun fetchReleaseHistory(
+        repoInput: String,
+        currentVersionName: String
+    ): ReleaseHistoryResult = withContext(Dispatchers.IO) {
+        val repoSlug = normalizeRepoSlug(repoInput)
+            ?: return@withContext ReleaseHistoryResult.Failure("Invalid update channel configuration")
+
+        var apiError: String? = null
+        try {
+            val listUrl = "https://api.github.com/repos/$repoSlug/releases?per_page=30"
+            val listReq = buildGithubGetRequest(listUrl, currentVersionName)
+            httpClient.newCall(listReq).execute().use { response ->
+                if (response.isSuccessful) {
+                    val body = response.body?.string().orEmpty()
+                    val parsed = parseReleasesListJson(body)
+                    if (parsed.releases.isNotEmpty()) {
+                        return@withContext ReleaseHistoryResult.Success(parsed.releases)
+                    }
+                    if (!parsed.hadNonDraftRelease) {
+                        // Try web Atom fallback just in case API body was empty/filtered
+                    } else {
+                        return@withContext ReleaseHistoryResult.Failure("No installable APK releases found")
+                    }
+                } else if (response.code == 403 || response.code == 429) {
+                    apiError = formatRateLimitOrHttpError(response.code, response.header("X-RateLimit-Remaining"))
+                } else if (response.code != 404) {
+                    apiError = "HTTP ${response.code}"
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            apiError = t.localizedMessage ?: t.message
+        }
+
+        // Rate-limit-free GitHub web/Atom fallback
+        try {
+            val webReleases = fetchReleasesViaWebAtom(repoSlug, currentVersionName)
+            if (webReleases.isNotEmpty()) {
+                return@withContext ReleaseHistoryResult.Success(webReleases)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            if (apiError == null) apiError = t.localizedMessage ?: t.message
+        }
+
+        ReleaseHistoryResult.Failure(
+            sanitizeErrorReason(apiError ?: "Unable to load release history", repoSlug)
+        )
+    }
+
     private fun probeRepoForRelease(repoSlug: String, currentVersionName: String): RepoProbe {
-        // 1. Fast path: /releases/latest
-        val latestUrl = "https://api.github.com/repos/$repoSlug/releases/latest"
-        val latestReq = buildGithubGetRequest(latestUrl, currentVersionName)
-        httpClient.newCall(latestReq).execute().use { response ->
-            when {
-                response.isSuccessful -> {
-                    val body = response.body?.string().orEmpty()
-                    val parsed = parseReleaseJson(body)
-                    if (parsed != null) {
-                        return RepoProbe(ProbeOutcome.FOUND_RELEASE, repoSlug, release = parsed)
+        var deferredError: String? = null
+        var sawRepoNotFound = false
+
+        // 1. Fast path: API /releases/latest
+        runCatching {
+            val latestUrl = "https://api.github.com/repos/$repoSlug/releases/latest"
+            val latestReq = buildGithubGetRequest(latestUrl, currentVersionName)
+            httpClient.newCall(latestReq).execute().use { response ->
+                when {
+                    response.isSuccessful -> {
+                        val body = response.body?.string().orEmpty()
+                        val parsed = parseReleaseJson(body)
+                        if (parsed != null) {
+                            return RepoProbe(ProbeOutcome.FOUND_RELEASE, repoSlug, release = parsed)
+                        }
+                    }
+                    response.code == 403 || response.code == 429 -> {
+                        deferredError = formatRateLimitOrHttpError(
+                            response.code,
+                            response.header("X-RateLimit-Remaining")
+                        )
+                    }
+                    response.code == 404 -> sawRepoNotFound = true
+                    else -> deferredError = "Update server HTTP ${response.code}"
+                }
+            }
+        }.onFailure { err ->
+            deferredError = err.localizedMessage ?: err.message
+        }
+
+        // 2. Fallback: API /releases?per_page=30 (only if not rate-limited)
+        if (deferredError == null) {
+            runCatching {
+                val listUrl = "https://api.github.com/repos/$repoSlug/releases?per_page=30"
+                val listReq = buildGithubGetRequest(listUrl, currentVersionName)
+                httpClient.newCall(listReq).execute().use { response ->
+                    when {
+                        response.isSuccessful -> {
+                            val body = response.body?.string().orEmpty()
+                            val listResult = parseReleasesListJson(body)
+                            val best = listResult.bestRelease
+                            if (best != null) {
+                                return RepoProbe(ProbeOutcome.FOUND_RELEASE, repoSlug, release = best)
+                            }
+                            if (listResult.hadNonDraftRelease) {
+                                return RepoProbe(ProbeOutcome.NO_APK_IN_RELEASES, repoSlug)
+                            }
+                        }
+                        response.code == 403 || response.code == 429 -> {
+                            deferredError = formatRateLimitOrHttpError(
+                                response.code,
+                                response.header("X-RateLimit-Remaining")
+                            )
+                        }
+                        response.code != 404 -> {
+                            deferredError = "Update server HTTP ${response.code}"
+                        }
                     }
                 }
-                response.code == 403 || response.code == 429 -> {
-                    return RepoProbe(
+            }.onFailure { err ->
+                if (deferredError == null) deferredError = err.localizedMessage ?: err.message
+            }
+        }
+
+        // 3. Rate-limit-free GitHub Web Fallback (releases/latest redirect + releases.atom + expanded_assets)
+        runCatching {
+            val webLatest = probeLatestViaWebFallback(repoSlug, currentVersionName)
+            if (webLatest != null) {
+                return RepoProbe(ProbeOutcome.FOUND_RELEASE, repoSlug, release = webLatest)
+            }
+        }.onFailure { err ->
+            if (deferredError == null) deferredError = err.localizedMessage ?: err.message
+        }
+
+        if (deferredError != null) {
+            return RepoProbe(ProbeOutcome.HTTP_ERROR, repoSlug, errorMessage = deferredError)
+        }
+
+        // 4. Distinguish "repo does not exist / is private" (404) from "repo is public but has 0 releases" (200)
+        return runCatching {
+            val repoUrl = "https://api.github.com/repos/$repoSlug"
+            val repoReq = buildGithubGetRequest(repoUrl, currentVersionName)
+            httpClient.newCall(repoReq).execute().use { response ->
+                when {
+                    response.isSuccessful -> RepoProbe(ProbeOutcome.EMPTY_RELEASES, repoSlug)
+                    response.code == 404 -> RepoProbe(ProbeOutcome.REPO_NOT_FOUND, repoSlug)
+                    response.code == 403 || response.code == 429 -> RepoProbe(
                         ProbeOutcome.HTTP_ERROR,
                         repoSlug,
-                        errorMessage = formatRateLimitOrHttpError(response.code, response.header("X-RateLimit-Remaining"))
+                        errorMessage = formatRateLimitOrHttpError(
+                            response.code,
+                            response.header("X-RateLimit-Remaining")
+                        )
                     )
-                }
-                response.code != 404 -> {
-                    return RepoProbe(
+                    else -> RepoProbe(
                         ProbeOutcome.HTTP_ERROR,
                         repoSlug,
                         errorMessage = "Update server HTTP ${response.code}"
                     )
                 }
             }
+        }.getOrElse { err ->
+            if (sawRepoNotFound) {
+                RepoProbe(ProbeOutcome.EMPTY_RELEASES, repoSlug)
+            } else {
+                RepoProbe(
+                    ProbeOutcome.HTTP_ERROR,
+                    repoSlug,
+                    errorMessage = err.localizedMessage ?: err.message ?: "Network error"
+                )
+            }
+        }
+    }
+
+    private fun probeLatestViaWebFallback(
+        repoSlug: String,
+        currentVersionName: String
+    ): AppReleaseInfo? {
+        // Step A: Try HTTP redirect on /releases/latest (no REST API quota)
+        val redirectUrl = "https://github.com/$repoSlug/releases/latest"
+        val redirectReq = buildWebGetRequest(redirectUrl, currentVersionName)
+        var candidateTag: String? = null
+        noRedirectClient.newCall(redirectReq).execute().use { response ->
+            val location = response.header("Location").orEmpty()
+            val idx = location.indexOf("/releases/tag/")
+            if (idx >= 0) {
+                candidateTag = location.substring(idx + "/releases/tag/".length)
+                    .substringBefore('?')
+                    .substringBefore('#')
+                    .trim()
+                    .takeIf { it.isNotBlank() }
+            }
         }
 
-        // 2. Fallback: /releases?per_page=10 (catches prereleases & earlier releases with APK assets)
-        val listUrl = "https://api.github.com/repos/$repoSlug/releases?per_page=10"
-        val listReq = buildGithubGetRequest(listUrl, currentVersionName)
-        var listHadAnyRelease = false
-        httpClient.newCall(listReq).execute().use { response ->
-            when {
-                response.isSuccessful -> {
-                    val body = response.body?.string().orEmpty()
-                    val listResult = parseReleasesListJson(body)
-                    listHadAnyRelease = listResult.hadNonDraftRelease
-                    val best = listResult.bestRelease
-                    if (best != null) {
-                        return RepoProbe(ProbeOutcome.FOUND_RELEASE, repoSlug, release = best)
+        if (candidateTag != null) {
+            val tag = candidateTag!!
+            val resolved = resolveWebReleaseForTag(
+                repoSlug = repoSlug,
+                tagName = tag,
+                releaseName = "AegisGuard $tag",
+                publishedAt = "",
+                currentVersionName = currentVersionName
+            )
+            if (resolved != null) return resolved
+        }
+
+        // Step B: Fallback to releases.atom feed
+        val atomReleases = fetchReleasesViaWebAtom(repoSlug, currentVersionName, maxItems = 5)
+        return atomReleases.maxWithOrNull { a, b -> compareVersions(a.versionName, b.versionName) }
+    }
+
+    private fun fetchReleasesViaWebAtom(
+        repoSlug: String,
+        currentVersionName: String,
+        maxItems: Int = 20
+    ): List<AppReleaseInfo> {
+        val atomUrl = "https://github.com/$repoSlug/releases.atom"
+        val req = buildWebGetRequest(atomUrl, currentVersionName)
+        val xmlBody = httpClient.newCall(req).execute().use { response ->
+            if (!response.isSuccessful) {
+                error("Web feed HTTP ${response.code}")
+            }
+            response.body?.string().orEmpty()
+        }
+        val entries = parseReleasesAtomEntries(xmlBody).take(maxItems)
+        val result = ArrayList<AppReleaseInfo>(entries.size)
+        for (entry in entries) {
+            val resolved = resolveWebReleaseForTag(
+                repoSlug = repoSlug,
+                tagName = entry.tagName,
+                releaseName = entry.title.ifBlank { entry.tagName },
+                publishedAt = entry.updatedAt,
+                currentVersionName = currentVersionName
+            )
+            if (resolved != null) {
+                result.add(resolved)
+            }
+        }
+        return result.sortedWith { a, b -> compareVersions(b.versionName, a.versionName) }
+    }
+
+    private fun resolveWebReleaseForTag(
+        repoSlug: String,
+        tagName: String,
+        releaseName: String,
+        publishedAt: String,
+        currentVersionName: String
+    ): AppReleaseInfo? {
+        val expandedUrl = "https://github.com/$repoSlug/releases/expanded_assets/$tagName"
+        val req = buildWebGetRequest(expandedUrl, currentVersionName)
+        runCatching {
+            httpClient.newCall(req).execute().use { response ->
+                if (response.isSuccessful) {
+                    val html = response.body?.string().orEmpty()
+                    val parsedAsset = parseExpandedAssetsApk(html, repoSlug, tagName)
+                    if (parsedAsset != null) {
+                        return AppReleaseInfo(
+                            tagName = tagName,
+                            versionName = stripVersionPrefix(tagName),
+                            releaseName = releaseName,
+                            releaseNotes = "",
+                            apkName = parsedAsset.apkName,
+                            apkDownloadUrl = parsedAsset.apkDownloadUrl,
+                            apkSizeBytes = parsedAsset.estimatedSizeBytes,
+                            publishedAt = publishedAt
+                        )
                     }
-                    if (listHadAnyRelease) {
-                        return RepoProbe(ProbeOutcome.NO_APK_IN_RELEASES, repoSlug)
-                    }
-                }
-                response.code == 403 || response.code == 429 -> {
-                    return RepoProbe(
-                        ProbeOutcome.HTTP_ERROR,
-                        repoSlug,
-                        errorMessage = formatRateLimitOrHttpError(response.code, response.header("X-RateLimit-Remaining"))
-                    )
-                }
-                response.code != 404 -> {
-                    return RepoProbe(
-                        ProbeOutcome.HTTP_ERROR,
-                        repoSlug,
-                        errorMessage = "Update server HTTP ${response.code}"
-                    )
                 }
             }
         }
 
-        // 3. Distinguish "repo does not exist / is private" (404) from "repo is public but has 0 releases" (200)
-        val repoUrl = "https://api.github.com/repos/$repoSlug"
-        val repoReq = buildGithubGetRequest(repoUrl, currentVersionName)
-        httpClient.newCall(repoReq).execute().use { response ->
-            return when {
-                response.isSuccessful -> RepoProbe(ProbeOutcome.EMPTY_RELEASES, repoSlug)
-                response.code == 404 -> RepoProbe(ProbeOutcome.REPO_NOT_FOUND, repoSlug)
-                response.code == 403 || response.code == 429 -> RepoProbe(
-                    ProbeOutcome.HTTP_ERROR,
-                    repoSlug,
-                    errorMessage = formatRateLimitOrHttpError(response.code, response.header("X-RateLimit-Remaining"))
-                )
-                else -> RepoProbe(
-                    ProbeOutcome.HTTP_ERROR,
-                    repoSlug,
-                    errorMessage = "Update server HTTP ${response.code}"
-                )
+        // Direct fallback check on standard CI artifact filename app-debug.apk
+        val defaultApkUrl = "https://github.com/$repoSlug/releases/download/$tagName/app-debug.apk"
+        val headReq = Request.Builder()
+            .url(defaultApkUrl)
+            .header("User-Agent", "AegisGuard-Android/$currentVersionName")
+            .head()
+            .build()
+        return runCatching {
+            httpClient.newCall(headReq).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val size = resp.header("Content-Length")?.toLongOrNull()
+                        ?: resp.body?.contentLength()?.takeIf { it > 0L }
+                        ?: 0L
+                    AppReleaseInfo(
+                        tagName = tagName,
+                        versionName = stripVersionPrefix(tagName),
+                        releaseName = releaseName,
+                        releaseNotes = "",
+                        apkName = "app-debug.apk",
+                        apkDownloadUrl = defaultApkUrl,
+                        apkSizeBytes = size,
+                        publishedAt = publishedAt
+                    )
+                } else {
+                    null
+                }
             }
-        }
+        }.getOrNull()
     }
 
     private fun buildGithubGetRequest(url: String, currentVersionName: String): Request {
@@ -197,6 +471,14 @@ class AppUpdateManager(private val context: Context) {
             .url(url)
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("User-Agent", "AegisGuard-Android/$currentVersionName")
+            .get()
+            .build()
+    }
+
+    private fun buildWebGetRequest(url: String, currentVersionName: String): Request {
+        return Request.Builder()
+            .url(url)
             .header("User-Agent", "AegisGuard-Android/$currentVersionName")
             .get()
             .build()
@@ -214,9 +496,45 @@ class AppUpdateManager(private val context: Context) {
         release: AppReleaseInfo,
         onProgress: (Int) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
-        try {
+        downloadApkToCacheFile(
+            release = release,
+            fileNameOverride = null,
+            onProgress = onProgress
+        )
+    }
+
+    suspend fun downloadRollbackApk(
+        release: AppReleaseInfo,
+        onProgress: (Int) -> Unit
+    ): Result<RollbackDownloadResult> = withContext(Dispatchers.IO) {
+        val versionedName = buildVersionedApkName(release)
+        val cacheResult = downloadApkToCacheFile(
+            release = release,
+            fileNameOverride = versionedName,
+            onProgress = onProgress
+        )
+        cacheResult.map { cacheFile ->
+            val savedPublic = copyApkToPublicDownloads(cacheFile, versionedName)
+            RollbackDownloadResult(
+                cacheApkFile = cacheFile,
+                savedDisplayPath = if (savedPublic) {
+                    "Downloads/AegisGuard/$versionedName"
+                } else {
+                    cacheFile.absolutePath
+                },
+                savedToPublicDownloads = savedPublic
+            )
+        }
+    }
+
+    private fun downloadApkToCacheFile(
+        release: AppReleaseInfo,
+        fileNameOverride: String?,
+        onProgress: (Int) -> Unit
+    ): Result<File> {
+        return try {
             if (!release.apkDownloadUrl.startsWith("https://")) {
-                return@withContext Result.failure(IllegalArgumentException("Insecure APK URL"))
+                return Result.failure(IllegalArgumentException("Insecure APK URL"))
             }
 
             val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
@@ -227,7 +545,7 @@ class AppUpdateManager(private val context: Context) {
                 }
             }
 
-            val safeName = sanitizeApkFileName(release.apkName)
+            val safeName = sanitizeApkFileName(fileNameOverride ?: release.apkName)
             val tempFile = File(updatesDir, "$safeName.tmp")
             val finalFile = File(updatesDir, safeName)
 
@@ -240,10 +558,10 @@ class AppUpdateManager(private val context: Context) {
 
             httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    return@withContext Result.failure(IllegalStateException("Download HTTP ${response.code}"))
+                    return Result.failure(IllegalStateException("Download HTTP ${response.code}"))
                 }
                 val body = response.body
-                    ?: return@withContext Result.failure(IllegalStateException("Empty APK stream"))
+                    ?: return Result.failure(IllegalStateException("Empty APK stream"))
 
                 val totalBytes = body.contentLength().takeIf { it > 0L } ?: release.apkSizeBytes
                 var downloadedBytes = 0L
@@ -271,7 +589,7 @@ class AppUpdateManager(private val context: Context) {
             }
 
             if (!tempFile.exists() || tempFile.length() == 0L) {
-                return@withContext Result.failure(IllegalStateException("Downloaded APK file is empty"))
+                return Result.failure(IllegalStateException("Downloaded APK file is empty"))
             }
             if (finalFile.exists()) {
                 finalFile.delete()
@@ -286,6 +604,48 @@ class AppUpdateManager(private val context: Context) {
             throw ce
         } catch (t: Throwable) {
             Result.failure(t)
+        }
+    }
+
+    private fun copyApkToPublicDownloads(sourceFile: File, displayName: String): Boolean {
+        if (!sourceFile.exists() || sourceFile.length() == 0L) return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                val resolver = context.contentResolver
+                val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/AegisGuard"
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+                    put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive")
+                    put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri: Uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return@runCatching false
+                try {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        sourceFile.inputStream().use { input ->
+                            input.copyTo(out)
+                        }
+                    } ?: error("Cannot open Downloads stream")
+                    val doneValues = ContentValues().apply {
+                        put(MediaStore.Downloads.IS_PENDING, 0)
+                    }
+                    resolver.update(uri, doneValues, null, null)
+                    true
+                } catch (t: Throwable) {
+                    runCatching { resolver.delete(uri, null, null) }
+                    throw t
+                }
+            }.getOrDefault(false)
+        } else {
+            runCatching {
+                @Suppress("DEPRECATION")
+                val downloadsRoot = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                val targetDir = File(downloadsRoot, "AegisGuard").apply { mkdirs() }
+                val dest = File(targetDir, displayName)
+                sourceFile.copyTo(dest, overwrite = true)
+                dest.exists() && dest.length() > 0L
+            }.getOrDefault(false)
         }
     }
 
@@ -318,12 +678,30 @@ class AppUpdateManager(private val context: Context) {
 
     data class ParsedReleaseList(
         val bestRelease: AppReleaseInfo?,
-        val hadNonDraftRelease: Boolean
+        val hadNonDraftRelease: Boolean,
+        val releases: List<AppReleaseInfo> = emptyList()
+    )
+
+    data class AtomReleaseEntry(
+        val tagName: String,
+        val title: String,
+        val updatedAt: String
+    )
+
+    data class ExpandedAssetMatch(
+        val apkName: String,
+        val apkDownloadUrl: String,
+        val estimatedSizeBytes: Long
     )
 
     companion object {
         const val DEFAULT_UPDATE_REPO = "phucluong132-blip/b-o-m-t"
         private val REPO_REGEX = Regex("^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
+        private val ATOM_ENTRY_REGEX = Regex("<entry\\b[^>]*>(.*?)</entry>", RegexOption.DOT_MATCHES_ALL)
+        private val ATOM_TAG_LINK_REGEX = Regex("/releases/tag/([^\"'<>\\s]+)")
+        private val ATOM_TITLE_REGEX = Regex("<title[^>]*>(.*?)</title>", RegexOption.DOT_MATCHES_ALL)
+        private val ATOM_UPDATED_REGEX = Regex("<updated[^>]*>(.*?)</updated>", RegexOption.DOT_MATCHES_ALL)
+        private val SIZE_TEXT_REGEX = Regex("(\\d+(?:\\.\\d+)?)\\s*(MB|KB|GB|B)\\b", RegexOption.IGNORE_CASE)
 
         fun normalizeRepoSlug(rawInput: String): String? {
             val cleaned = rawInput.trim()
@@ -333,6 +711,23 @@ class AppUpdateManager(private val context: Context) {
                 .trim('/')
                 .removeSuffix(".git")
             return cleaned.takeIf { REPO_REGEX.matches(it) }
+        }
+
+        fun sanitizeErrorReason(rawMessage: String, repoSlug: String = DEFAULT_UPDATE_REPO): String {
+            var sanitized = rawMessage.trim()
+            if (repoSlug.isNotBlank()) {
+                sanitized = sanitized.replace(repoSlug, "official-channel", ignoreCase = true)
+            }
+            sanitized = sanitized
+                .replace(Regex("https?://[^\\s]+"), "update-server")
+                .ifBlank { "Update server connection error" }
+            return sanitized
+        }
+
+        fun buildVersionedApkName(release: AppReleaseInfo): String {
+            val cleanTag = release.tagName.trim().ifBlank { "v${release.versionName}" }
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            return sanitizeApkFileName("AegisGuard-$cleanTag.apk")
         }
 
         fun parseReleaseJson(jsonText: String): AppReleaseInfo? {
@@ -351,10 +746,67 @@ class AppUpdateManager(private val context: Context) {
                 hadNonDraft = true
                 parseReleaseMap(map)?.let { validReleases.add(it) }
             }
-            val best = validReleases.maxWithOrNull { a, b ->
-                compareVersions(a.versionName, b.versionName)
+            val sorted = validReleases.sortedWith { a, b ->
+                compareVersions(b.versionName, a.versionName)
             }
-            return ParsedReleaseList(bestRelease = best, hadNonDraftRelease = hadNonDraft)
+            return ParsedReleaseList(
+                bestRelease = sorted.firstOrNull(),
+                hadNonDraftRelease = hadNonDraft,
+                releases = sorted
+            )
+        }
+
+        fun parseReleasesAtomEntries(xmlText: String): List<AtomReleaseEntry> {
+            val matches = ATOM_ENTRY_REGEX.findAll(xmlText)
+            val entries = mutableListOf<AtomReleaseEntry>()
+            for (m in matches) {
+                val block = m.groupValues.getOrElse(1) { "" }
+                val tag = ATOM_TAG_LINK_REGEX.find(block)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+                if (tag.isBlank()) continue
+                val title = ATOM_TITLE_REGEX.find(block)?.groupValues?.getOrNull(1)
+                    ?.replace(Regex("<[^>]+>"), "")
+                    ?.trim()
+                    .orEmpty()
+                val updated = ATOM_UPDATED_REGEX.find(block)?.groupValues?.getOrNull(1)
+                    ?.trim()
+                    .orEmpty()
+                entries.add(AtomReleaseEntry(tagName = tag, title = title, updatedAt = updated))
+            }
+            return entries
+        }
+
+        fun parseExpandedAssetsApk(
+            html: String,
+            repoSlug: String,
+            tagName: String
+        ): ExpandedAssetMatch? {
+            val escapedSlug = Regex.escape(repoSlug)
+            val escapedTag = Regex.escape(tagName)
+            val hrefRegex = Regex("href=\"(/$escapedSlug/releases/download/$escapedTag/([^\"]+\\.apk))\"", RegexOption.IGNORE_CASE)
+            val hrefMatch = hrefRegex.find(html) ?: return null
+            val relPath = hrefMatch.groupValues[1]
+            val apkName = hrefMatch.groupValues[2].substringAfterLast('/')
+            val tailWindow = html.substring(
+                hrefMatch.range.first,
+                minOf(html.length, hrefMatch.range.last + 2500)
+            )
+            val sizeMatch = SIZE_TEXT_REGEX.find(tailWindow)
+            val estimatedBytes = if (sizeMatch != null) {
+                val value = sizeMatch.groupValues[1].toDoubleOrNull() ?: 0.0
+                when (sizeMatch.groupValues[2].uppercase(Locale.US)) {
+                    "GB" -> (value * 1024.0 * 1024.0 * 1024.0).toLong()
+                    "MB" -> (value * 1024.0 * 1024.0).toLong()
+                    "KB" -> (value * 1024.0).toLong()
+                    else -> value.toLong()
+                }
+            } else {
+                0L
+            }
+            return ExpandedAssetMatch(
+                apkName = apkName,
+                apkDownloadUrl = "https://github.com$relPath",
+                estimatedSizeBytes = estimatedBytes
+            )
         }
 
         private fun parseReleaseMap(root: Map<*, *>): AppReleaseInfo? {
@@ -365,6 +817,9 @@ class AppUpdateManager(private val context: Context) {
 
             val releaseName = (root["name"] as? String).orEmpty().ifBlank { tagName }
             val releaseNotes = (root["body"] as? String).orEmpty().trim()
+            val publishedAt = (root["published_at"] as? String)
+                ?: (root["created_at"] as? String)
+                ?: ""
 
             val assets = root["assets"] as? List<*> ?: return null
             var apkName = ""
@@ -393,7 +848,8 @@ class AppUpdateManager(private val context: Context) {
                 releaseNotes = releaseNotes,
                 apkName = apkName,
                 apkDownloadUrl = apkUrl,
-                apkSizeBytes = apkSize
+                apkSizeBytes = apkSize,
+                publishedAt = publishedAt
             )
         }
 
@@ -553,9 +1009,12 @@ private object MinimalJsonParser {
                             'r' -> sb.append('\r')
                             't' -> sb.append('\t')
                             'u' -> {
-                                val hex = text.substring(pos, pos + 4)
-                                pos += 4
-                                sb.append(hex.toInt(16).toChar())
+                                if (pos + 4 <= text.length) {
+                                    val hex = text.substring(pos, pos + 4)
+                                    pos += 4
+                                    val code = hex.toIntOrNull(16)
+                                    if (code != null) sb.append(code.toChar())
+                                }
                             }
                             else -> sb.append(esc)
                         }

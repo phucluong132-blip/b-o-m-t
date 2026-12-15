@@ -131,4 +131,124 @@ class AppUpdateManagerTest {
         assertEquals("v1.0.18", best.tagName)
         assertEquals("1.0.18", best.versionName)
     }
+
+    @Test
+    fun parseReleasesListJson_sortsAllPublishedReleasesNewestToOldestForRollback() {
+        val listJson = """
+            [
+              {
+                "tag_name": "v1.0.8",
+                "published_at": "2026-12-15T11:30:02Z",
+                "draft": false,
+                "assets": [
+                  {
+                    "name": "app-debug.apk",
+                    "browser_download_url": "https://github.com/phucluong132-blip/b-o-m-t/releases/download/v1.0.8/app-debug.apk",
+                    "size": 95000000
+                  }
+                ]
+              },
+              {
+                "tag_name": "v1.0.10",
+                "published_at": "2026-12-15T12:16:49Z",
+                "draft": false,
+                "assets": [
+                  {
+                    "name": "app-debug.apk",
+                    "browser_download_url": "https://github.com/phucluong132-blip/b-o-m-t/releases/download/v1.0.10/app-debug.apk",
+                    "size": 95937886
+                  }
+                ]
+              },
+              {
+                "tag_name": "v1.0.9",
+                "published_at": "2026-12-15T11:59:01Z",
+                "draft": false,
+                "assets": [
+                  {
+                    "name": "app-debug.apk",
+                    "browser_download_url": "https://github.com/phucluong132-blip/b-o-m-t/releases/download/v1.0.9/app-debug.apk",
+                    "size": 95500000
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        val parsed = AppUpdateManager.parseReleasesListJson(listJson)
+        assertEquals(listOf("v1.0.10", "v1.0.9", "v1.0.8"), parsed.releases.map { it.tagName })
+        assertEquals("2026-12-15T11:30:02Z", parsed.releases.last().publishedAt)
+        assertTrue(AppUpdateManager.isNewerVersion("v1.0.10", "1.0.8"))
+        assertTrue(AppUpdateManager.compareVersions("1.0.7", "1.0.8") < 0)
+    }
+
+    @Test
+    fun parseReleasesAtomEntriesAndExpandedAssets_parsesFallbackWithoutApi() {
+        val atom = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry>
+                <updated>2026-12-15T12:16:49Z</updated>
+                <link rel="alternate" type="text/html" href="https://github.com/phucluong132-blip/b-o-m-t/releases/tag/v1.0.10"/>
+                <title>AegisGuard v1.0.10</title>
+              </entry>
+              <entry>
+                <updated>2026-12-15T11:30:02Z</updated>
+                <link rel="alternate" type="text/html" href="https://github.com/phucluong132-blip/b-o-m-t/releases/tag/v1.0.8"/>
+                <title>AegisGuard v1.0.8</title>
+              </entry>
+            </feed>
+        """.trimIndent()
+
+        val entries = AppUpdateManager.parseReleasesAtomEntries(atom)
+        assertEquals(2, entries.size)
+        assertEquals("v1.0.10", entries[0].tagName)
+        assertEquals("AegisGuard v1.0.10", entries[0].title)
+        assertEquals("v1.0.8", entries[1].tagName)
+
+        val expandedHtml = """
+            <li>
+              <a href="/phucluong132-blip/b-o-m-t/releases/download/v1.0.10/app-debug.apk" rel="nofollow">app-debug.apk</a>
+              <span>91.5 MB</span>
+            </li>
+        """.trimIndent()
+        val match = AppUpdateManager.parseExpandedAssetsApk(
+            html = expandedHtml,
+            repoSlug = "phucluong132-blip/b-o-m-t",
+            tagName = "v1.0.10"
+        )
+        assertNotNull(match)
+        assertEquals("app-debug.apk", match!!.apkName)
+        assertEquals(
+            "https://github.com/phucluong132-blip/b-o-m-t/releases/download/v1.0.10/app-debug.apk",
+            match.apkDownloadUrl
+        )
+        assertTrue(match.estimatedSizeBytes > 90L * 1024L * 1024L)
+    }
+
+    @Test
+    fun sanitizeErrorReason_hidesRepositorySlugAndUrls_andBuildsVersionedApkName() {
+        val raw = "Failed to connect to https://api.github.com/repos/phucluong132-blip/b-o-m-t/releases"
+        val sanitized = AppUpdateManager.sanitizeErrorReason(raw)
+        assertFalse(sanitized.contains("phucluong132-blip", ignoreCase = true))
+        assertFalse(sanitized.contains("b-o-m-t", ignoreCase = true))
+        assertFalse(sanitized.contains("https://"))
+
+        val release = AppUpdateManager.parseReleaseJson(
+            """
+            {
+              "tag_name": "v1.0.8",
+              "draft": false,
+              "assets": [
+                {
+                  "name": "app-debug.apk",
+                  "browser_download_url": "https://github.com/phucluong132-blip/b-o-m-t/releases/download/v1.0.8/app-debug.apk",
+                  "size": 100
+                }
+              ]
+            }
+            """.trimIndent()
+        )!!
+        assertEquals("AegisGuard-v1.0.8.apk", AppUpdateManager.buildVersionedApkName(release))
+    }
 }

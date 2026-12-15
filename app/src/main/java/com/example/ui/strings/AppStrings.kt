@@ -237,7 +237,26 @@ data class AppStrings(
     val gamePickerSearchHint: String,
     val gameTagBadge: String,
     val gameNoLaunchableError: String,
-    val gameAppsOverrideBannerFormat: String
+    val gameAppsOverrideBannerFormat: String,
+    val rollbackOpenButton: String,
+    val rollbackDialogTitle: String,
+    val rollbackDialogSubtitle: String,
+    val rollbackLoadingHistory: String,
+    val rollbackEmptyHistory: String,
+    val rollbackInstalledBadge: String,
+    val rollbackNewerBadge: String,
+    val rollbackOlderBadge: String,
+    val rollbackDownloadVersionButton: String,
+    val rollbackDownloadingFormat: String,
+    val rollbackReadyTitleFormat: String,
+    val rollbackSavedLocationFormat: String,
+    val rollbackAndroidNotice: String,
+    val rollbackUninstallCurrentButton: String,
+    val rollbackOpenDownloadsButton: String,
+    val rollbackTryDirectInstallButton: String,
+    val rollbackBackToListButton: String,
+    val rollbackRetryButton: String,
+    val closeAction: String
 )
 
 val ViStrings = AppStrings(
@@ -474,7 +493,26 @@ val ViStrings = AppStrings(
     gamePickerSearchHint = "Tìm tên game hoặc ứng dụng...",
     gameTagBadge = "GAME",
     gameNoLaunchableError = "Không thể mở tự động ứng dụng này trên thiết bị.",
-    gameAppsOverrideBannerFormat = "Chế độ Tăng tốc Game đang bật cho %s: tạm thời chỉ cho phép Game & Play Services đi qua mạng."
+    gameAppsOverrideBannerFormat = "Chế độ Tăng tốc Game đang bật cho %s: tạm thời chỉ cho phép Game & Play Services đi qua mạng.",
+    rollbackOpenButton = "Lùi phiên bản / Cài lại bản cũ",
+    rollbackDialogTitle = "Lùi phiên bản / Cài lại bản cũ",
+    rollbackDialogSubtitle = "Chọn phiên bản trước đó từ kênh chính thức để tải về và cài lại.",
+    rollbackLoadingHistory = "Đang tải danh sách các phiên bản đã phát hành...",
+    rollbackEmptyHistory = "Chưa tìm thấy danh sách phiên bản cũ khả dụng.",
+    rollbackInstalledBadge = "ĐANG CÀI",
+    rollbackNewerBadge = "MỚI HƠN",
+    rollbackOlderBadge = "BẢN CŨ",
+    rollbackDownloadVersionButton = "Tải bản này",
+    rollbackDownloadingFormat = "Đang tải %s về Tải xuống... %d%%",
+    rollbackReadyTitleFormat = "Đã sẵn sàng cài lại %s",
+    rollbackSavedLocationFormat = "Đã lưu tệp APK an toàn tại: %s",
+    rollbackAndroidNotice = "Lưu ý của Android: Không thể cài đè trực tiếp bản cũ lên bản mới hơn. Hãy bấm \"Gỡ bản hiện tại\", sau đó mở mục Tải xuống (Downloads/AegisGuard) và chạm vào tệp APK vừa lưu để cài lại.",
+    rollbackUninstallCurrentButton = "Gỡ bản hiện tại",
+    rollbackOpenDownloadsButton = "Mở thư mục Tải xuống",
+    rollbackTryDirectInstallButton = "Thử cài trực tiếp",
+    rollbackBackToListButton = "Chọn bản khác",
+    rollbackRetryButton = "Thử lại",
+    closeAction = "Đóng"
 )
 
 val EnStrings = AppStrings(
@@ -711,7 +749,26 @@ val EnStrings = AppStrings(
     gamePickerSearchHint = "Search game or app name...",
     gameTagBadge = "GAME",
     gameNoLaunchableError = "Unable to launch this application automatically.",
-    gameAppsOverrideBannerFormat = "Game Booster is active for %s: temporarily allowing only the game & Play Services."
+    gameAppsOverrideBannerFormat = "Game Booster is active for %s: temporarily allowing only the game & Play Services.",
+    rollbackOpenButton = "Rollback / Reinstall Older Version",
+    rollbackDialogTitle = "Rollback / Reinstall Version",
+    rollbackDialogSubtitle = "Pick an earlier official release to download and reinstall.",
+    rollbackLoadingHistory = "Loading published version history...",
+    rollbackEmptyHistory = "No previous releases are available right now.",
+    rollbackInstalledBadge = "CURRENT",
+    rollbackNewerBadge = "NEWER",
+    rollbackOlderBadge = "OLDER",
+    rollbackDownloadVersionButton = "Download",
+    rollbackDownloadingFormat = "Downloading %s to Downloads... %d%%",
+    rollbackReadyTitleFormat = "Ready to reinstall %s",
+    rollbackSavedLocationFormat = "APK safely saved to: %s",
+    rollbackAndroidNotice = "Android note: Android blocks overwriting a newer version with an older one directly. Tap \"Uninstall Current App\", then open your Downloads/AegisGuard folder and tap the saved APK to install it.",
+    rollbackUninstallCurrentButton = "Uninstall Current App",
+    rollbackOpenDownloadsButton = "Open Downloads Folder",
+    rollbackTryDirectInstallButton = "Try Direct Install",
+    rollbackBackToListButton = "Choose Another Version",
+    rollbackRetryButton = "Retry",
+    closeAction = "Close"
 )
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

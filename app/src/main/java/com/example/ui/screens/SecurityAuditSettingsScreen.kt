@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NetworkCheck
@@ -95,6 +96,7 @@ fun SecurityAuditSettingsScreen(
     onCheckForUpdates: () -> Unit,
     onDownloadAndInstallUpdate: (AppReleaseInfo) -> Unit,
     onInstallDownloadedApk: (String) -> Unit,
+    onOpenRollbackPicker: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -408,7 +410,8 @@ fun SecurityAuditSettingsScreen(
                     updateStatus = appUpdateStatus,
                     onCheckForUpdates = onCheckForUpdates,
                     onUpdateNow = onDownloadAndInstallUpdate,
-                    onInstallNow = onInstallDownloadedApk
+                    onInstallNow = onInstallDownloadedApk,
+                    onOpenRollbackPicker = onOpenRollbackPicker
                 )
             }
 
@@ -652,7 +655,8 @@ private fun AppUpdateSectionCard(
     updateStatus: AppUpdateStatus,
     onCheckForUpdates: () -> Unit,
     onUpdateNow: (AppReleaseInfo) -> Unit,
-    onInstallNow: (String) -> Unit
+    onInstallNow: (String) -> Unit,
+    onOpenRollbackPicker: () -> Unit
 ) {
     val strings = LocalAppStrings.current
     val isChecking = updateStatus is AppUpdateStatus.Checking
@@ -968,6 +972,30 @@ private fun AppUpdateSectionCard(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(strings.appUpdateCheckButton)
+            }
+
+            OutlinedButton(
+                onClick = onOpenRollbackPicker,
+                enabled = !isChecking && !isDownloading,
+                border = BorderStroke(1.dp, CyberAmber.copy(alpha = 0.5f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("rollback_version_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.History,
+                    contentDescription = strings.rollbackOpenButton,
+                    tint = CyberAmber,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = strings.rollbackOpenButton,
+                    color = CyberAmber,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

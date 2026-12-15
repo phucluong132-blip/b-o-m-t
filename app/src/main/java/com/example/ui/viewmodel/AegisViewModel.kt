@@ -25,6 +25,8 @@ import com.example.update.AppReleaseInfo
 import com.example.update.AppUpdateManager
 import com.example.update.AppUpdateStatus
 import com.example.update.ReleaseCheckResult
+import com.example.update.ReleaseHistoryResult
+import com.example.update.RollbackStatus
 import com.example.vpn.AegisVpnService
 import com.example.vpn.AppAttributionHelper
 import com.example.vpn.DomainFilterEngine
@@ -206,6 +208,9 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     private val _appUpdateStatus = MutableStateFlow<AppUpdateStatus>(AppUpdateStatus.Idle)
     val appUpdateStatus: StateFlow<AppUpdateStatus> = _appUpdateStatus.asStateFlow()
 
+    private val _rollbackStatus = MutableStateFlow<RollbackStatus>(RollbackStatus.Hidden)
+    val rollbackStatus: StateFlow<RollbackStatus> = _rollbackStatus.asStateFlow()
+
     private val _pendingInstallApk = MutableStateFlow<File?>(null)
     val pendingInstallApk: StateFlow<File?> = _pendingInstallApk.asStateFlow()
 
@@ -220,6 +225,8 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     private val vpnControlMutex = app.vpnControlMutex
     private val updateMutex = Mutex()
+    private var rollbackJob: Job? = null
+    private var cachedRollbackReleases: List<AppReleaseInfo> = emptyList()
     private var ipRefreshJob: Job? = null
 
     private val isAnyRemoteTunnelRunning: Boolean
@@ -1342,7 +1349,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                     _appUpdateStatus.value = if (isAutoCheck) {
                         AppUpdateStatus.Idle
                     } else {
-                        AppUpdateStatus.Error(result.reason)
+                        AppUpdateStatus.Error(formatUpdateErrorReason(result.reason, isVi))
                     }
                 }
             }
@@ -1353,6 +1360,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             updateMutex.withLock {
                 if (_appUpdateStatus.value is AppUpdateStatus.Downloading) return@withLock
+                val isVi = preferences.value.language == AppLanguage.VI
                 _appUpdateStatus.value = AppUpdateStatus.Downloading(release, 0)
                 val downloadResult = updateManager.downloadApk(release) { pct ->
                     _appUpdateStatus.value = AppUpdateStatus.Downloading(release, pct)
@@ -1363,13 +1371,89 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                         _pendingInstallApk.value = apkFile
                     },
                     onFailure = { error ->
+                        val raw = error.localizedMessage ?: error.message ?: "APK download failed"
                         _appUpdateStatus.value = AppUpdateStatus.Error(
-                            error.localizedMessage ?: error.message ?: "APK download failed"
+                            formatUpdateErrorReason(
+                                AppUpdateManager.sanitizeErrorReason(raw),
+                                isVi
+                            )
                         )
                     }
                 )
             }
         }
+    }
+
+    fun openRollbackVersionPicker() {
+        rollbackJob?.cancel()
+        rollbackJob = viewModelScope.launch {
+            _rollbackStatus.value = RollbackStatus.LoadingHistory
+            val isVi = preferences.value.language == AppLanguage.VI
+            when (
+                val history = updateManager.fetchReleaseHistory(
+                    repoInput = AppUpdateManager.DEFAULT_UPDATE_REPO,
+                    currentVersionName = BuildConfig.VERSION_NAME
+                )
+            ) {
+                is ReleaseHistoryResult.Success -> {
+                    cachedRollbackReleases = history.releases
+                    _rollbackStatus.value = RollbackStatus.SelectingVersion(history.releases)
+                }
+                is ReleaseHistoryResult.Failure -> {
+                    _rollbackStatus.value = RollbackStatus.Error(
+                        message = formatUpdateErrorReason(history.reason, isVi),
+                        releases = cachedRollbackReleases
+                    )
+                }
+            }
+        }
+    }
+
+    fun downloadRollbackRelease(release: AppReleaseInfo) {
+        rollbackJob?.cancel()
+        rollbackJob = viewModelScope.launch {
+            val isVi = preferences.value.language == AppLanguage.VI
+            val list = cachedRollbackReleases
+            _rollbackStatus.value = RollbackStatus.Downloading(release, list, 0)
+            val result = updateManager.downloadRollbackApk(release) { pct ->
+                _rollbackStatus.value = RollbackStatus.Downloading(release, list, pct)
+            }
+            result.fold(
+                onSuccess = { dl ->
+                    _rollbackStatus.value = RollbackStatus.ReadyToReinstall(
+                        release = release,
+                        releases = list,
+                        cachedApkPath = dl.cacheApkFile.absolutePath,
+                        savedDisplayPath = dl.savedDisplayPath,
+                        savedToPublicDownloads = dl.savedToPublicDownloads
+                    )
+                },
+                onFailure = { err ->
+                    val raw = err.localizedMessage ?: err.message ?: "Download failed"
+                    _rollbackStatus.value = RollbackStatus.Error(
+                        message = formatUpdateErrorReason(
+                            AppUpdateManager.sanitizeErrorReason(raw),
+                            isVi
+                        ),
+                        releases = list
+                    )
+                }
+            )
+        }
+    }
+
+    fun backToRollbackVersionList() {
+        rollbackJob?.cancel()
+        _rollbackStatus.value = if (cachedRollbackReleases.isNotEmpty()) {
+            RollbackStatus.SelectingVersion(cachedRollbackReleases)
+        } else {
+            RollbackStatus.Hidden
+        }
+    }
+
+    fun dismissRollbackDialog() {
+        rollbackJob?.cancel()
+        _rollbackStatus.value = RollbackStatus.Hidden
     }
 
     fun requestInstallCachedApk(filePath: String) {
@@ -1387,6 +1471,21 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     fun consumePendingInstallApk() {
         _pendingInstallApk.value = null
+    }
+
+    private fun formatUpdateErrorReason(rawReason: String, isVi: Boolean): String {
+        val clean = AppUpdateManager.sanitizeErrorReason(rawReason)
+        if (!isVi) return clean
+        val lower = clean.lowercase()
+        return when {
+            lower.contains("rate limit") || lower.contains("403") || lower.contains("429") ->
+                "Máy chủ cập nhật đang quá tải tạm thời. Vui lòng thử lại sau ít phút."
+            lower.contains("unable to resolve host") || lower.contains("unknownhost") || lower.contains("failed to connect") ->
+                "Không thể kết nối máy chủ cập nhật. Kiểm tra Wi-Fi/4G rồi thử lại."
+            lower.contains("timeout") || lower.contains("timed out") ->
+                "Kết nối máy chủ cập nhật bị quá thời gian. Vui lòng thử lại."
+            else -> "Lỗi kiểm tra/tải cập nhật: $clean"
+        }
     }
 
     private fun notifyServiceReloadRules() {
