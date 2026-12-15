@@ -49,38 +49,36 @@ class VpnEngineUnitTest {
     }
 
     @Test
-    fun wireGuardProtonConf_parsesInAppAndOfficialWireGuardConfigParser() {
-        val protonConf = """
+    fun wireGuardSampleConf_parsesInAppAndOfficialWireGuardConfigParser() {
+        val sampleCaConf = """
             [Interface]
-            # Bouncing = 1
-            # NAT-PMP (Cổng chuyển tiếp) = off
             # VPN Accelerator = on
-            PrivateKey = EKdPVahuL1VGrVZ9v9UsP9pBtO0w2r79ds5VdXxavnc=
-            Address = 10.2.0.2/32, 2a07:b944::2:2/128
-            DNS = 10.2.0.1, 2a07:b944::2:1
+            PrivateKey = cHJpdmF0ZWtleXNhbXBsZTEyMzQ1Njc4OTAxMjM0NTY=
+            Address = 10.2.0.2/32, fd00:2::2/128
+            DNS = 10.2.0.1, fd00:2::1
 
             [Peer]
-            # CA-FREE#34
-            PublicKey = iKGECV5NZgXQ8mDSvupfeStGXBHDiO8VOOLs5U7KpGc=
+            # CA-NODE#01
+            PublicKey = cHVibGlja2V5c2FtcGxlMTIzNDU2Nzg5MDEyMzQ1Njc=
             AllowedIPs = 0.0.0.0/0, ::/0
-            Endpoint = 195.242.214.210:51820
+            Endpoint = 198.51.100.10:51820
 
-            # Uncomment the following line (delete the # symbol) to connect to Proton VPN using IPv6.
-            # Endpoint = [2a0d:5600:19:42::10]:51820
+            # Commented optional IPv6 endpoint
+            # Endpoint = [2001:db8:19:42::10]:51820
             PersistentKeepalive = 25
         """.trimIndent()
 
-        val parsed = WireGuardConfigParser.parse(protonConf, "WireGuard")
+        val parsed = WireGuardConfigParser.parse(sampleCaConf, "WireGuard")
         assertTrue(parsed.isSuccess)
         val cfg = parsed.getOrThrow()
-        assertEquals("195.242.214.210", cfg.host)
+        assertEquals("198.51.100.10", cfg.host)
         assertEquals(51820, cfg.port)
         assertEquals("10.2.0.2", cfg.virtualIpv4)
         assertEquals("10.2.0.1", cfg.dnsServer)
-        assertEquals("CA-FREE#34", cfg.peerComment)
+        assertEquals("CA-NODE#01", cfg.peerComment)
 
         val profile = WireGuardConfigParser.toServerProfile(cfg, "WireGuard")
-        assertEquals("CA-FREE#34", profile.name)
+        assertEquals("CA-NODE#01", profile.name)
         assertEquals("CA", profile.countryCode)
 
         val routed = com.example.vpn.WireGuardTunnelManager.buildRoutedConfigText(
@@ -96,25 +94,25 @@ class VpnEngineUnitTest {
             java.io.ByteArrayInputStream(routed.toByteArray(Charsets.UTF_8))
         )
         assertEquals(1, officialConfig.peers.size)
-        assertEquals("195.242.214.210:51820", officialConfig.peers[0].endpoint.get().toString())
+        assertEquals("198.51.100.10:51820", officialConfig.peers[0].endpoint.get().toString())
 
         val usConf = """
             [Interface]
-            PrivateKey = KHGMoWiWp+i+PywvYNFWngtOmyl1ZrZBpA+mEOSp82A=
-            Address = 10.2.0.2/32, 2a07:b944::2:2/128
-            DNS = 10.2.0.1, 2a07:b944::2:1
+            PrivateKey = c2FtcGxla2V5dHdvMTIzNDU2Nzg5MDEyMzQ1Njc4OTA=
+            Address = 10.2.0.2/32, fd00:2::2/128
+            DNS = 10.2.0.1, fd00:2::1
 
             [Peer]
-            # US-FREE#1
-            PublicKey = gucaLaM/mgJQbHVvnZNtW+1L4Mi7E2mtTMrhS0K4miU=
+            # US-NODE#01
+            PublicKey = c2FtcGxlcHViS2V5VHdvMTIzNDU2Nzg5MDEyMzQ1Njc=
             AllowedIPs = 0.0.0.0/0, ::/0
-            Endpoint = 146.70.230.146:51820
+            Endpoint = 203.0.113.10:51820
             PersistentKeepalive = 25
         """.trimIndent()
-        val usParsed = WireGuardConfigParser.parse(usConf, "US-FREE#1 (Proton VPN)").getOrThrow()
-        val usProfile = WireGuardConfigParser.toServerProfile(usParsed, "US-FREE#1 (Proton VPN)")
+        val usParsed = WireGuardConfigParser.parse(usConf, "US-NODE#01.conf").getOrThrow()
+        val usProfile = WireGuardConfigParser.toServerProfile(usParsed, "US-NODE#01.conf")
         assertEquals("US", usProfile.countryCode)
-        assertEquals("146.70.230.146", usProfile.host)
+        assertEquals("203.0.113.10", usProfile.host)
         assertEquals(51820, usProfile.port)
     }
 
@@ -161,33 +159,17 @@ class VpnEngineUnitTest {
     }
 
     @Test
-    fun allSixBundledAssetConfs_parseCleanlyInAppAndOfficialConfig() {
-        val assetNames = listOf(
-            "wg-CA-FREE-34.conf",
-            "wg-CA-FREE-31.conf",
-            "wg-CA-FREE-30.conf",
-            "wg-CA-FREE-33.conf",
-            "wg-US-FREE-1.conf",
-            "wg-US-FREE-4.conf"
-        )
-        val assetsDir = java.io.File("src/main/assets")
-        for (name in assetNames) {
-            val file = java.io.File(assetsDir, name)
-            assertTrue("Missing asset $name", file.exists())
-            val raw = file.readText()
-            val parsed = WireGuardConfigParser.parse(raw, name)
-            assertTrue("Failed parsing $name", parsed.isSuccess)
-            val routed = com.example.vpn.WireGuardTunnelManager.buildRoutedConfigText(
-                rawConfig = parsed.getOrThrow().rawConfig,
-                splitMode = com.example.data.preferences.SplitTunnelMode.EXCLUDE_SELECTED,
-                splitPackages = emptyList(),
-                appPackageName = "com.aistudio.aegisguard.vxkptm"
-            )
-            val official = com.wireguard.config.Config.parse(
-                java.io.ByteArrayInputStream(routed.toByteArray(Charsets.UTF_8))
-            )
-            assertEquals(1, official.peers.size)
-        }
+    fun defaultSecuritySeed_defaultsToLocalDnsShieldOnlyWithNoPrivateKeys() {
+        val defaults = com.example.data.local.DefaultSecuritySeed.defaultProfiles()
+        assertEquals(1, defaults.size)
+        val shield = defaults.single()
+        assertEquals("LOCAL_SHIELD", shield.protocol)
+        assertTrue(shield.isLocalDnsOnly)
+        assertTrue(shield.isSelected)
+        assertEquals("", shield.rawConfig)
+        assertEquals("", shield.authUsername)
+        assertEquals("", shield.authPassword)
+        assertFalse(UserSecurityPreferences().hasCompletedOnboarding)
     }
 
     @Test
@@ -275,16 +257,16 @@ class VpnEngineUnitTest {
 
     @Test
     fun wireGuardTunnel_overridesDnsWithAdGuardWhenFilteringEnabled() {
-        val protonConf = """
+        val sampleConf = """
             [Interface]
-            PrivateKey = EKdPVahuL1VGrVZ9v9UsP9pBtO0w2r79ds5VdXxavnc=
-            Address = 10.2.0.2/32, 2a07:b944::2:2/128
-            DNS = 10.2.0.1, 2a07:b944::2:1
+            PrivateKey = cHJpdmF0ZWtleXNhbXBsZTEyMzQ1Njc4OTAxMjM0NTY=
+            Address = 10.2.0.2/32, fd00:2::2/128
+            DNS = 10.2.0.1, fd00:2::1
 
             [Peer]
-            PublicKey = iKGECV5NZgXQ8mDSvupfeStGXBHDiO8VOOLs5U7KpGc=
+            PublicKey = cHVibGlja2V5c2FtcGxlMTIzNDU2Nzg5MDEyMzQ1Njc=
             AllowedIPs = 0.0.0.0/0, ::/0
-            Endpoint = 195.242.214.210:51820
+            Endpoint = 198.51.100.10:51820
         """.trimIndent()
 
         val adDns = com.example.vpn.WireGuardTunnelManager.resolveAdBlockDns(
@@ -296,7 +278,7 @@ class VpnEngineUnitTest {
         assertEquals("94.140.14.14, 94.140.15.15", adDns)
 
         val routed = com.example.vpn.WireGuardTunnelManager.buildRoutedConfigText(
-            rawConfig = protonConf,
+            rawConfig = sampleConf,
             splitMode = com.example.data.preferences.SplitTunnelMode.EXCLUDE_SELECTED,
             splitPackages = emptyList(),
             appPackageName = "com.aistudio.aegisguard.vxkptm",
@@ -328,7 +310,7 @@ class VpnEngineUnitTest {
 
     @Test
     fun networkAuditEngine_validatesIpLiteralsSafely() {
-        assertTrue(com.example.vpn.NetworkAuditEngine.isValidIpLiteral("195.242.214.210"))
+        assertTrue(com.example.vpn.NetworkAuditEngine.isValidIpLiteral("198.51.100.10"))
         assertTrue(com.example.vpn.NetworkAuditEngine.isValidIpLiteral("2606:4700:4700::1111"))
         assertFalse(com.example.vpn.NetworkAuditEngine.isValidIpLiteral("<html>error</html>"))
         assertFalse(com.example.vpn.NetworkAuditEngine.isValidIpLiteral("999.1.1.1"))

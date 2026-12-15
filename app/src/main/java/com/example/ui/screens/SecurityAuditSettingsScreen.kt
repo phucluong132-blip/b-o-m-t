@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.outlined.Dns
@@ -47,18 +48,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -98,8 +92,7 @@ fun SecurityAuditSettingsScreen(
     onRequestIgnoreBatteryOptimization: () -> Unit,
     onOpenAlwaysOnVpnSettings: () -> Unit,
     onOpenAutoStartSettings: () -> Unit,
-    onSaveUpdateRepo: (String) -> Unit,
-    onCheckForUpdates: (String) -> Unit,
+    onCheckForUpdates: () -> Unit,
     onDownloadAndInstallUpdate: (AppReleaseInfo) -> Unit,
     onInstallDownloadedApk: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -409,12 +402,10 @@ fun SecurityAuditSettingsScreen(
                 )
             }
 
-            // In-App GitHub Release Self-Updater
+            // In-App Official Self-Updater
             item {
                 AppUpdateSectionCard(
-                    configuredRepo = preferences.updateRepo,
                     updateStatus = appUpdateStatus,
-                    onSaveRepo = onSaveUpdateRepo,
                     onCheckForUpdates = onCheckForUpdates,
                     onUpdateNow = onDownloadAndInstallUpdate,
                     onInstallNow = onInstallDownloadedApk
@@ -658,19 +649,12 @@ private fun BatteryOptimizationCard(
 
 @Composable
 private fun AppUpdateSectionCard(
-    configuredRepo: String,
     updateStatus: AppUpdateStatus,
-    onSaveRepo: (String) -> Unit,
-    onCheckForUpdates: (String) -> Unit,
+    onCheckForUpdates: () -> Unit,
     onUpdateNow: (AppReleaseInfo) -> Unit,
     onInstallNow: (String) -> Unit
 ) {
     val strings = LocalAppStrings.current
-    var repoText by remember(configuredRepo) { mutableStateOf(configuredRepo) }
-    LaunchedEffect(configuredRepo) {
-        repoText = configuredRepo
-    }
-    val hasRepoChanges = repoText.trim() != configuredRepo
     val isChecking = updateStatus is AppUpdateStatus.Checking
     val isDownloading = updateStatus is AppUpdateStatus.Downloading
 
@@ -735,24 +719,43 @@ private fun AppUpdateSectionCard(
                 }
             }
 
-            OutlinedTextField(
-                value = repoText,
-                onValueChange = { repoText = it },
-                label = { Text(strings.appUpdateRepoLabel) },
-                placeholder = { Text(strings.appUpdateRepoHint) },
-                singleLine = true,
-                enabled = !isDownloading,
-                trailingIcon = {
-                    if (hasRepoChanges) {
-                        TextButton(onClick = { onSaveRepo(repoText) }) {
-                            Text(strings.appUpdateSaveRepoAction)
-                        }
-                    }
-                },
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("update_repo_input")
-            )
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .testTag("official_update_channel_badge"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.VerifiedUser,
+                    contentDescription = strings.appUpdateOfficialBadge,
+                    tint = CyberEmerald,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = strings.appUpdateOfficialChannelDesc,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = CyberEmerald.copy(alpha = 0.14f)
+                ) {
+                    Text(
+                        text = strings.appUpdateOfficialBadge,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = CyberEmerald,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
 
             when (updateStatus) {
                 AppUpdateStatus.Idle -> Unit
@@ -950,11 +953,12 @@ private fun AppUpdateSectionCard(
             }
 
             OutlinedButton(
-                onClick = { onCheckForUpdates(repoText) },
+                onClick = onCheckForUpdates,
                 enabled = !isChecking && !isDownloading,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .testTag("check_update_button")
             ) {
                 Icon(

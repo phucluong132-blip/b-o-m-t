@@ -61,47 +61,6 @@ class SecurityDataRepository(
                     }
                 }
                 val prefs = prefsRepo.preferencesFlow.first()
-                val currentSeedVersion = 2
-                if (prefs.bundledWgSeedVersion < currentSeedVersion) {
-                    val bundledAssets = listOf(
-                        "wg-CA-FREE-34.conf" to "CA-FREE#34 (Proton VPN)",
-                        "wg-CA-FREE-31.conf" to "CA-FREE#31 (Proton VPN)",
-                        "wg-CA-FREE-30.conf" to "CA-FREE#30 (Proton VPN)",
-                        "wg-CA-FREE-33.conf" to "CA-FREE#33 (Proton VPN)",
-                        "wg-US-FREE-1.conf" to "US-FREE#1 (Proton VPN)",
-                        "wg-US-FREE-4.conf" to "US-FREE#4 (Proton VPN)"
-                    )
-                    val existingProfiles = serverDao.observeProfiles().first().toMutableList()
-                    val hasSelectedWg = existingProfiles.any { it.isSelected && !it.isLocalDnsOnly }
-                    var firstInsertedWgId: Long? = null
-
-                    for ((assetName, displayName) in bundledAssets) {
-                        val bundledRaw = runCatching {
-                            context.assets.open(assetName).bufferedReader().use { it.readText() }
-                        }.getOrNull() ?: continue
-                        val parsed = com.example.vpn.WireGuardConfigParser.parse(bundledRaw, displayName)
-                        if (parsed.isSuccess) {
-                            val profile = com.example.vpn.WireGuardConfigParser.toServerProfile(
-                                parsed.getOrThrow(),
-                                displayName
-                            ).copy(isSelected = false)
-                            val alreadyPresent = existingProfiles.any {
-                                !it.isLocalDnsOnly && it.host == profile.host && it.port == profile.port
-                            }
-                            if (!alreadyPresent) {
-                                val insertedId = serverDao.insert(profile)
-                                existingProfiles.add(profile.copy(id = insertedId))
-                                if (firstInsertedWgId == null) {
-                                    firstInsertedWgId = insertedId
-                                }
-                            }
-                        }
-                    }
-                    if (!hasSelectedWg && firstInsertedWgId != null) {
-                        serverDao.selectProfile(firstInsertedWgId)
-                    }
-                    prefsRepo.setBundledWgSeedVersion(currentSeedVersion)
-                }
                 val currentFilterVersion = 2
                 if (ruleDao.countRules() == 0) {
                     ruleDao.insertAll(DefaultSecuritySeed.defaultFilterRules())
@@ -245,9 +204,9 @@ class SecurityDataRepository(
     suspend fun setKillSwitchAlertEnabled(enabled: Boolean) = prefsRepo.setKillSwitchAlertEnabled(enabled)
     suspend fun setIpv6LeakProtection(enabled: Boolean) = prefsRepo.setIpv6LeakProtection(enabled)
     suspend fun setDisclosureAccepted(accepted: Boolean) = prefsRepo.setDisclosureAccepted(accepted)
+    suspend fun setOnboardingCompleted(completed: Boolean) = prefsRepo.setOnboardingCompleted(completed)
     suspend fun setAutoIpRotationEnabled(enabled: Boolean) = prefsRepo.setAutoIpRotationEnabled(enabled)
     suspend fun setAutoIpRotationIntervalMinutes(minutes: Int) = prefsRepo.setAutoIpRotationIntervalMinutes(minutes)
-    suspend fun setUpdateRepo(repo: String) = prefsRepo.setUpdateRepo(repo)
     suspend fun setVpnDesiredActive(desired: Boolean) = prefsRepo.setVpnDesiredActive(desired)
     suspend fun setAutoReconnectEnabled(enabled: Boolean) = prefsRepo.setAutoReconnectEnabled(enabled)
 }

@@ -78,7 +78,7 @@ class AppUpdateManager(private val context: Context) {
         currentVersionName: String
     ): ReleaseCheckResult = withContext(Dispatchers.IO) {
         val primarySlug = normalizeRepoSlug(repoInput)
-            ?: return@withContext ReleaseCheckResult.Failure("Invalid repository format (expected owner/repo)")
+            ?: return@withContext ReleaseCheckResult.Failure("Invalid update channel configuration")
 
         try {
             val probe = probeRepoForRelease(primarySlug, currentVersionName)
@@ -97,7 +97,7 @@ class AppUpdateManager(private val context: Context) {
                 ProbeOutcome.NO_APK_IN_RELEASES -> ReleaseCheckResult.NoApkAssetInReleases(primarySlug)
                 ProbeOutcome.EMPTY_RELEASES -> ReleaseCheckResult.NoReleaseFound(primarySlug)
                 ProbeOutcome.REPO_NOT_FOUND -> ReleaseCheckResult.RepositoryNotFound(primarySlug)
-                ProbeOutcome.HTTP_ERROR -> ReleaseCheckResult.Failure(probe.errorMessage ?: "GitHub API error")
+                ProbeOutcome.HTTP_ERROR -> ReleaseCheckResult.Failure(probe.errorMessage ?: "Update server error")
             }
         } catch (ce: CancellationException) {
             throw ce
@@ -130,7 +130,7 @@ class AppUpdateManager(private val context: Context) {
                     return RepoProbe(
                         ProbeOutcome.HTTP_ERROR,
                         repoSlug,
-                        errorMessage = "GitHub API HTTP ${response.code}"
+                        errorMessage = "Update server HTTP ${response.code}"
                     )
                 }
             }
@@ -165,7 +165,7 @@ class AppUpdateManager(private val context: Context) {
                     return RepoProbe(
                         ProbeOutcome.HTTP_ERROR,
                         repoSlug,
-                        errorMessage = "GitHub API HTTP ${response.code}"
+                        errorMessage = "Update server HTTP ${response.code}"
                     )
                 }
             }
@@ -186,7 +186,7 @@ class AppUpdateManager(private val context: Context) {
                 else -> RepoProbe(
                     ProbeOutcome.HTTP_ERROR,
                     repoSlug,
-                    errorMessage = "GitHub API HTTP ${response.code}"
+                    errorMessage = "Update server HTTP ${response.code}"
                 )
             }
         }
@@ -204,9 +204,9 @@ class AppUpdateManager(private val context: Context) {
 
     private fun formatRateLimitOrHttpError(code: Int, rateRemaining: String?): String {
         return if (rateRemaining == "0" || code == 429) {
-            "GitHub API rate limit exceeded (HTTP $code). Please retry in a few minutes."
+            "Update server rate limit exceeded (HTTP $code). Please retry in a few minutes."
         } else {
-            "GitHub API HTTP $code"
+            "Update server HTTP $code"
         }
     }
 

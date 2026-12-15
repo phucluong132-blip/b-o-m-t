@@ -75,6 +75,10 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     val preferences: StateFlow<UserSecurityPreferences> = repository.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserSecurityPreferences())
 
+    val shouldShowOnboarding: StateFlow<Boolean> = repository.preferencesFlow
+        .map { !it.hasCompletedOnboarding }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
     val serverProfiles: StateFlow<List<VpnServerProfile>> = repository.serverProfilesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -171,9 +175,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             refreshPublicIp()
             loadInstalledApps()
             refreshBatteryOptimizationStatus()
-            val repo = runCatching { repository.preferencesFlow.first().updateRepo }
-                .getOrDefault(AppUpdateManager.DEFAULT_UPDATE_REPO)
-            checkForAppUpdateInternal(repoSlugInput = repo, isAutoCheck = true)
+            checkForAppUpdateInternal(isAutoCheck = true)
         }
         startRotationTicker()
     }
@@ -1018,42 +1020,19 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveUpdateRepoAndCheck(rawRepo: String) {
+    fun completeOnboarding() {
         viewModelScope.launch {
-            val normalized = AppUpdateManager.normalizeRepoSlug(rawRepo)
-            if (normalized == null) {
-                val isVi = preferences.value.language == AppLanguage.VI
-                _appUpdateStatus.value = AppUpdateStatus.Error(
-                    if (isVi) "Định dạng kho lưu trữ không hợp lệ (ví dụ: owner/repo)."
-                    else "Invalid repository format (expected owner/repo)."
-                )
-                return@launch
-            }
-            runCatching { repository.setUpdateRepo(normalized) }
-            checkForAppUpdateInternal(repoSlugInput = normalized, isAutoCheck = false)
+            runCatching { repository.setOnboardingCompleted(true) }
         }
     }
 
-    fun checkForAppUpdate(repoOverride: String? = null) {
+    fun checkForAppUpdate() {
         viewModelScope.launch {
-            val candidate = repoOverride?.takeIf { it.isNotBlank() } ?: preferences.value.updateRepo
-            val normalized = AppUpdateManager.normalizeRepoSlug(candidate)
-            if (normalized == null) {
-                val isVi = preferences.value.language == AppLanguage.VI
-                _appUpdateStatus.value = AppUpdateStatus.Error(
-                    if (isVi) "Định dạng kho lưu trữ không hợp lệ (ví dụ: owner/repo)."
-                    else "Invalid repository format (expected owner/repo)."
-                )
-                return@launch
-            }
-            if (normalized != preferences.value.updateRepo) {
-                runCatching { repository.setUpdateRepo(normalized) }
-            }
-            checkForAppUpdateInternal(repoSlugInput = normalized, isAutoCheck = false)
+            checkForAppUpdateInternal(isAutoCheck = false)
         }
     }
 
-    private suspend fun checkForAppUpdateInternal(repoSlugInput: String, isAutoCheck: Boolean) {
+    private suspend fun checkForAppUpdateInternal(isAutoCheck: Boolean) {
         updateMutex.withLock {
             val current = _appUpdateStatus.value
             if (current is AppUpdateStatus.Downloading) return@withLock
@@ -1061,17 +1040,16 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                 _appUpdateStatus.value = AppUpdateStatus.Checking
             }
             val isVi = preferences.value.language == AppLanguage.VI
-            when (val result = updateManager.checkLatestRelease(repoSlugInput, BuildConfig.VERSION_NAME)) {
+            when (
+                val result = updateManager.checkLatestRelease(
+                    repoInput = AppUpdateManager.DEFAULT_UPDATE_REPO,
+                    currentVersionName = BuildConfig.VERSION_NAME
+                )
+            ) {
                 is ReleaseCheckResult.Available -> {
-                    if (result.resolvedRepoSlug != preferences.value.updateRepo) {
-                        runCatching { repository.setUpdateRepo(result.resolvedRepoSlug) }
-                    }
                     _appUpdateStatus.value = AppUpdateStatus.UpdateAvailable(result.release)
                 }
                 is ReleaseCheckResult.UpToDate -> {
-                    if (result.resolvedRepoSlug != preferences.value.updateRepo) {
-                        runCatching { repository.setUpdateRepo(result.resolvedRepoSlug) }
-                    }
                     _appUpdateStatus.value = AppUpdateStatus.UpToDate(BuildConfig.VERSION_NAME)
                 }
                 is ReleaseCheckResult.NoReleaseFound -> {
@@ -1079,8 +1057,8 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                         AppUpdateStatus.Idle
                     } else {
                         AppUpdateStatus.Error(
-                            if (isVi) "Kho '${result.repoSlug}' chưa có bản phát hành (Release) nào. Hãy kiểm tra tab Actions trên GitHub xem workflow build APK đã chạy xong chưa."
-                            else "Repository '${result.repoSlug}' has no published Releases yet. Check the GitHub Actions tab to ensure the APK build workflow succeeded."
+                            if (isVi) "Hiện chưa có bản phát hành mới nào trên máy chủ cập nhật."
+                            else "No published app updates are available yet."
                         )
                     }
                 }
@@ -1089,8 +1067,8 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                         AppUpdateStatus.Idle
                     } else {
                         AppUpdateStatus.Error(
-                            if (isVi) "Kho '${result.repoSlug}' đã có Release nhưng chưa đính kèm tệp .apk. Hãy kiểm tra log trên tab Actions của GitHub."
-                            else "Release found on '${result.repoSlug}', but no .apk asset is attached. Check GitHub Actions logs."
+                            if (isVi) "Bản cập nhật đang được chuẩn bị và chưa sẵn sàng tải xuống. Vui lòng thử lại sau."
+                            else "An update package is being prepared and is not ready for download yet. Please try again later."
                         )
                     }
                 }
@@ -1099,8 +1077,8 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                         AppUpdateStatus.Idle
                     } else {
                         AppUpdateStatus.Error(
-                            if (isVi) "Không tìm thấy kho '${result.repoSlug}' hoặc kho đang ở chế độ Riêng tư (Private). Nếu kho là Private, hãy vào GitHub → Settings → Change visibility → Public."
-                            else "Repository '${result.repoSlug}' was not found or is Private. On GitHub, open Settings → Change visibility → Public so updates can be checked."
+                            if (isVi) "Không thể kết nối đến kênh cập nhật ứng dụng. Vui lòng thử lại sau."
+                            else "Unable to reach the official update channel right now. Please try again later."
                         )
                     }
                 }

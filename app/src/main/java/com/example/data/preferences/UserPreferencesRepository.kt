@@ -45,8 +45,7 @@ data class UserSecurityPreferences(
     val killSwitchAlertEnabled: Boolean = true,
     val ipv6LeakProtection: Boolean = true,
     val hasAcceptedDisclosure: Boolean = false,
-    val hasSeededBundledWg: Boolean = false,
-    val bundledWgSeedVersion: Int = 0,
+    val hasCompletedOnboarding: Boolean = false,
     val filterSeedVersion: Int = 0,
     val vpnDesiredActive: Boolean = false,
     val autoReconnectEnabled: Boolean = true,
@@ -66,21 +65,17 @@ class UserPreferencesRepository(private val context: Context) {
         val KILL_SWITCH_ALERT = booleanPreferencesKey("kill_switch_alert")
         val IPV6_PROTECTION = booleanPreferencesKey("ipv6_leak_protection")
         val ACCEPTED_DISCLOSURE = booleanPreferencesKey("accepted_disclosure")
-        val SEEDED_BUNDLED_WG = booleanPreferencesKey("seeded_bundled_wg_ca34")
-        val BUNDLED_WG_SEED_VERSION = intPreferencesKey("bundled_wg_seed_version")
+        val COMPLETED_ONBOARDING = booleanPreferencesKey("completed_onboarding")
         val FILTER_SEED_VERSION = intPreferencesKey("filter_seed_version")
         val VPN_DESIRED_ACTIVE = booleanPreferencesKey("vpn_desired_active")
         val AUTO_RECONNECT = booleanPreferencesKey("auto_reconnect_enabled")
         val AUTO_IP_ROTATION_ENABLED = booleanPreferencesKey("auto_ip_rotation_enabled")
         val AUTO_IP_ROTATION_INTERVAL = intPreferencesKey("auto_ip_rotation_interval_min")
-        val GITHUB_UPDATE_REPO = stringPreferencesKey("github_update_repo")
     }
 
     val preferencesFlow: Flow<UserSecurityPreferences> = context.aegisDataStore.data.map { prefs ->
         val savedInterval = prefs[Keys.AUTO_IP_ROTATION_INTERVAL] ?: 5
         val validInterval = if (savedInterval in listOf(1, 3, 5, 15)) savedInterval else 5
-        val legacySeeded = prefs[Keys.SEEDED_BUNDLED_WG] ?: false
-        val seedVersion = prefs[Keys.BUNDLED_WG_SEED_VERSION] ?: if (legacySeeded) 1 else 0
         UserSecurityPreferences(
             language = AppLanguage.fromCode(prefs[Keys.LANGUAGE]),
             adBlockEnabled = prefs[Keys.AD_BLOCK] ?: true,
@@ -95,21 +90,13 @@ class UserPreferencesRepository(private val context: Context) {
             killSwitchAlertEnabled = prefs[Keys.KILL_SWITCH_ALERT] ?: true,
             ipv6LeakProtection = prefs[Keys.IPV6_PROTECTION] ?: true,
             hasAcceptedDisclosure = prefs[Keys.ACCEPTED_DISCLOSURE] ?: false,
-            hasSeededBundledWg = legacySeeded,
-            bundledWgSeedVersion = seedVersion,
+            hasCompletedOnboarding = prefs[Keys.COMPLETED_ONBOARDING] ?: false,
             filterSeedVersion = prefs[Keys.FILTER_SEED_VERSION] ?: 0,
             vpnDesiredActive = prefs[Keys.VPN_DESIRED_ACTIVE] ?: false,
             autoReconnectEnabled = prefs[Keys.AUTO_RECONNECT] ?: true,
             autoIpRotationEnabled = prefs[Keys.AUTO_IP_ROTATION_ENABLED] ?: false,
             autoIpRotationIntervalMinutes = validInterval,
-            updateRepo = prefs[Keys.GITHUB_UPDATE_REPO]?.let { raw ->
-                val normalized = AppUpdateManager.normalizeRepoSlug(raw)
-                if (normalized.equals("phucluong132-blip/bomt", ignoreCase = true)) {
-                    AppUpdateManager.DEFAULT_UPDATE_REPO
-                } else {
-                    normalized
-                }
-            } ?: AppUpdateManager.DEFAULT_UPDATE_REPO
+            updateRepo = AppUpdateManager.DEFAULT_UPDATE_REPO
         )
     }
 
@@ -149,11 +136,8 @@ class UserPreferencesRepository(private val context: Context) {
         context.aegisDataStore.edit { it[Keys.ACCEPTED_DISCLOSURE] = accepted }
     }
 
-    suspend fun setBundledWgSeedVersion(version: Int) {
-        context.aegisDataStore.edit {
-            it[Keys.SEEDED_BUNDLED_WG] = true
-            it[Keys.BUNDLED_WG_SEED_VERSION] = version
-        }
+    suspend fun setOnboardingCompleted(completed: Boolean) {
+        context.aegisDataStore.edit { it[Keys.COMPLETED_ONBOARDING] = completed }
     }
 
     suspend fun setAutoIpRotationEnabled(enabled: Boolean) {
@@ -163,11 +147,6 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setAutoIpRotationIntervalMinutes(minutes: Int) {
         val valid = if (minutes in listOf(1, 3, 5, 15)) minutes else 5
         context.aegisDataStore.edit { it[Keys.AUTO_IP_ROTATION_INTERVAL] = valid }
-    }
-
-    suspend fun setUpdateRepo(repo: String) {
-        val normalized = AppUpdateManager.normalizeRepoSlug(repo) ?: AppUpdateManager.DEFAULT_UPDATE_REPO
-        context.aegisDataStore.edit { it[Keys.GITHUB_UPDATE_REPO] = normalized }
     }
 
     suspend fun setFilterSeedVersion(version: Int) {

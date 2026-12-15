@@ -63,7 +63,7 @@ class ExampleUnitTest {
 
             [Peer]
             PublicKey = cHVibGlja2V5c2FtcGxlMTIzNDU2Nzg5MDEyMzQ1Njc=
-            Endpoint = 195.242.214.210:51820
+            Endpoint = 198.51.100.10:51820
             AllowedIPs = 192.168.1.0/24
         """.trimIndent()
 
@@ -88,8 +88,10 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun defaultSecurityPreferences_enableBackgroundWatchdogAutoReconnect() {
+    fun defaultSecurityPreferences_enableBackgroundWatchdogAutoReconnectAndLockUpdateRepo() {
         val defaults = UserSecurityPreferences()
         assertTrue(defaults.autoReconnectEnabled)
+        assertFalse(defaults.hasCompletedOnboarding)
+        assertEquals(AppUpdateManager.DEFAULT_UPDATE_REPO, defaults.updateRepo)
     }
 }

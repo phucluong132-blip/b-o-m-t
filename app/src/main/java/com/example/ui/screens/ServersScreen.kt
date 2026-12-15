@@ -375,7 +375,8 @@ fun ServersScreen(
                                 )
                                 OutlinedButton(
                                     onClick = { confPickerLauncher.launch(arrayOf("*/*")) },
-                                    border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.6f))
+                                    border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.6f)),
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.FileOpen,

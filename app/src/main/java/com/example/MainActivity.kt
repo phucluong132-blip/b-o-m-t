@@ -86,6 +86,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.local.VpnProtocol
+import com.example.ui.components.QuickStartOnboardingDialog
 import com.example.ui.screens.AppsScreen
 import com.example.ui.screens.OpenVpnCredentialsDialog
 import com.example.ui.screens.SecurityAuditSettingsScreen
@@ -137,6 +138,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
 
     val vpnState by viewModel.vpnState.collectAsStateWithLifecycle()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    val shouldShowOnboarding by viewModel.shouldShowOnboarding.collectAsStateWithLifecycle()
     val servers by viewModel.serverProfiles.collectAsStateWithLifecycle()
     val filterRules by viewModel.filterRules.collectAsStateWithLifecycle()
     val threatLogs by viewModel.threatLogs.collectAsStateWithLifecycle()
@@ -598,7 +600,6 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 onRequestIgnoreBatteryOptimization = requestIgnoreBatteryOptimization,
                                 onOpenAlwaysOnVpnSettings = { openAlwaysOnVpnSettings(context) },
                                 onOpenAutoStartSettings = { openOemAutoStartOrAppSettings(context) },
-                                onSaveUpdateRepo = viewModel::saveUpdateRepoAndCheck,
                                 onCheckForUpdates = viewModel::checkForAppUpdate,
                                 onDownloadAndInstallUpdate = viewModel::downloadAndInstallUpdate,
                                 onInstallDownloadedApk = viewModel::requestInstallCachedApk
@@ -607,6 +608,12 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                     }
                 }
             }
+        }
+
+        if (shouldShowOnboarding && !showDisclosureDialog) {
+            QuickStartOnboardingDialog(
+                onConfirm = viewModel::completeOnboarding
+            )
         }
 
         if (showDisclosureDialog) {
