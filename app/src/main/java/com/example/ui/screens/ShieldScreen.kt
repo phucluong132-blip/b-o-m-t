@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -125,6 +127,7 @@ import com.example.vpn.TunnelSpeedResult
 import com.example.vpn.VpnConnectionState
 import com.example.vpn.VpnRuntimeState
 import kotlinx.coroutines.delay
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -422,8 +425,7 @@ fun ShieldScreen(
                                     )
                                 }
                                 IconButton(
-                                    onClick = onDismissPublicWifiWarning,
-                                    modifier = Modifier.size(32.dp)
+                                    onClick = onDismissPublicWifiWarning
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Close,
@@ -598,7 +600,7 @@ fun ShieldScreen(
                                 icon = Icons.Filled.Speed,
                                 title = strings.toolIpDnsTitle,
                                 subtitle = when {
-                                    tunnelSpeedResult != null -> String.format("%.1f Mbps", tunnelSpeedResult.downloadMbps)
+                                    tunnelSpeedResult != null -> String.format(Locale.US, "%.1f Mbps", tunnelSpeedResult.downloadMbps)
                                     publicIpInfo.ip.isNotBlank() -> publicIpInfo.ip
                                     else -> strings.toolIpDnsSubtitle
                                 },
@@ -710,6 +712,8 @@ fun ShieldScreen(
                 ShieldSheetType.GAME_BOOSTER -> Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .imePadding()
                         .padding(start = 18.dp, end = 18.dp, bottom = 28.dp)
                 ) {
                     GameBoosterCard(
@@ -730,6 +734,8 @@ fun ShieldScreen(
                 ShieldSheetType.AUTO_ROTATE -> Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .imePadding()
                         .padding(start = 18.dp, end = 18.dp, bottom = 28.dp)
                 ) {
                     AutoIpRotationCard(
@@ -1014,7 +1020,7 @@ private fun HeroShieldCard(
                         border = BorderStroke(1.dp, veloColors.amber.copy(alpha = 0.65f)),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier
-                            .heightIn(min = 36.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("quick_pause_5m_button")
                     ) {
                         Icon(
@@ -1044,7 +1050,7 @@ private fun HeroShieldCard(
                     ),
                     modifier = Modifier
                         .padding(top = 10.dp)
-                        .heightIn(min = 44.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("resume_quick_pause_button")
                 ) {
                     Icon(
@@ -1076,6 +1082,7 @@ private fun HeroShieldCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.62f))
                     .clickable(onClick = onOpenServers)
@@ -1174,6 +1181,7 @@ private fun UnifiedProtectionSwitchesCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .clickable(onClick = onToggleExpandPresets)
                     .padding(horizontal = 14.dp, vertical = 10.dp)
                     .testTag("toggle_extended_presets_row"),
@@ -1236,6 +1244,7 @@ private fun CompactShieldToggleItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clickable { onCheckedChange(!checked) }
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically

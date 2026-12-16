@@ -463,9 +463,9 @@ class NetworkAuditEngine(private val context: Context) {
         }.getOrDefault(false)
         if (!hasWifi) return WifiSecuritySnapshot(false, false, "")
         val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-        val wifiInfo = wifiManager?.connectionInfo
+        val wifiInfo = runCatching { wifiManager?.connectionInfo }.getOrNull()
         val securityLabel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            when (wifiInfo?.currentSecurityType) {
+            when (runCatching { wifiInfo?.currentSecurityType }.getOrNull()) {
                 WifiInfo.SECURITY_TYPE_SAE -> "WPA3"
                 WifiInfo.SECURITY_TYPE_PSK -> "WPA2"
                 WifiInfo.SECURITY_TYPE_WEP -> "WEP"
@@ -577,10 +577,10 @@ class NetworkAuditEngine(private val context: Context) {
         isVietnamese: Boolean,
         isLocalDnsOnly: Boolean = false
     ): NetworkAuditReport = withContext(Dispatchers.IO) {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val activeNetwork = cm.activeNetwork
-        val caps = activeNetwork?.let { cm.getNetworkCapabilities(it) }
-        val linkProps = activeNetwork?.let { cm.getLinkProperties(it) }
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val activeNetwork = runCatching { cm?.activeNetwork }.getOrNull()
+        val caps = activeNetwork?.let { runCatching { cm?.getNetworkCapabilities(it) }.getOrNull() }
+        val linkProps = activeNetwork?.let { runCatching { cm?.getLinkProperties(it) }.getOrNull() }
 
         val hasVpnTransport = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true || vpnActive
         val hasWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
@@ -754,10 +754,10 @@ class NetworkAuditEngine(private val context: Context) {
 
         if (hasWifi) {
             val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-            val wifiInfo = wifiManager?.connectionInfo
-            val linkSpeed = wifiInfo?.linkSpeed ?: -1
+            val wifiInfo = runCatching { wifiManager?.connectionInfo }.getOrNull()
+            val linkSpeed = runCatching { wifiInfo?.linkSpeed }.getOrNull() ?: -1
             val securityLabel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                when (wifiInfo?.currentSecurityType) {
+                when (runCatching { wifiInfo?.currentSecurityType }.getOrNull()) {
                     WifiInfo.SECURITY_TYPE_SAE -> "WPA3"
                     WifiInfo.SECURITY_TYPE_PSK -> "WPA2"
                     WifiInfo.SECURITY_TYPE_WEP -> "WEP"

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -103,7 +104,8 @@ fun AppsScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 680.dp),
+                    .widthIn(max = 680.dp)
+                    .imePadding(),
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -236,7 +238,7 @@ fun AppsScreen(
                                     onClick = onStopGameBooster,
                                     border = BorderStroke(1.dp, veloColors.amber.copy(alpha = 0.7f)),
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = veloColors.amber),
-                                    modifier = Modifier.heightIn(min = 42.dp)
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
                                     Text(strings.gameStopBoostButton)
                                 }
@@ -417,7 +419,7 @@ fun AppsScreen(
                                     ),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                     modifier = Modifier
-                                        .heightIn(min = 42.dp)
+                                        .heightIn(min = 48.dp)
                                         .testTag("apply_split_tunnel_button")
                                 ) {
                                     Icon(

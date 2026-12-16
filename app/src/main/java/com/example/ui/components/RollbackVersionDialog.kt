@@ -401,7 +401,7 @@ private fun RollbackReleaseRow(
             onClick = onDownload,
             border = BorderStroke(1.dp, veloColors.cyan.copy(alpha = 0.55f)),
             modifier = Modifier
-                .heightIn(min = 40.dp)
+                .heightIn(min = 48.dp)
                 .testTag("rollback_download_${release.tagName}")
         ) {
             Icon(

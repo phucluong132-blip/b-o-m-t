@@ -122,22 +122,23 @@ class AegisVpnService : VpnService() {
                 return START_STICKY
             }
             else -> {
-                if (prepare(this) != null) {
-                    isRunning = false
-                    stopSelf()
-                    return START_NOT_STICKY
-                }
+                val needsConsent = prepare(this) != null
                 VpnKeepAliveService.stop(this)
-                if (startForegroundWithNotification()) {
-                    isRunning = true
-                    observeStateForNotification()
-                    startVpnTunnel()
-                    return START_STICKY
-                } else {
+                if (!startForegroundWithNotification()) {
                     isRunning = false
                     stopSelf()
                     return START_NOT_STICKY
                 }
+                if (needsConsent) {
+                    isRunning = false
+                    runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                isRunning = true
+                observeStateForNotification()
+                startVpnTunnel()
+                return START_STICKY
             }
         }
     }
@@ -264,6 +265,7 @@ class AegisVpnService : VpnService() {
                 if (profile != null && !profile.isLocalDnsOnly && profile.rawConfig.isNotBlank()) {
                     isRunning = false
                     app.restoreDesiredVpnAsync()
+                    runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                     stopSelf()
                     return@launch
                 }

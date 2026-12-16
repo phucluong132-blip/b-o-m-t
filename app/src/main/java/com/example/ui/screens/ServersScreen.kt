@@ -753,7 +753,7 @@ private fun DnsQuickPickerCard(
                     border = BorderStroke(1.dp, veloColors.cyan.copy(alpha = 0.6f)),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     modifier = Modifier
-                        .heightIn(min = 42.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("ping_all_dns_button")
                 ) {
                     if (isPinging) {
@@ -792,6 +792,7 @@ private fun DnsQuickPickerCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(
                             if (isSelected) veloColors.emeraldDim

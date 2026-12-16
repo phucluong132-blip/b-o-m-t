@@ -56,11 +56,10 @@ class VpnKeepAliveService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_QUICK_PAUSE -> {
-                if (app == null) {
+                if (app == null || !promoteToForeground(app)) {
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                promoteToForeground(app)
                 isRunning = true
                 observeVpnStateUpdates(app)
                 app.quickPause5MinutesAsync()

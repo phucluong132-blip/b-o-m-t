@@ -74,6 +74,13 @@ class GameNetworkVpnService : VpnService() {
         activeGamePackage = gamePackage
         activeGameName = gameName.ifBlank { gamePackage }
 
+        val promoted = promoteForegroundNotification(activeGameName)
+        if (!promoted) {
+            Log.w(TAG, "Unable to promote GameNetworkVpnService to foreground")
+            stopFirewallInternal(notifyBoosterStopped = false)
+            return START_NOT_STICKY
+        }
+
         if (prepare(this) != null) {
             Log.w(TAG, "VPN permission not granted; cannot start GameNetworkVpnService")
             stopFirewallInternal(notifyBoosterStopped = false)
@@ -90,7 +97,6 @@ class GameNetworkVpnService : VpnService() {
         whitelistPackages: List<String> = emptyList()
     ) {
         tearDownTunOnly()
-        acquireLowLatencyWifiLock()
 
         val builder = Builder()
             .setSession("Velo Game Network Booster")
@@ -137,6 +143,7 @@ class GameNetworkVpnService : VpnService() {
         vpnInterface = established
         isRunning = true
         currentGamePackage = gamePackage
+        acquireLowLatencyWifiLock()
         promoteForegroundNotification(gameLabel)
         updateStateHolder(active = true, wifiLocked = isWifiLocked, blockedPackets = 0L)
         startBlackholeDrainLoop(established)
@@ -193,7 +200,9 @@ class GameNetworkVpnService : VpnService() {
             }
             val lock = wifiManager.createWifiLock(mode, "VeloVPN:GameLowLatencyWifiLock").apply {
                 setReferenceCounted(false)
-                acquire()
+                if (!isHeld) {
+                    acquire()
+                }
             }
             wifiLock = lock
             isWifiLocked = lock.isHeld
@@ -215,9 +224,10 @@ class GameNetworkVpnService : VpnService() {
         isWifiLocked = false
     }
 
-    private fun promoteForegroundNotification(gameLabel: String) {
-        runCatching {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+    private fun promoteForegroundNotification(gameLabel: String): Boolean {
+        return runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return false
             val isVi = (application as? AegisApplication)?.currentLanguageSnapshot() == AppLanguage.VI
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -285,6 +295,10 @@ class GameNetworkVpnService : VpnService() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+            true
+        }.getOrElse { err ->
+            Log.w(TAG, "Failed to promote GameNetworkVpnService foreground notification", err)
+            false
         }
     }
 

@@ -41,9 +41,11 @@ data class GameBoostExecutionResult(
 )
 
 class GameBoosterSystemController(
-    private val context: Context,
+    context: Context,
     private val browserSessionManager: BrowserSessionManager
 ) {
+    private val appContext: Context = context.applicationContext
+
     @Volatile
     private var previousInterruptionFilter: Int? = null
 
@@ -89,7 +91,7 @@ class GameBoosterSystemController(
         if (batteryReceiverRegistered) return
         runCatching {
             val sticky = ContextCompat.registerReceiver(
-                context,
+                appContext,
                 batteryReceiver,
                 IntentFilter(Intent.ACTION_BATTERY_CHANGED),
                 ContextCompat.RECEIVER_NOT_EXPORTED
@@ -101,39 +103,39 @@ class GameBoosterSystemController(
 
     fun unregisterBatteryReceiver() {
         if (!batteryReceiverRegistered) return
-        runCatching { context.unregisterReceiver(batteryReceiver) }
+        runCatching { appContext.unregisterReceiver(batteryReceiver) }
         batteryReceiverRegistered = false
     }
 
     fun hasDndPermission(): Boolean {
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+        val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
         return runCatching { nm.isNotificationPolicyAccessGranted }.getOrDefault(false)
     }
 
     fun hasOverlayPermission(): Boolean {
-        return runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+        return runCatching { Settings.canDrawOverlays(appContext) }.getOrDefault(false)
     }
 
     fun hasWriteSettingsPermission(): Boolean {
-        return runCatching { Settings.System.canWrite(context) }.getOrDefault(false)
+        return runCatching { Settings.System.canWrite(appContext) }.getOrDefault(false)
     }
 
     fun isDndCurrentlyActive(): Boolean {
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+        val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
         return runCatching {
             nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
         }.getOrDefault(false)
     }
 
     private fun readAvailMemoryBytes(): Long {
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return 0L
+        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return 0L
         val memInfo = ActivityManager.MemoryInfo()
         runCatching { am.getMemoryInfo(memInfo) }
         return memInfo.availMem.coerceAtLeast(0L)
     }
 
     fun readSystemTelemetry(): GameSystemTelemetry {
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val memInfo = ActivityManager.MemoryInfo()
         if (am != null) {
             runCatching { am.getMemoryInfo(memInfo) }
@@ -151,7 +153,7 @@ class GameBoosterSystemController(
 
         if (!batteryReceiverRegistered || cachedBatteryLevel < 0 || cachedBatteryTempC <= 0f) {
             runCatching {
-                val sticky = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                val sticky = appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
                 if (sticky != null) parseBatteryIntent(sticky)
             }
         }
@@ -180,7 +182,7 @@ class GameBoosterSystemController(
     fun cleanRamAndBackgroundWebViews(): Pair<Long, Int> {
         val beforeBytes = readAvailMemoryBytes()
         val cleanedTabs = browserSessionManager.trimBackgroundTabsForGameBooster()
-        browserSessionManager.clearAllTrackingData(context)
+        browserSessionManager.clearAllTrackingData(appContext)
         runCatching {
             Runtime.getRuntime().gc()
             System.gc()
@@ -191,7 +193,7 @@ class GameBoosterSystemController(
     }
 
     fun setDndEnabled(enable: Boolean): Boolean {
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+        val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
         if (!hasDndPermission()) return false
         return runCatching {
             if (enable) {
@@ -231,20 +233,20 @@ class GameBoosterSystemController(
                 if (lockLandscape) {
                     if (previousAccelerometerRotation == null) {
                         previousAccelerometerRotation = Settings.System.getInt(
-                            context.contentResolver,
+                            appContext.contentResolver,
                             Settings.System.ACCELEROMETER_ROTATION,
                             1
                         )
                     }
-                    Settings.System.putInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0)
+                    Settings.System.putInt(appContext.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0)
                     Settings.System.putInt(
-                        context.contentResolver,
+                        appContext.contentResolver,
                         Settings.System.USER_ROTATION,
                         Surface.ROTATION_90
                     )
                 } else {
                     val prev = previousAccelerometerRotation ?: 1
-                    Settings.System.putInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, prev)
+                    Settings.System.putInt(appContext.contentResolver, Settings.System.ACCELEROMETER_ROTATION, prev)
                     previousAccelerometerRotation = null
                 }
                 applied = true
@@ -282,14 +284,10 @@ class GameBoosterSystemController(
 
     companion object {
         fun buildOverlayPermissionIntent(context: Context): Intent {
-            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    android.net.Uri.parse("package:${context.packageName}")
-                )
-            } else {
-                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-            }
+            return Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                android.net.Uri.parse("package:${context.packageName}")
+            )
         }
 
         fun buildDndPermissionIntent(): Intent {

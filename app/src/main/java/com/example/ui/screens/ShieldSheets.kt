@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -128,7 +129,8 @@ fun StatsAndHistorySheetContent(
     LazyColumn(
         modifier = Modifier
             .fillMaxWidth()
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .imePadding(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -624,7 +626,8 @@ fun CustomRulesSheetContent(
     LazyColumn(
         modifier = Modifier
             .fillMaxWidth()
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .imePadding(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -882,12 +885,14 @@ fun AddDomainRuleDialog(
                     FilterChip(
                         selected = !isAllowlist,
                         onClick = { isAllowlist = false },
-                        label = { Text(strings.blockOption) }
+                        label = { Text(strings.blockOption) },
+                        modifier = Modifier.heightIn(min = 48.dp)
                     )
                     FilterChip(
                         selected = isAllowlist,
                         onClick = { isAllowlist = true },
-                        label = { Text(strings.allowOption) }
+                        label = { Text(strings.allowOption) },
+                        modifier = Modifier.heightIn(min = 48.dp)
                     )
                 }
             }

@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -216,6 +218,7 @@ fun BrowserScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 820.dp)
+                    .imePadding()
             ) {
                 // Minimalist Address & Security Bar
                 VeloGlassCard(
@@ -518,6 +521,8 @@ fun BrowserScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -647,6 +652,7 @@ fun BrowserScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
                                     .clickable {
                                         onToggleSiteAdBlock(currentHost, !isSiteAdBlockOn)
                                         browserSessionManager.getWebView(activeTab.id)?.reload()
@@ -693,6 +699,8 @@ fun BrowserScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -789,6 +797,7 @@ fun BrowserScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(
                                     if (selected) veloColors.emeraldDim
@@ -858,6 +867,8 @@ fun BrowserScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1080,7 +1091,9 @@ private fun PrivacyBrowserHomeContent(
             PRIVATE_BOOKMARKS.forEach { bm ->
                 VeloGlassCard(
                     onClick = { onNavigateUrl(bm.url) },
-                    modifier = Modifier.widthIn(min = 148.dp)
+                    modifier = Modifier
+                        .widthIn(min = 148.dp)
+                        .heightIn(min = 48.dp)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -1336,6 +1349,7 @@ private fun PrivacySheetSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
             .clickable { onCheckedChange(!checked) }

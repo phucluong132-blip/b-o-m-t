@@ -103,12 +103,15 @@ class GameHudOverlayService : Service() {
             stopHudAndSelf()
             return START_NOT_STICKY
         }
-        if (!Settings.canDrawOverlays(this)) {
+        if (!promoteForegroundIfPossible()) {
+            isRunning = false
             stopSelf()
             return START_NOT_STICKY
         }
-
-        promoteForegroundIfPossible()
+        if (!Settings.canDrawOverlays(this)) {
+            stopHudAndSelf()
+            return START_NOT_STICKY
+        }
         isRunning = true
         (application as? AegisApplication)?.gameBoosterSystemController?.registerBatteryReceiver()
 
@@ -120,9 +123,10 @@ class GameHudOverlayService : Service() {
         return START_STICKY
     }
 
-    private fun promoteForegroundIfPossible() {
-        runCatching {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+    private fun promoteForegroundIfPossible(): Boolean {
+        return runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return false
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val ch = NotificationChannel(
                     CHANNEL_ID,
@@ -166,6 +170,10 @@ class GameHudOverlayService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notif)
             }
+            true
+        }.getOrElse { err ->
+            Log.w(TAG, "Unable to promote GameHudOverlayService to foreground", err)
+            false
         }
     }
 
@@ -384,7 +392,9 @@ class GameHudOverlayService : Service() {
                     }
                     params.x = (startX + dx).coerceAtLeast(0)
                     params.y = (startY + dy).coerceAtLeast(dp(24))
-                    runCatching { wm.updateViewLayout(container, params) }
+                    if (container.isAttachedToWindow) {
+                        runCatching { wm.updateViewLayout(container, params) }
+                    }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
@@ -415,7 +425,7 @@ class GameHudOverlayService : Service() {
             wm.addView(container, params)
         }.onFailure { err ->
             Log.w(TAG, "Unable to attach Game HUD overlay", err)
-            stopSelf()
+            stopHudAndSelf()
         }
     }
 
@@ -423,6 +433,7 @@ class GameHudOverlayService : Service() {
         val wm = windowManager ?: return
         val container = rootContainer ?: return
         val params = layoutParams ?: return
+        if (!container.isAttachedToWindow) return
         val screenWidth = resources.displayMetrics.widthPixels
         val viewWidth = container.width.takeIf { it > 0 } ?: dp(140)
         val centerX = params.x + viewWidth / 2
@@ -520,15 +531,33 @@ class GameHudOverlayService : Service() {
         }
     }
 
+    private fun detachAndClearOverlayViews() {
+        val wm = windowManager
+        val container = rootContainer
+        if (wm != null && container != null && container.isAttachedToWindow) {
+            runCatching { wm.removeViewImmediate(container) }
+        }
+        rootContainer = null
+        collapsedPill = null
+        expandedCard = null
+        headerMetricsText = null
+        ramBatteryText = null
+        dndButton = null
+        ramButton = null
+        netButton = null
+        dockButton = null
+        stopBoostButton = null
+        layoutParams = null
+        windowManager = null
+    }
+
     private fun stopHudAndSelf() {
         isRunning = false
         fpsCallbackActive = false
         metricsJob?.cancel()
         Choreographer.getInstance().removeFrameCallback(frameCallback)
-        rootContainer?.let { view ->
-            runCatching { windowManager?.removeViewImmediate(view) }
-        }
-        rootContainer = null
+        detachAndClearOverlayViews()
+        (application as? AegisApplication)?.gameBoosterSystemController?.unregisterBatteryReceiver()
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf()
     }
@@ -538,10 +567,8 @@ class GameHudOverlayService : Service() {
         fpsCallbackActive = false
         metricsJob?.cancel()
         Choreographer.getInstance().removeFrameCallback(frameCallback)
-        rootContainer?.let { view ->
-            runCatching { windowManager?.removeViewImmediate(view) }
-        }
-        rootContainer = null
+        detachAndClearOverlayViews()
+        (application as? AegisApplication)?.gameBoosterSystemController?.unregisterBatteryReceiver()
         serviceScope.cancel()
         super.onDestroy()
     }

@@ -351,17 +351,21 @@ class AegisApplication : Application() {
         onNeedsVpnConsent: () -> Unit = {}
     ) {
         if (!::repository.isInitialized) return
-        appScope.launch(Dispatchers.Main) {
+        appScope.launch(Dispatchers.IO) {
             val currentlyRunning = GameNetworkVpnService.isRunning ||
                 vpnStateHolder.state.value.isGameNetworkFirewallActive
             if (currentlyRunning) {
                 vpnControlMutex.withLock {
                     stopGameNetworkFirewallLocked(restoreDesiredShieldIfNeeded = false)
                 }
-                onToggled(false)
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    onToggled(false)
+                }
             } else {
                 if (VpnService.prepare(this@AegisApplication) != null) {
-                    onNeedsVpnConsent()
+                    kotlinx.coroutines.withContext(Dispatchers.Main) {
+                        onNeedsVpnConsent()
+                    }
                     return@launch
                 }
                 vpnControlMutex.withLock {
@@ -372,7 +376,9 @@ class AegisApplication : Application() {
                         .ifBlank { prefs?.gameBoosterAppName.orEmpty() }
                     startGameNetworkFirewallLocked(pkg, name)
                 }
-                onToggled(true)
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    onToggled(true)
+                }
             }
         }
     }
@@ -504,7 +510,7 @@ class AegisApplication : Application() {
     }
 
     private fun registerNetworkRecoveryCallback() {
-        if (networkCallbackRegistered || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        if (networkCallbackRegistered) return
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         runCatching {
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
@@ -562,9 +568,16 @@ class AegisApplication : Application() {
             PublicWifiProtectionMode.OFF -> Unit
             PublicWifiProtectionMode.AUTO_PROTECT -> {
                 val selected = repository.getSelectedServer()
-                val hasConsent = selected?.protocol != VpnProtocol.IKEV2.name &&
-                    ((runCatching { GoBackend.VpnService.prepare(this) }.getOrNull()
-                        ?: runCatching { VpnService.prepare(this) }.getOrNull()) == null)
+                val hasConsent = if (selected?.protocol == VpnProtocol.IKEV2.name) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        runCatching { ikev2TunnelManager.prepareConsentIntent(selected) == null }.getOrDefault(false)
+                    } else {
+                        false
+                    }
+                } else {
+                    (runCatching { GoBackend.VpnService.prepare(this) }.getOrNull()
+                        ?: runCatching { VpnService.prepare(this) }.getOrNull()) == null
+                }
                 if (hasConsent && !vpnControlMutex.isLocked) {
                     runCatching { repository.setVpnDesiredActive(true) }
                     restoreDesiredVpnIfNeeded()
@@ -728,10 +741,14 @@ class AegisApplication : Application() {
                 val intent = Intent(this, AegisVpnService::class.java).apply {
                     action = AegisVpnService.ACTION_CONNECT
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    startForegroundService(intent)
-                } else {
-                    startService(intent)
+                runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        startForegroundService(intent)
+                    } else {
+                        startService(intent)
+                    }
+                }.onFailure { err ->
+                    Log.w("AegisApplication", "Unable to start AegisVpnService from background state", err)
                 }
             }
         } catch (ce: CancellationException) {
