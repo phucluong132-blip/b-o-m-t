@@ -33,23 +33,23 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.ui.strings.LocalAppStrings
-import com.example.ui.theme.CyberAmber
-import com.example.ui.theme.CyberEmerald
-import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.VeloTheme
 
 @Composable
 fun QuickStartOnboardingDialog(
     onConfirm: () -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val veloColors = VeloTheme.colors
 
     AlertDialog(
         onDismissRequest = onConfirm,
+        containerColor = veloColors.glassSurfaceElevated,
         icon = {
             Icon(
                 imageVector = Icons.Filled.Shield,
                 contentDescription = strings.onboardingTitle,
-                tint = CyberEmerald,
+                tint = veloColors.emerald,
                 modifier = Modifier.size(34.dp)
             )
         },
@@ -75,21 +75,21 @@ fun QuickStartOnboardingDialog(
 
                 OnboardingStepItem(
                     icon = Icons.Filled.Shield,
-                    accent = CyberEmerald,
+                    accent = veloColors.emerald,
                     title = strings.onboardingStep1Title,
                     description = strings.onboardingStep1Desc
                 )
 
                 OnboardingStepItem(
                     icon = Icons.Filled.VpnKey,
-                    accent = ElectricCyan,
+                    accent = veloColors.cyan,
                     title = strings.onboardingStep2Title,
                     description = strings.onboardingStep2Desc
                 )
 
                 OnboardingStepItem(
                     icon = Icons.Filled.BatteryChargingFull,
-                    accent = CyberAmber,
+                    accent = veloColors.amber,
                     title = strings.onboardingStep3Title,
                     description = strings.onboardingStep3Desc
                 )

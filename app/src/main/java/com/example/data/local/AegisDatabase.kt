@@ -13,9 +13,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         VpnServerProfile::class,
         FilterRuleEntity::class,
         ThreatLogEntity::class,
-        SplitTunnelAppEntity::class
+        SplitTunnelAppEntity::class,
+        DailyBlockStatEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class AegisDatabase : RoomDatabase() {
@@ -23,6 +24,7 @@ abstract class AegisDatabase : RoomDatabase() {
     abstract fun filterRuleDao(): FilterRuleDao
     abstract fun threatLogDao(): ThreatLogDao
     abstract fun splitTunnelDao(): SplitTunnelDao
+    abstract fun dailyBlockStatDao(): DailyBlockStatDao
 
     companion object {
         @Volatile
@@ -50,6 +52,36 @@ abstract class AegisDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS daily_block_stats (
+                        dateKey TEXT NOT NULL PRIMARY KEY,
+                        adsBlocked INTEGER NOT NULL DEFAULT 0,
+                        trackersBlocked INTEGER NOT NULL DEFAULT 0,
+                        malwareBlocked INTEGER NOT NULL DEFAULT 0,
+                        savedBytes INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO daily_block_stats (dateKey, adsBlocked, trackersBlocked, malwareBlocked, savedBytes)
+                    SELECT
+                        date(timestamp / 1000, 'unixepoch', 'localtime') AS dateKey,
+                        SUM(CASE WHEN category IN ('AD', 'SOCIAL_TRACKER', 'CUSTOM_BLOCK') THEN 1 ELSE 0 END),
+                        SUM(CASE WHEN category = 'TRACKER' THEN 1 ELSE 0 END),
+                        SUM(CASE WHEN category IN ('MALWARE', 'GAMBLING') THEN 1 ELSE 0 END),
+                        COUNT(*) * 38000
+                    FROM threat_logs
+                    WHERE actionTaken = 'BLOCKED' AND timestamp > 0
+                    GROUP BY dateKey
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AegisDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -57,7 +89,7 @@ abstract class AegisDatabase : RoomDatabase() {
                     AegisDatabase::class.java,
                     "aegis_guard_db"
                 )
-                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }
@@ -69,7 +101,7 @@ abstract class AegisDatabase : RoomDatabase() {
 object DefaultSecuritySeed {
     fun defaultProfiles(): List<VpnServerProfile> = listOf(
         VpnServerProfile(
-            name = "Aegis Local Privacy Shield",
+            name = "Velo Local Privacy Shield",
             regionLabel = "Lọc DNS DoH nội bộ • Giữ IP gốc",
             countryCode = "LOCAL",
             host = "1.1.1.1",
@@ -307,6 +339,7 @@ object DefaultSecuritySeed {
 
         // Malware, Cryptojacking, Phishing & Vietnam Scam Domains
         "malware-test.aegisguard.local" to RuleCategory.MALWARE,
+        "malware-test.velovpn.local" to RuleCategory.MALWARE,
         "phishing-login-verify.xyz" to RuleCategory.MALWARE,
         "coin-miner.cc" to RuleCategory.MALWARE,
         "coinhive.com" to RuleCategory.MALWARE,

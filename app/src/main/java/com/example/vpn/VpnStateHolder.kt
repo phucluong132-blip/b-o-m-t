@@ -17,7 +17,7 @@ data class VpnRuntimeState(
     val connectionState: VpnConnectionState = VpnConnectionState.DISCONNECTED,
     val connectedSinceMillis: Long = 0L,
     val activeProfileId: Long = 1L,
-    val activeProfileName: String = "Aegis Local Privacy Shield",
+    val activeProfileName: String = "Velo Local Privacy Shield",
     val activeRegionLabel: String = "Lọc DNS DoH nội bộ • Giữ IP gốc",
     val activeProtocol: String = VpnProtocol.LOCAL_SHIELD.displayName,
     val isLocalDnsOnly: Boolean = true,
@@ -42,6 +42,10 @@ data class VpnRuntimeState(
     val gameJitterMs: Int = -1,
     val gamePingReductionMs: Int = 0,
     val gameDnsLabel: String = "",
+    val isGameNetworkFirewallActive: Boolean = false,
+    val isWifiLowLatencyLocked: Boolean = false,
+    val gameFirewallBlockedPackets: Long = 0L,
+    val publicWifiWarningOpen: Boolean = false,
     val errorMessage: String? = null
 ) {
     val estimatedDataSavedBytes: Long
@@ -231,14 +235,38 @@ class VpnStateHolder {
         }
     }
 
+    fun setGameNetworkFirewallState(
+        active: Boolean,
+        wifiLocked: Boolean,
+        blockedPackets: Long = 0L
+    ) {
+        _state.update {
+            it.copy(
+                isGameNetworkFirewallActive = active,
+                isWifiLowLatencyLocked = if (active) wifiLocked else false,
+                gameFirewallBlockedPackets = if (active) blockedPackets.coerceAtLeast(0L) else 0L
+            )
+        }
+    }
+
     fun clearGameBoosterState() {
         _state.update {
             it.copy(
                 isGameBoosterActive = false,
                 boostedGamePackage = "",
                 boostedGameName = "",
-                gamePingReductionMs = 0
+                gamePingReductionMs = 0,
+                isGameNetworkFirewallActive = false,
+                isWifiLowLatencyLocked = false,
+                gameFirewallBlockedPackets = 0L
             )
+        }
+    }
+
+    fun setPublicWifiWarning(isOpenWifi: Boolean) {
+        _state.update {
+            if (it.publicWifiWarningOpen == isOpenWifi) it
+            else it.copy(publicWifiWarningOpen = isOpenWifi)
         }
     }
 }

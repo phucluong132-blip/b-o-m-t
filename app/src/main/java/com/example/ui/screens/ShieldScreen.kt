@@ -1,7 +1,5 @@
 package com.example.ui.screens
 
-import android.content.Context
-import android.content.pm.PackageManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -14,9 +12,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,53 +31,51 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Casino
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.GppBad
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GppGood
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PauseCircleOutline
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Rule
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Tonality
 import androidx.compose.material.icons.filled.TrackChanges
-import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -95,13 +89,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -109,34 +100,33 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.graphics.drawable.toBitmap
+import com.example.data.local.DailyBlockStatEntity
 import com.example.data.local.FilterRuleEntity
 import com.example.data.local.RuleCategory
 import com.example.data.local.ThreatLogEntity
 import com.example.data.local.VpnProtocol
 import com.example.data.local.VpnServerProfile
 import com.example.data.preferences.AppLanguage
+import com.example.data.preferences.AppThemeMode
 import com.example.data.preferences.UserSecurityPreferences
 import com.example.data.repository.InstalledAppItem
 import com.example.ui.components.AutoIpRotationCard
+import com.example.ui.components.DailyStatsMiniCard
 import com.example.ui.components.GameBoosterCard
-import com.example.ui.strings.AppStrings
+import com.example.ui.components.VeloAmbientBackdrop
+import com.example.ui.components.VeloGlassCard
 import com.example.ui.strings.LocalAppStrings
-import com.example.ui.theme.CyberAmber
-import com.example.ui.theme.CyberEmerald
-import com.example.ui.theme.CyberViolet
-import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.VeloTheme
 import com.example.vpn.GamingLatencyMeasurement
 import com.example.vpn.PublicIpInfo
 import com.example.vpn.QuickDnsLatencyResult
+import com.example.vpn.TunnelSpeedResult
 import com.example.vpn.VpnConnectionState
 import com.example.vpn.VpnRuntimeState
 import kotlinx.coroutines.delay
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ShieldScreen(
     vpnState: VpnRuntimeState,
@@ -146,6 +136,8 @@ fun ShieldScreen(
     isFetchingIp: Boolean,
     quickDnsResult: QuickDnsLatencyResult?,
     isCheckingQuickDns: Boolean,
+    tunnelSpeedResult: TunnelSpeedResult?,
+    isRunningSpeedTest: Boolean,
     selectedGameApp: InstalledAppItem?,
     gamePickerApps: List<InstalledAppItem>,
     gamingLatency: GamingLatencyMeasurement?,
@@ -153,7 +145,9 @@ fun ShieldScreen(
     isActivatingGameBooster: Boolean,
     customRules: List<FilterRuleEntity>,
     threatLogs: List<ThreatLogEntity>,
+    dailyStats7Days: List<DailyBlockStatEntity>,
     totalBlockedEver: Int,
+    totalSavedBytesLifetime: Long,
     rotationCountdownSeconds: Int,
     wireGuardPoolCount: Int,
     nextRotationServer: VpnServerProfile?,
@@ -161,8 +155,10 @@ fun ShieldScreen(
     onToggleVpn: () -> Unit,
     onQuickPause5m: () -> Unit,
     onResumeQuickPause: () -> Unit,
+    onDismissPublicWifiWarning: () -> Unit = {},
     onRefreshIp: () -> Unit,
     onRunQuickDnsCheck: () -> Unit,
+    onRunSpeedBenchmark: () -> Unit,
     onSelectGameApp: (InstalledAppItem) -> Unit,
     onMeasureGamingLatency: () -> Unit,
     onBoostAndPlayGame: (InstalledAppItem) -> Unit,
@@ -175,6 +171,7 @@ fun ShieldScreen(
     onSelectRotateInterval: (Int) -> Unit,
     onRotateIpNow: () -> Unit,
     onToggleLanguage: (AppLanguage) -> Unit,
+    onCycleThemeMode: (AppThemeMode) -> Unit,
     onToggleAdBlock: (Boolean) -> Unit,
     onToggleTrackerBlock: (Boolean) -> Unit,
     onToggleMalwareBlock: (Boolean) -> Unit,
@@ -185,13 +182,19 @@ fun ShieldScreen(
     onDeleteRule: (Long) -> Unit,
     onTestFilter: () -> Unit,
     onClearLogs: () -> Unit,
+    onExportRulePack: () -> Unit = {},
+    onImportRulePack: () -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
+    val veloColors = VeloTheme.colors
     val haptic = LocalHapticFeedback.current
+
+    var activeSheet by remember { mutableStateOf<ShieldSheetType?>(null) }
     var showAddRuleDialog by remember { mutableStateOf(false) }
     var pendingWhitelistLog by remember { mutableStateOf<ThreatLogEntity?>(null) }
+    var showExtendedFilters by remember { mutableStateOf(false) }
 
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(vpnState.connectionState, vpnState.connectedSinceMillis, threatLogs.size) {
@@ -209,457 +212,547 @@ fun ShieldScreen(
 
     val ambientGlowColor by animateColorAsState(
         targetValue = when {
-            vpnState.isQuickPaused -> CyberAmber
-            vpnState.connectionState == VpnConnectionState.CONNECTED -> CyberEmerald
-            vpnState.connectionState == VpnConnectionState.CONNECTING -> ElectricCyan
-            vpnState.connectionState == VpnConnectionState.ERROR -> MaterialTheme.colorScheme.error
-            else -> Color(0xFF475569)
+            vpnState.isQuickPaused -> veloColors.amber
+            vpnState.connectionState == VpnConnectionState.CONNECTED -> veloColors.emerald
+            vpnState.connectionState == VpnConnectionState.CONNECTING -> veloColors.cyan
+            vpnState.connectionState == VpnConnectionState.ERROR -> veloColors.crimson
+            else -> Color(0xFF64748B)
         },
         animationSpec = spring(),
         label = "ambientGlow"
     )
 
-    Box(
-        modifier = modifier.fillMaxSize(),
-        contentAlignment = Alignment.TopCenter
+    val glowIntensity = when {
+        vpnState.connectionState == VpnConnectionState.CONNECTED -> 1.15f
+        vpnState.isQuickPaused -> 0.95f
+        vpnState.connectionState == VpnConnectionState.CONNECTING -> 0.85f
+        else -> 0.35f
+    }
+
+    val totalBlockedDisplay = maxOf(
+        totalBlockedEver,
+        vpnState.adsBlockedSession + vpnState.threatsBlockedSession
+    )
+    val savedBytesDisplay = maxOf(
+        totalSavedBytesLifetime,
+        vpnState.estimatedDataSavedBytes
+    )
+    val userRulesCount = remember(customRules) {
+        customRules.count {
+            it.category == RuleCategory.CUSTOM_BLOCK.name || it.category == RuleCategory.ALLOWLIST.name
+        }
+    }
+
+    VeloAmbientBackdrop(
+        accentColor = ambientGlowColor,
+        intensity = glowIntensity,
+        modifier = modifier
     ) {
-        // Dynamic top ambient status glow
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(260.dp)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            ambientGlowColor.copy(
-                                alpha = when {
-                                    vpnState.connectionState == VpnConnectionState.CONNECTED -> 0.22f
-                                    vpnState.isQuickPaused -> 0.18f
-                                    vpnState.connectionState == VpnConnectionState.CONNECTING -> 0.16f
-                                    else -> 0.08f
-                                }
-                            ),
-                            Color.Transparent
-                        )
-                    )
-                )
-        )
-
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 680.dp),
-            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter
         ) {
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 680.dp),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Minimalist Frosted Header
+                item {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(ambientGlowColor.copy(alpha = 0.16f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Shield,
-                                contentDescription = strings.appTitle,
-                                tint = ambientGlowColor,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = strings.appTitle,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.onBackground,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = when {
-                                    isLocalDns -> preferences.dnsProvider.label
-                                    selectedServer?.protocol == VpnProtocol.OPENVPN.name -> "OpenVPN (libovpn3)"
-                                    selectedServer?.protocol == VpnProtocol.IKEV2.name -> "IKEv2 / IPsec"
-                                    else -> "WireGuard GoBackend"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(20.dp))
-                            .clickable {
-                                val next = if (preferences.language == AppLanguage.VI) AppLanguage.EN else AppLanguage.VI
-                                onToggleLanguage(next)
-                            }
-                            .testTag("quick_language_pill")
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(ambientGlowColor.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Shield,
+                                    contentDescription = strings.appTitle,
+                                    tint = ambientGlowColor,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = strings.appTitle,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = when {
+                                        isLocalDns -> preferences.dnsProvider.label
+                                        selectedServer?.protocol == VpnProtocol.OPENVPN.name -> "OpenVPN 3"
+                                        selectedServer?.protocol == VpnProtocol.IKEV2.name -> "IKEv2 / IPsec"
+                                        else -> "WireGuard"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Language,
-                                contentDescription = strings.languageSettingTitle,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = preferences.language.code.uppercase(),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                            // Theme Mode quick switcher pill
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = veloColors.glassSurface,
+                                border = BorderStroke(1.dp, veloColors.glassBorder),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable {
+                                        val nextMode = when (preferences.themeMode) {
+                                            AppThemeMode.SYSTEM -> AppThemeMode.DARK
+                                            AppThemeMode.DARK -> AppThemeMode.LIGHT
+                                            AppThemeMode.LIGHT -> AppThemeMode.SYSTEM
+                                        }
+                                        onCycleThemeMode(nextMode)
+                                    }
+                                    .testTag("quick_theme_pill")
+                            ) {
+                                Icon(
+                                    imageVector = when (preferences.themeMode) {
+                                        AppThemeMode.SYSTEM -> Icons.Filled.Tonality
+                                        AppThemeMode.DARK -> Icons.Filled.DarkMode
+                                        AppThemeMode.LIGHT -> Icons.Filled.LightMode
+                                    },
+                                    contentDescription = strings.themeModeTitle,
+                                    tint = veloColors.cyan,
+                                    modifier = Modifier
+                                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                                        .size(18.dp)
+                                )
+                            }
+
+                            // Language quick pill
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = veloColors.glassSurface,
+                                border = BorderStroke(1.dp, veloColors.glassBorder),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable {
+                                        val next = if (preferences.language == AppLanguage.VI) AppLanguage.EN else AppLanguage.VI
+                                        onToggleLanguage(next)
+                                    }
+                                    .testTag("quick_language_pill")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Language,
+                                        contentDescription = strings.languageSettingTitle,
+                                        tint = veloColors.cyan,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = preferences.language.code.uppercase(),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-            }
 
-            // Top Telemetry Strip: Blocked, Data Saved, Live Speed
-            item {
-                val totalBlockedDisplay = vpnState.adsBlockedSession + vpnState.threatsBlockedSession + totalBlockedEver
-                val savedBytes = vpnState.estimatedDataSavedBytes + totalBlockedEver * 38_000L
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(IntrinsicSize.Min),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TelemetryStatTile(
-                        label = "${strings.adsBlockedLabel} & ${strings.threatsBlockedLabel}",
-                        value = "$totalBlockedDisplay",
-                        accent = CyberEmerald,
-                        modifier = Modifier
-                            .weight(0.95f)
-                            .fillMaxHeight()
-                    )
-                    TelemetryStatTile(
-                        label = strings.dataSavedLabel,
-                        value = formatBytes(savedBytes),
-                        accent = ElectricCyan,
-                        modifier = Modifier
-                            .weight(0.9f)
-                            .fillMaxHeight()
-                    )
-                    TelemetryStatTile(
-                        label = strings.liveSpeedLabel,
-                        value = "↓${formatSpeedCompact(vpnState.rxSpeedBytesPerSec)} ↑${formatSpeedCompact(vpnState.txSpeedBytesPerSec)}",
-                        accent = CyberAmber,
-                        valueFontSizeSp = 12f,
-                        modifier = Modifier
-                            .weight(1.25f)
-                            .fillMaxHeight()
+                // Public Wi-Fi Open Warning Banner (if triggered by Watchdog)
+                if (vpnState.publicWifiWarningOpen && vpnState.connectionState != VpnConnectionState.CONNECTED) {
+                    item {
+                        VeloGlassCard(
+                            borderColor = veloColors.crimson.copy(alpha = 0.55f),
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.testTag("public_wifi_warning_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(veloColors.crimsonDim.copy(alpha = 0.55f))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Wifi,
+                                    contentDescription = strings.publicWifiBannerTitle,
+                                    tint = veloColors.crimson,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = strings.publicWifiBannerTitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = {
+                                        onDismissPublicWifiWarning()
+                                        onToggleVpn()
+                                    },
+                                    modifier = Modifier.testTag("public_wifi_protect_button")
+                                ) {
+                                    Text(
+                                        text = strings.publicWifiBannerAction,
+                                        color = veloColors.crimson,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                IconButton(
+                                    onClick = onDismissPublicWifiWarning,
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = strings.closeAction,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Battery Optimization Warning Banner
+                if (!isIgnoringBatteryOptimizations) {
+                    item {
+                        VeloGlassCard(
+                            borderColor = veloColors.amber.copy(alpha = 0.55f),
+                            shape = MaterialTheme.shapes.medium,
+                            onClick = onFixBatteryOptimization,
+                            modifier = Modifier.testTag("shield_battery_warning_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(veloColors.amberDim.copy(alpha = 0.45f))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.BatteryChargingFull,
+                                    contentDescription = strings.shieldBatteryWarningTitle,
+                                    tint = veloColors.amber,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = strings.shieldBatteryWarningTitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                TextButton(
+                                    onClick = onFixBatteryOptimization,
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Text(
+                                        text = strings.shieldBatteryWarningAction,
+                                        color = veloColors.amber,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Hero Frosted Power Orb + Selected Server Pill
+                item {
+                    HeroShieldCard(
+                        vpnState = vpnState,
+                        selectedServer = selectedServer,
+                        selectedIsLocalDnsOnly = isLocalDns,
+                        elapsedSeconds = elapsedSeconds,
+                        onToggle = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onToggleVpn()
+                        },
+                        onQuickPause5m = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onQuickPause5m()
+                        },
+                        onResumeQuickPause = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onResumeQuickPause()
+                        },
+                        onOpenServers = onOpenServers
                     )
                 }
-            }
 
-            item {
-                HeroShieldCard(
-                    vpnState = vpnState,
-                    selectedIsLocalDnsOnly = isLocalDns,
-                    selectedProtocol = selectedServer?.protocol,
-                    elapsedSeconds = elapsedSeconds,
-                    onToggle = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onToggleVpn()
-                    },
-                    onQuickPause5m = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onQuickPause5m()
-                    },
-                    onResumeQuickPause = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onResumeQuickPause()
-                    }
-                )
-            }
-
-            if (!isIgnoringBatteryOptimizations) {
+                // 3 Core KPI Frosted Tiles (zero x2 double counting)
                 item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = CyberAmber.copy(alpha = 0.12f)),
-                        border = BorderStroke(1.dp, CyberAmber.copy(alpha = 0.55f)),
-                        shape = MaterialTheme.shapes.medium,
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(MaterialTheme.shapes.medium)
-                            .clickable(onClick = onFixBatteryOptimization)
-                            .testTag("shield_battery_warning_banner")
+                            .height(IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
+                        TelemetryStatTile(
+                            label = strings.adsBlockedLabel,
+                            value = "$totalBlockedDisplay",
+                            accent = veloColors.emerald,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.BatteryChargingFull,
-                                contentDescription = strings.shieldBatteryWarningTitle,
-                                tint = CyberAmber,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = strings.shieldBatteryWarningTitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            TextButton(
-                                onClick = onFixBatteryOptimization,
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            ) {
-                                Text(
-                                    text = strings.shieldBatteryWarningAction,
-                                    color = CyberAmber,
-                                    fontWeight = FontWeight.Bold
+                                .weight(0.95f)
+                                .fillMaxHeight()
+                        )
+                        TelemetryStatTile(
+                            label = strings.dataSavedLabel,
+                            value = formatBytes(savedBytesDisplay),
+                            accent = veloColors.cyan,
+                            modifier = Modifier
+                                .weight(0.95f)
+                                .fillMaxHeight()
+                        )
+                        TelemetryStatTile(
+                            label = strings.liveSpeedLabel,
+                            value = "↓${formatSpeedCompact(vpnState.rxSpeedBytesPerSec)} ↑${formatSpeedCompact(vpnState.txSpeedBytesPerSec)}",
+                            accent = veloColors.amber,
+                            valueFontSizeSp = 12f,
+                            modifier = Modifier
+                                .weight(1.2f)
+                                .fillMaxHeight()
+                        )
+                    }
+                }
+
+                // 7-Day Block Stats Mini-Chart Card (tap opens History & Activity Sheet)
+                item {
+                    DailyStatsMiniCard(
+                        stats7Days = dailyStats7Days,
+                        onOpenHistorySheet = { activeSheet = ShieldSheetType.STATS_HISTORY },
+                        modifier = Modifier.testTag("daily_stats_mini_card")
+                    )
+                }
+
+                // Compact Recent Blocked Preview (max 2 items on home to stay clean & decluttered)
+                if (threatLogs.isNotEmpty()) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            threatLogs.take(2).forEach { log ->
+                                ThreatLogRow(
+                                    log = log,
+                                    nowMillis = nowMillis,
+                                    onClickAllowlist = { pendingWhitelistLog = log }
                                 )
                             }
                         }
                     }
                 }
-            }
 
-            // Compact Unified Filter Card: 3 Core Pillars + 2 Preset 1-Tap Blocklists
-            item {
-                Text(
-                    text = strings.protectionPillarsTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-            }
-
-            item {
-                UnifiedProtectionSwitchesCard(
-                    preferences = preferences,
-                    onToggleAdBlock = onToggleAdBlock,
-                    onToggleTrackerBlock = onToggleTrackerBlock,
-                    onToggleMalwareBlock = onToggleMalwareBlock,
-                    onToggleSocialBlock = onToggleSocialBlock,
-                    onToggleGamblingBlock = onToggleGamblingBlock
-                )
-            }
-
-            // Recent Blocked Activity (visible right near the top / minimal scrolling)
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = strings.threatLogTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    if (threatLogs.isNotEmpty()) {
-                        TextButton(onClick = onClearLogs) {
-                            Text(strings.clearLogs)
-                        }
-                    }
-                }
-            }
-
-            if (threatLogs.isEmpty()) {
+                // Unified Frosted Protection Filter Switches + Collapsible Extended Presets
                 item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                    ) {
+                    UnifiedProtectionSwitchesCard(
+                        preferences = preferences,
+                        expandedPresets = showExtendedFilters,
+                        onToggleExpandPresets = { showExtendedFilters = !showExtendedFilters },
+                        onToggleAdBlock = onToggleAdBlock,
+                        onToggleTrackerBlock = onToggleTrackerBlock,
+                        onToggleMalwareBlock = onToggleMalwareBlock,
+                        onToggleSocialBlock = onToggleSocialBlock,
+                        onToggleGamblingBlock = onToggleGamblingBlock
+                    )
+                }
+
+                // 2x2 Frosted Quick Tools Dock (opens ModalBottomSheets)
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = strings.quickToolsTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.padding(horizontal = 2.dp)
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .height(IntrinsicSize.Min),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.VerifiedUser,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
+                            QuickToolTile(
+                                icon = Icons.Filled.Speed,
+                                title = strings.toolIpDnsTitle,
+                                subtitle = when {
+                                    tunnelSpeedResult != null -> String.format("%.1f Mbps", tunnelSpeedResult.downloadMbps)
+                                    publicIpInfo.ip.isNotBlank() -> publicIpInfo.ip
+                                    else -> strings.toolIpDnsSubtitle
+                                },
+                                accent = veloColors.cyan,
+                                isHighlighted = quickDnsResult?.dnsLeakFree == true,
+                                testTag = "tool_ip_dns_card",
+                                onClick = { activeSheet = ShieldSheetType.IP_SPEED },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
                             )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = strings.threatLogEmpty,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            QuickToolTile(
+                                icon = Icons.Filled.SportsEsports,
+                                title = strings.toolGameBoosterTitle,
+                                subtitle = if (preferences.gameBoosterEnabled && vpnState.isGameBoosterActive) {
+                                    "${preferences.gameBoosterAppName.ifBlank { strings.gameBoosterActiveBadge }} • ${vpnState.gamePingMs}ms"
+                                } else {
+                                    selectedGameApp?.appName ?: strings.gameBoosterReadyBadge
+                                },
+                                accent = veloColors.violet,
+                                isHighlighted = preferences.gameBoosterEnabled && vpnState.isGameBoosterActive,
+                                testTag = "tool_game_booster_card",
+                                onClick = { activeSheet = ShieldSheetType.GAME_BOOSTER },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            QuickToolTile(
+                                icon = Icons.Filled.Autorenew,
+                                title = strings.toolAutoRotateTitle,
+                                subtitle = if (preferences.autoIpRotationEnabled && wireGuardPoolCount > 0) {
+                                    formatMmSs(rotationCountdownSeconds)
+                                } else {
+                                    String.format(strings.autoRotateMinuteFormat, preferences.autoIpRotationIntervalMinutes)
+                                },
+                                accent = veloColors.emerald,
+                                isHighlighted = preferences.autoIpRotationEnabled && wireGuardPoolCount > 0,
+                                testTag = "tool_auto_rotate_card",
+                                onClick = { activeSheet = ShieldSheetType.AUTO_ROTATE },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                            )
+                            QuickToolTile(
+                                icon = Icons.Filled.Rule,
+                                title = strings.toolCustomRulesTitle,
+                                subtitle = String.format(strings.toolRulesCountFormat, userRulesCount),
+                                accent = veloColors.amber,
+                                isHighlighted = userRulesCount > 0,
+                                testTag = "tool_custom_rules_card",
+                                onClick = { activeSheet = ShieldSheetType.CUSTOM_RULES },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
                             )
                         }
                     }
                 }
-            } else {
-                items(threatLogs.take(10), key = { it.id }) { log ->
-                    ThreatLogRow(
-                        log = log,
-                        nowMillis = nowMillis,
-                        onClickAllowlist = { pendingWhitelistLog = log }
-                    )
-                }
-            }
 
-            item {
-                IpAndNodeCard(
+                item { Spacer(modifier = Modifier.height(14.dp)) }
+            }
+        }
+    }
+
+    // Active Tool ModalBottomSheet
+    activeSheet?.let { sheetType ->
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { activeSheet = null },
+            sheetState = sheetState,
+            containerColor = veloColors.glassSurfaceElevated
+        ) {
+            when (sheetType) {
+                ShieldSheetType.STATS_HISTORY -> StatsAndHistorySheetContent(
+                    stats7Days = dailyStats7Days,
+                    threatLogs = threatLogs,
+                    nowMillis = nowMillis,
+                    onClearLogs = onClearLogs,
+                    onClickAllowlist = { pendingWhitelistLog = it }
+                )
+                ShieldSheetType.IP_SPEED -> IpAndSpeedSheetContent(
                     vpnState = vpnState,
                     selectedServer = selectedServer,
                     publicIpInfo = publicIpInfo,
                     isFetchingIp = isFetchingIp,
                     quickDnsResult = quickDnsResult,
                     isCheckingQuickDns = isCheckingQuickDns,
+                    tunnelSpeedResult = tunnelSpeedResult,
+                    isRunningSpeedTest = isRunningSpeedTest,
                     onRefreshIp = onRefreshIp,
                     onRunQuickDnsCheck = onRunQuickDnsCheck,
-                    onOpenServers = onOpenServers,
-                    onQuickSwitchToWireGuard = onQuickSwitchToWireGuard
-                )
-            }
-
-            item {
-                GameBoosterCard(
-                    vpnState = vpnState,
-                    preferences = preferences,
-                    selectedGame = selectedGameApp,
-                    allAppsForPicker = gamePickerApps,
-                    gamingLatency = gamingLatency,
-                    isMeasuringLatency = isMeasuringGamingLatency,
-                    isActivatingBooster = isActivatingGameBooster,
-                    onSelectGame = onSelectGameApp,
-                    onMeasureLatency = onMeasureGamingLatency,
-                    onBoostAndPlay = onBoostAndPlayGame,
-                    onRelaunchGame = onRelaunchGame,
-                    onStopBooster = onStopGameBooster
-                )
-            }
-
-            item {
-                AutoIpRotationCard(
-                    autoRotateEnabled = preferences.autoIpRotationEnabled,
-                    intervalMinutes = preferences.autoIpRotationIntervalMinutes,
-                    countdownSeconds = rotationCountdownSeconds,
-                    wireGuardPoolCount = wireGuardPoolCount,
-                    nextServer = nextRotationServer,
-                    vpnState = vpnState,
-                    onToggleAutoRotate = onToggleAutoRotate,
-                    onSelectInterval = onSelectRotateInterval,
-                    onRotateNow = onRotateIpNow
-                )
-            }
-
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    shape = MaterialTheme.shapes.large
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = strings.domainRulesTitle,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            TextButton(
-                                onClick = { showAddRuleDialog = true },
-                                modifier = Modifier.testTag("add_domain_rule_button")
-                            ) {
-                                Icon(Icons.Filled.Add, contentDescription = strings.addDomainRule, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(strings.addAction)
-                            }
-                        }
-
-                        val userRules = remember(customRules) {
-                            customRules.filter {
-                                it.category == RuleCategory.CUSTOM_BLOCK.name || it.category == RuleCategory.ALLOWLIST.name
-                            }
-                        }
-
-                        if (userRules.isEmpty()) {
-                            Text(
-                                text = strings.noRulesYet,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            userRules.take(5).forEach { rule ->
-                                val isAllow = rule.category == RuleCategory.ALLOWLIST.name
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = if (isAllow) "ALLOW" else "BLOCK",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isAllow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                                    )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Text(
-                                        text = rule.domain,
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFontFamily),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    IconButton(onClick = { onDeleteRule(rule.id) }) {
-                                        Icon(
-                                            imageVector = Icons.Filled.DeleteOutline,
-                                            contentDescription = strings.deleteServer,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        OutlinedButton(
-                            onClick = onTestFilter,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("test_threat_filter_button"),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.BugReport,
-                                contentDescription = strings.testThreatSample,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(strings.testThreatSample)
-                        }
+                    onRunSpeedBenchmark = onRunSpeedBenchmark,
+                    onOpenServers = {
+                        activeSheet = null
+                        onOpenServers()
+                    },
+                    onQuickSwitchToWireGuard = {
+                        activeSheet = null
+                        onQuickSwitchToWireGuard()
                     }
+                )
+                ShieldSheetType.GAME_BOOSTER -> Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 18.dp, bottom = 28.dp)
+                ) {
+                    GameBoosterCard(
+                        vpnState = vpnState,
+                        preferences = preferences,
+                        selectedGame = selectedGameApp,
+                        allAppsForPicker = gamePickerApps,
+                        gamingLatency = gamingLatency,
+                        isMeasuringLatency = isMeasuringGamingLatency,
+                        isActivatingBooster = isActivatingGameBooster,
+                        onSelectGame = onSelectGameApp,
+                        onMeasureLatency = onMeasureGamingLatency,
+                        onBoostAndPlay = onBoostAndPlayGame,
+                        onRelaunchGame = onRelaunchGame,
+                        onStopBooster = onStopGameBooster
+                    )
                 }
+                ShieldSheetType.AUTO_ROTATE -> Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 18.dp, bottom = 28.dp)
+                ) {
+                    AutoIpRotationCard(
+                        autoRotateEnabled = preferences.autoIpRotationEnabled,
+                        intervalMinutes = preferences.autoIpRotationIntervalMinutes,
+                        countdownSeconds = rotationCountdownSeconds,
+                        wireGuardPoolCount = wireGuardPoolCount,
+                        nextServer = nextRotationServer,
+                        vpnState = vpnState,
+                        onToggleAutoRotate = onToggleAutoRotate,
+                        onSelectInterval = onSelectRotateInterval,
+                        onRotateNow = onRotateIpNow
+                    )
+                }
+                ShieldSheetType.CUSTOM_RULES -> CustomRulesSheetContent(
+                    customRules = customRules,
+                    onOpenAddRule = { showAddRuleDialog = true },
+                    onDeleteRule = onDeleteRule,
+                    onTestFilter = onTestFilter,
+                    onExportRulePack = onExportRulePack,
+                    onImportRulePack = onImportRulePack
+                )
             }
-
-            item { Spacer(modifier = Modifier.height(12.dp)) }
         }
     }
 
@@ -674,39 +767,13 @@ fun ShieldScreen(
     }
 
     pendingWhitelistLog?.let { log ->
-        AlertDialog(
-            onDismissRequest = { pendingWhitelistLog = null },
-            icon = {
-                Icon(
-                    imageVector = Icons.Filled.CheckCircle,
-                    contentDescription = null,
-                    tint = CyberEmerald
-                )
-            },
-            title = { Text(strings.whitelistDialogTitle) },
-            text = {
-                Text(
-                    text = String.format(strings.whitelistDialogBodyFormat, log.domain),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onWhitelistDomain(log.domain)
-                        pendingWhitelistLog = null
-                        onShowMessage(String.format(strings.whitelistAddedMessageFormat, log.domain))
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = CyberEmerald),
-                    modifier = Modifier.testTag("whitelist_confirm_button")
-                ) {
-                    Text(strings.whitelistConfirmButton)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingWhitelistLog = null }) {
-                    Text(strings.cancelAction)
-                }
+        WhitelistConfirmDialog(
+            domain = log.domain,
+            onDismiss = { pendingWhitelistLog = null },
+            onConfirm = {
+                onWhitelistDomain(log.domain)
+                pendingWhitelistLog = null
+                onShowMessage(String.format(strings.whitelistAddedMessageFormat, log.domain))
             }
         )
     }
@@ -715,25 +782,28 @@ fun ShieldScreen(
 @Composable
 private fun HeroShieldCard(
     vpnState: VpnRuntimeState,
+    selectedServer: VpnServerProfile?,
     selectedIsLocalDnsOnly: Boolean,
-    selectedProtocol: String?,
     elapsedSeconds: Long,
     onToggle: () -> Unit,
     onQuickPause5m: () -> Unit,
-    onResumeQuickPause: () -> Unit
+    onResumeQuickPause: () -> Unit,
+    onOpenServers: () -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val veloColors = VeloTheme.colors
     val isConnected = vpnState.connectionState == VpnConnectionState.CONNECTED
     val isConnecting = vpnState.connectionState == VpnConnectionState.CONNECTING
     val isPaused = vpnState.isQuickPaused
     val isError = vpnState.connectionState == VpnConnectionState.ERROR
+    val selectedProtocol = selectedServer?.protocol
 
     val coreColor by animateColorAsState(
         targetValue = when {
-            isPaused -> CyberAmber
-            vpnState.connectionState == VpnConnectionState.CONNECTED -> CyberEmerald
-            vpnState.connectionState == VpnConnectionState.CONNECTING -> ElectricCyan
-            vpnState.connectionState == VpnConnectionState.ERROR -> MaterialTheme.colorScheme.error
+            isPaused -> veloColors.amber
+            isConnected -> veloColors.emerald
+            isConnecting -> veloColors.cyan
+            isError -> veloColors.crimson
             else -> Color(0xFF64748B)
         },
         animationSpec = spring(),
@@ -741,14 +811,14 @@ private fun HeroShieldCard(
     )
 
     val secondaryGlow = when {
-        isConnected -> ElectricCyan
-        isPaused -> CyberAmber
+        isConnected -> veloColors.cyan
+        isPaused -> veloColors.amber
         else -> coreColor
     }
 
     val infiniteTransition = rememberInfiniteTransition(label = "radarPulse")
     val pulseRadius by infiniteTransition.animateFloat(
-        initialValue = 0.55f,
+        initialValue = 0.56f,
         targetValue = 1.0f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = if (isConnecting) 900 else 2200, easing = FastOutSlowInEasing),
@@ -766,16 +836,14 @@ private fun HeroShieldCard(
         label = "sweepAngle"
     )
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(
-            width = if (isConnected || isPaused) 1.5.dp else 1.dp,
-            color = when {
-                isConnected -> CyberEmerald.copy(alpha = 0.55f)
-                isPaused -> CyberAmber.copy(alpha = 0.55f)
-                else -> MaterialTheme.colorScheme.outline
-            }
-        ),
+    VeloGlassCard(
+        elevated = true,
+        borderWidth = if (isConnected || isPaused) 1.5.dp else 1.dp,
+        borderColor = when {
+            isConnected -> veloColors.emerald.copy(alpha = 0.55f)
+            isPaused -> veloColors.amber.copy(alpha = 0.55f)
+            else -> veloColors.glassBorder
+        },
         shape = MaterialTheme.shapes.extraLarge
     ) {
         Column(
@@ -784,7 +852,7 @@ private fun HeroShieldCard(
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            secondaryGlow.copy(alpha = if (isConnected) 0.16f else if (isPaused) 0.14f else 0.05f),
+                            secondaryGlow.copy(alpha = if (isConnected) 0.16f else if (isPaused) 0.14f else 0.04f),
                             Color.Transparent
                         ),
                         radius = 650f
@@ -794,7 +862,7 @@ private fun HeroShieldCard(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
-                modifier = Modifier.size(156.dp),
+                modifier = Modifier.size(152.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
@@ -818,7 +886,7 @@ private fun HeroShieldCard(
                         )
 
                         drawArc(
-                            color = coreColor.copy(alpha = 0.8f),
+                            color = coreColor.copy(alpha = 0.85f),
                             startAngle = sweepAngle,
                             sweepAngle = 72f,
                             useCenter = false,
@@ -830,17 +898,14 @@ private fun HeroShieldCard(
                 Surface(
                     shape = CircleShape,
                     color = when {
-                        isConnected -> CyberEmerald
-                        isPaused -> CyberAmber.copy(alpha = 0.2f)
+                        isConnected -> veloColors.emerald
+                        isPaused -> veloColors.amberDim
                         else -> MaterialTheme.colorScheme.surfaceVariant
                     },
-                    border = BorderStroke(
-                        width = 2.5.dp,
-                        color = coreColor
-                    ),
-                    shadowElevation = if (isConnected) 16.dp else 2.dp,
+                    border = BorderStroke(2.5.dp, coreColor),
+                    shadowElevation = if (isConnected) 14.dp else 2.dp,
                     modifier = Modifier
-                        .size(104.dp)
+                        .size(102.dp)
                         .clip(CircleShape)
                         .clickable(onClick = if (isPaused) onResumeQuickPause else onToggle)
                         .testTag("vpn_toggle_button")
@@ -858,7 +923,7 @@ private fun HeroShieldCard(
                             },
                             contentDescription = if (isConnected) strings.tapToDisconnect else strings.tapToConnect,
                             tint = if (isConnected) MaterialTheme.colorScheme.onPrimary else coreColor,
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(34.dp)
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
@@ -883,9 +948,9 @@ private fun HeroShieldCard(
             Text(
                 text = when {
                     isPaused -> strings.quickPausedStatus
-                    vpnState.connectionState == VpnConnectionState.CONNECTED -> strings.statusProtected
-                    vpnState.connectionState == VpnConnectionState.CONNECTING -> strings.statusConnecting
-                    vpnState.connectionState == VpnConnectionState.ERROR -> strings.statusError
+                    isConnected -> strings.statusProtected
+                    isConnecting -> strings.statusConnecting
+                    isError -> strings.statusError
                     else -> strings.statusUnprotected
                 },
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
@@ -898,19 +963,21 @@ private fun HeroShieldCard(
             Text(
                 text = when {
                     isPaused -> "${strings.quickPausedSubtitle} ${formatMmSs(vpnState.quickPauseRemainingSeconds)}"
-                    vpnState.connectionState == VpnConnectionState.CONNECTED -> when {
+                    isConnected -> when {
                         selectedIsLocalDnsOnly -> strings.protectedLocalDnsSubtitle
                         selectedProtocol == VpnProtocol.OPENVPN.name -> strings.protectedOpenVpnSubtitle
                         selectedProtocol == VpnProtocol.IKEV2.name -> strings.protectedIkev2Subtitle
                         else -> strings.protectedSubtitle
                     }
-                    vpnState.connectionState == VpnConnectionState.CONNECTING -> strings.connectingSubtitle
-                    vpnState.connectionState == VpnConnectionState.ERROR -> vpnState.errorMessage ?: strings.unprotectedSubtitle
+                    isConnecting -> strings.connectingSubtitle
+                    isError -> vpnState.errorMessage ?: strings.unprotectedSubtitle
                     else -> strings.unprotectedSubtitle
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
 
             AnimatedVisibility(visible = isConnected) {
@@ -921,7 +988,7 @@ private fun HeroShieldCard(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                        color = veloColors.emeraldDim
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -930,21 +997,21 @@ private fun HeroShieldCard(
                             Icon(
                                 imageVector = Icons.Filled.Lock,
                                 contentDescription = null,
-                                tint = CyberEmerald,
+                                tint = veloColors.emerald,
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = formatElapsed(elapsedSeconds),
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                color = CyberEmerald
+                                color = veloColors.emerald
                             )
                         }
                     }
 
                     OutlinedButton(
                         onClick = onQuickPause5m,
-                        border = BorderStroke(1.dp, CyberAmber.copy(alpha = 0.65f)),
+                        border = BorderStroke(1.dp, veloColors.amber.copy(alpha = 0.65f)),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier
                             .heightIn(min = 36.dp)
@@ -953,14 +1020,14 @@ private fun HeroShieldCard(
                         Icon(
                             imageVector = Icons.Filled.PauseCircleOutline,
                             contentDescription = strings.quickPause5mButton,
-                            tint = CyberAmber,
+                            tint = veloColors.amber,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = strings.quickPause5mButton,
                             style = MaterialTheme.typography.labelMedium,
-                            color = CyberAmber,
+                            color = veloColors.amber,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -972,8 +1039,8 @@ private fun HeroShieldCard(
                 Button(
                     onClick = onResumeQuickPause,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = CyberAmber,
-                        contentColor = Color(0xFF1F1600)
+                        containerColor = veloColors.amber,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
                     ),
                     modifier = Modifier
                         .padding(top = 10.dp)
@@ -998,8 +1065,59 @@ private fun HeroShieldCard(
                 Text(
                     text = strings.tapToConnect,
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (isError) veloColors.crimson else MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Active node / server switcher pill
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.62f))
+                    .clickable(onClick = onOpenServers)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .testTag("selected_server_row"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Public,
+                    contentDescription = strings.selectedNodeLabel,
+                    tint = veloColors.cyan,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = selectedServer?.name ?: vpnState.activeProfileName,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = selectedServer?.regionLabel ?: vpnState.activeRegionLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (selectedServer != null && selectedServer.latencyMs > 0) {
+                    Text(
+                        text = "${selectedServer.latencyMs}ms",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                        color = veloColors.emerald,
+                        modifier = Modifier.padding(end = 4.dp)
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = strings.navServers,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -1009,6 +1127,8 @@ private fun HeroShieldCard(
 @Composable
 private fun UnifiedProtectionSwitchesCard(
     preferences: UserSecurityPreferences,
+    expandedPresets: Boolean,
+    onToggleExpandPresets: () -> Unit,
     onToggleAdBlock: (Boolean) -> Unit,
     onToggleTrackerBlock: (Boolean) -> Unit,
     onToggleMalwareBlock: (Boolean) -> Unit,
@@ -1016,61 +1136,89 @@ private fun UnifiedProtectionSwitchesCard(
     onToggleGamblingBlock: (Boolean) -> Unit
 ) {
     val strings = LocalAppStrings.current
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        shape = MaterialTheme.shapes.large
-    ) {
+    val veloColors = VeloTheme.colors
+
+    VeloGlassCard {
         Column(modifier = Modifier.fillMaxWidth()) {
             CompactShieldToggleItem(
                 icon = Icons.Filled.Block,
                 title = strings.adBlockerTitle,
                 description = strings.adBlockerDesc,
                 checked = preferences.adBlockEnabled,
-                accentColor = MaterialTheme.colorScheme.primary,
+                accentColor = veloColors.emerald,
                 testTag = "toggle_ad_block",
                 onCheckedChange = onToggleAdBlock
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+            HorizontalDivider(color = veloColors.subtleDivider)
             CompactShieldToggleItem(
                 icon = Icons.Filled.TrackChanges,
                 title = strings.trackerBlockerTitle,
                 description = strings.trackerBlockerDesc,
                 checked = preferences.trackerBlockEnabled,
-                accentColor = MaterialTheme.colorScheme.secondary,
+                accentColor = veloColors.cyan,
                 testTag = "toggle_tracker_block",
                 onCheckedChange = onToggleTrackerBlock
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+            HorizontalDivider(color = veloColors.subtleDivider)
             CompactShieldToggleItem(
                 icon = Icons.Filled.Security,
                 title = strings.malwareBlockerTitle,
                 description = strings.malwareBlockerDesc,
                 checked = preferences.malwareBlockEnabled,
-                accentColor = MaterialTheme.colorScheme.error,
+                accentColor = veloColors.crimson,
                 testTag = "toggle_malware_block",
                 onCheckedChange = onToggleMalwareBlock
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
-            CompactShieldToggleItem(
-                icon = Icons.Filled.Share,
-                title = strings.socialBlockerTitle,
-                description = strings.socialBlockerDesc,
-                checked = preferences.socialBlockEnabled,
-                accentColor = CyberViolet,
-                testTag = "toggle_social_block",
-                onCheckedChange = onToggleSocialBlock
-            )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
-            CompactShieldToggleItem(
-                icon = Icons.Filled.Casino,
-                title = strings.gamblingBlockerTitle,
-                description = strings.gamblingBlockerDesc,
-                checked = preferences.gamblingBlockEnabled,
-                accentColor = CyberAmber,
-                testTag = "toggle_gambling_block",
-                onCheckedChange = onToggleGamblingBlock
-            )
+            HorizontalDivider(color = veloColors.subtleDivider)
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpandPresets)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .testTag("toggle_extended_presets_row"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = strings.presetBlocklistsToggleLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = veloColors.cyan,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = if (expandedPresets) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = strings.presetBlocklistsToggleLabel,
+                    tint = veloColors.cyan
+                )
+            }
+
+            AnimatedVisibility(visible = expandedPresets) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = veloColors.subtleDivider)
+                    CompactShieldToggleItem(
+                        icon = Icons.Filled.Share,
+                        title = strings.socialBlockerTitle,
+                        description = strings.socialBlockerDesc,
+                        checked = preferences.socialBlockEnabled,
+                        accentColor = veloColors.violet,
+                        testTag = "toggle_social_block",
+                        onCheckedChange = onToggleSocialBlock
+                    )
+                    HorizontalDivider(color = veloColors.subtleDivider)
+                    CompactShieldToggleItem(
+                        icon = Icons.Filled.Casino,
+                        title = strings.gamblingBlockerTitle,
+                        description = strings.gamblingBlockerDesc,
+                        checked = preferences.gamblingBlockEnabled,
+                        accentColor = veloColors.amber,
+                        testTag = "toggle_gambling_block",
+                        onCheckedChange = onToggleGamblingBlock
+                    )
+                }
+            }
         }
     }
 }
@@ -1137,313 +1285,6 @@ private fun CompactShieldToggleItem(
 }
 
 @Composable
-private fun IpAndNodeCard(
-    vpnState: VpnRuntimeState,
-    selectedServer: VpnServerProfile?,
-    publicIpInfo: PublicIpInfo,
-    isFetchingIp: Boolean,
-    quickDnsResult: QuickDnsLatencyResult?,
-    isCheckingQuickDns: Boolean,
-    onRefreshIp: () -> Unit,
-    onRunQuickDnsCheck: () -> Unit,
-    onOpenServers: () -> Unit,
-    onQuickSwitchToWireGuard: () -> Unit
-) {
-    val strings = LocalAppStrings.current
-    val isConnected = vpnState.connectionState == VpnConnectionState.CONNECTED
-    val isLocalDns = selectedServer?.isLocalDnsOnly ?: vpnState.isLocalDnsOnly
-
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        shape = MaterialTheme.shapes.large
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = if (isLocalDns) strings.localDnsTunnelLabel else strings.maskedIpLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = if (isConnected) {
-                            if (isLocalDns) vpnState.dnsServer else (selectedServer?.virtualIp ?: vpnState.virtualIp)
-                        } else {
-                            "--.--.--.--"
-                        },
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp
-                        ),
-                        color = if (isConnected) CyberEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = if (isConnected) {
-                            if (isLocalDns) "DoH Port 53" else "DNS ${vpnState.dnsServer}"
-                        } else {
-                            "---"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .clickable(enabled = !isFetchingIp, onClick = onRefreshIp)
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = strings.realIpLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = strings.realIpLabel,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    val detectedCountry = when {
-                        publicIpInfo.country.isNotBlank() && publicIpInfo.countryCode.isNotBlank() ->
-                            "${publicIpInfo.country} (${publicIpInfo.countryCode})"
-                        publicIpInfo.country.isNotBlank() -> publicIpInfo.country
-                        publicIpInfo.countryCode.isNotBlank() -> publicIpInfo.countryCode
-                        else -> ""
-                    }
-                    val ipCaption = when {
-                        isLocalDns -> strings.originalIpDnsOnlyLabel
-                        isConnected && detectedCountry.isNotBlank() -> detectedCountry
-                        isConnected -> selectedServer?.regionLabel ?: strings.hiddenValue
-                        detectedCountry.isNotBlank() -> detectedCountry
-                        else -> "---"
-                    }
-                    Text(
-                        text = when {
-                            isFetchingIp -> strings.detectingIp
-                            publicIpInfo.ip.isNotBlank() -> publicIpInfo.ip
-                            else -> "---"
-                        },
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp
-                        ),
-                        color = if (isConnected && !isLocalDns) CyberEmerald else if (isConnected) MaterialTheme.colorScheme.secondary else CyberAmber,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = ipCaption,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isConnected && !isLocalDns && detectedCountry.isNotBlank()) {
-                            ElectricCyan
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            // Quick Latency & DNS Leak Check row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
-                    .clickable(enabled = !isCheckingQuickDns, onClick = onRunQuickDnsCheck)
-                    .padding(horizontal = 12.dp, vertical = 9.dp)
-                    .testTag("quick_dns_latency_button"),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (isCheckingQuickDns) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = ElectricCyan
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Filled.Speed,
-                        contentDescription = strings.quickDnsTestButton,
-                        tint = if (quickDnsResult?.dnsLeakFree == true) CyberEmerald else ElectricCyan,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                val quickStatusText = when {
-                    isCheckingQuickDns -> strings.quickDnsChecking
-                    quickDnsResult == null -> strings.quickDnsTestButton
-                    quickDnsResult.dnsLeakFree -> String.format(
-                        strings.quickDnsLeakFreeFormat,
-                        quickDnsResult.latencyMs.coerceAtLeast(1),
-                        quickDnsResult.activeDnsDisplay
-                    )
-                    else -> String.format(
-                        strings.quickDnsLeakWarningFormat,
-                        quickDnsResult.latencyMs.coerceAtLeast(1),
-                        quickDnsResult.activeDnsDisplay
-                    )
-                }
-                Text(
-                    text = quickStatusText,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = when {
-                        quickDnsResult == null -> ElectricCyan
-                        quickDnsResult.dnsLeakFree -> CyberEmerald
-                        else -> CyberAmber
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
-                    .clickable(onClick = onOpenServers)
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-                    .testTag("selected_server_row"),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Public,
-                    contentDescription = strings.selectedNodeLabel,
-                    tint = MaterialTheme.colorScheme.secondary
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = selectedServer?.name ?: vpnState.activeProfileName,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = if (isLocalDns) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer
-                        ) {
-                            val badgeLabel = when {
-                                isLocalDns -> strings.keepOriginalIpBadge
-                                selectedServer?.protocol == VpnProtocol.OPENVPN.name -> strings.openVpnBadge
-                                selectedServer?.protocol == VpnProtocol.IKEV2.name -> strings.ikev2Badge
-                                else -> strings.maskIpBadge
-                            }
-                            Text(
-                                text = badgeLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isLocalDns) CyberEmerald else ElectricCyan,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        text = selectedServer?.regionLabel ?: vpnState.activeRegionLabel,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (selectedServer != null && selectedServer.latencyMs > 0) {
-                    Text(
-                        text = "${selectedServer.latencyMs}ms",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CyberEmerald,
-                        modifier = Modifier.padding(end = 6.dp)
-                    )
-                }
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = strings.navServers,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            if (isLocalDns) {
-                OutlinedButton(
-                    onClick = onQuickSwitchToWireGuard,
-                    border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.65f)),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = ElectricCyan
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("quick_switch_wireguard_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.SwapHoriz,
-                        contentDescription = strings.quickSwitchToWireGuardButton,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = strings.quickSwitchToWireGuardButton,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun TelemetryStatTile(
     label: String,
     value: String,
@@ -1451,10 +1292,8 @@ private fun TelemetryStatTile(
     valueFontSizeSp: Float = 16f,
     modifier: Modifier = Modifier
 ) {
-    Card(
+    VeloGlassCard(
         modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         shape = MaterialTheme.shapes.medium
     ) {
         Column(
@@ -1487,202 +1326,73 @@ private fun TelemetryStatTile(
 }
 
 @Composable
-private fun ThreatLogRow(
-    log: ThreatLogEntity,
-    nowMillis: Long,
-    onClickAllowlist: () -> Unit
+private fun QuickToolTile(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    accent: Color,
+    isHighlighted: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val strings = LocalAppStrings.current
-    val appIconBitmap = rememberAppIconBitmap(context, log.appPackageName)
-    val relativeTimeText = remember(log.timestamp, nowMillis, strings) {
-        formatRelativeTime(log.timestamp, nowMillis, strings)
-    }
-
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        shape = MaterialTheme.shapes.medium,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium)
-            .clickable(onClick = onClickAllowlist)
-            .testTag("threat_log_row_${log.id}")
+    val veloColors = VeloTheme.colors
+    VeloGlassCard(
+        modifier = modifier.testTag(testTag),
+        borderColor = if (isHighlighted) accent.copy(alpha = 0.55f) else veloColors.glassBorder,
+        onClick = onClick
     ) {
-        Row(
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .fillMaxSize()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            if (appIconBitmap != null) {
-                Image(
-                    bitmap = appIconBitmap,
-                    contentDescription = log.appLabel.ifBlank { log.appPackageName },
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                )
-            } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.error.copy(alpha = 0.14f)),
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(accent.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.GppBad,
-                        contentDescription = log.actionTaken,
-                        tint = MaterialTheme.colorScheme.error,
+                        imageVector = icon,
+                        contentDescription = title,
+                        tint = accent,
                         modifier = Modifier.size(18.dp)
                     )
                 }
+                if (isHighlighted) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(accent)
+                    )
+                }
             }
-
-            Spacer(modifier = Modifier.width(10.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Column {
                 Text(
-                    text = log.domain,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                val appMeta = if (log.appLabel.isNotBlank()) "${log.appLabel} • " else ""
                 Text(
-                    text = "$appMeta${log.category} • $relativeTimeText",
+                    text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-
-            Spacer(modifier = Modifier.width(6.dp))
-
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = CyberEmerald.copy(alpha = 0.14f)
-            ) {
-                Text(
-                    text = strings.tapToAllowHint,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = CyberEmerald,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                )
-            }
         }
-    }
-}
-
-@Composable
-private fun rememberAppIconBitmap(context: Context, packageName: String): ImageBitmap? {
-    return remember(packageName) {
-        if (packageName.isBlank()) {
-            null
-        } else {
-            runCatching {
-                val drawable = context.packageManager.getApplicationIcon(packageName)
-                drawable.toBitmap(72, 72).asImageBitmap()
-            }.getOrNull()
-        }
-    }
-}
-
-@Composable
-private fun AddDomainRuleDialog(
-    onDismiss: () -> Unit,
-    onConfirm: (String, Boolean) -> Unit
-) {
-    val strings = LocalAppStrings.current
-    var domain by remember { mutableStateOf("") }
-    var isAllowlist by remember { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(strings.addDomainRule) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = domain,
-                    onValueChange = { domain = it },
-                    label = { Text(strings.domainHint) },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("domain_rule_input")
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = !isAllowlist,
-                        onClick = { isAllowlist = false },
-                        label = { Text(strings.blockOption) }
-                    )
-                    FilterChip(
-                        selected = isAllowlist,
-                        onClick = { isAllowlist = true },
-                        label = { Text(strings.allowOption) }
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onConfirm(domain, isAllowlist) },
-                enabled = domain.isNotBlank() && domain.contains("."),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-            ) {
-                Text(strings.addAction)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(strings.cancelAction)
-            }
-        }
-    )
-}
-
-private fun formatRelativeTime(timestampMs: Long, nowMs: Long, strings: AppStrings): String {
-    val diffSec = ((nowMs - timestampMs) / 1000L).coerceAtLeast(0L)
-    return when {
-        diffSec < 60L -> strings.relativeJustNow
-        diffSec < 3600L -> String.format(strings.relativeMinutesAgoFormat, (diffSec / 60L).toInt())
-        diffSec < 86_400L -> String.format(strings.relativeHoursAgoFormat, (diffSec / 3600L).toInt())
-        else -> SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timestampMs))
-    }
-}
-
-private fun formatElapsed(totalSeconds: Long): String {
-    val hours = totalSeconds / 3600
-    val minutes = (totalSeconds % 3600) / 60
-    val seconds = totalSeconds % 60
-    return String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, seconds)
-}
-
-private fun formatMmSs(totalSeconds: Int): String {
-    val safe = totalSeconds.coerceAtLeast(0)
-    return String.format(Locale.US, "%02d:%02d", safe / 60, safe % 60)
-}
-
-private fun formatBytes(bytes: Long): String {
-    return when {
-        bytes < 1024L -> "$bytes B"
-        bytes < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
-        bytes < 1024L * 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
-        else -> String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
-    }
-}
-
-private fun formatSpeedCompact(bytesPerSec: Long): String {
-    val kbps = bytesPerSec / 1024.0
-    return when {
-        bytesPerSec <= 0L -> "0K"
-        kbps < 1024.0 -> String.format(Locale.US, "%.0fK", kbps)
-        else -> String.format(Locale.US, "%.1fM", kbps / 1024.0)
     }
 }

@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.update.AppUpdateManager
 import kotlinx.coroutines.flow.Flow
@@ -25,19 +26,51 @@ enum class AppLanguage(val code: String, val label: String) {
 
 enum class SplitTunnelMode {
     EXCLUDE_SELECTED,
-    INCLUDE_ONLY_SELECTED
+    INCLUDE_ONLY_SELECTED,
+    FIREWALL_BLOCK_SELECTED
 }
 
 enum class DnsProvider(val label: String, val dohUrl: String, val ipAddress: String, val secondaryIp: String) {
+    DEFAULT("Default (System)", "", "1.1.1.1", "8.8.8.8"),
     CLOUDFLARE("Cloudflare 1.1.1.1", "https://cloudflare-dns.com/dns-query", "1.1.1.1", "1.0.0.1"),
-    QUAD9("Quad9 Malware Shield", "https://dns.quad9.net/dns-query", "9.9.9.9", "149.112.112.112"),
     ADGUARD("AdGuard DNS (Ad + Malware)", "https://dns.adguard-dns.com/dns-query", "94.140.14.14", "94.140.15.15"),
     GOOGLE("Google DNS (8.8.8.8)", "https://dns.google/dns-query", "8.8.8.8", "8.8.4.4"),
+    QUAD9("Quad9 Malware Shield", "https://dns.quad9.net/dns-query", "9.9.9.9", "149.112.112.112"),
     MULLVAD("Mullvad Adblock DNS", "https://adblock.dns.mullvad.net/dns-query", "194.242.2.4", "94.140.14.14")
+}
+
+enum class AppThemeMode(val code: String) {
+    SYSTEM("system"),
+    DARK("dark"),
+    LIGHT("light");
+
+    companion object {
+        fun fromCode(code: String?): AppThemeMode = entries.firstOrNull { it.code == code } ?: SYSTEM
+    }
+}
+
+enum class PublicWifiProtectionMode {
+    OFF,
+    NOTIFY_ONLY,
+    AUTO_PROTECT
+}
+
+enum class BrowserUserAgentMode(val userAgentString: String) {
+    ANDROID(
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    ),
+    DESKTOP(
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    ),
+    PRIVATE(
+        "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    )
 }
 
 data class UserSecurityPreferences(
     val language: AppLanguage = AppLanguage.VI,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val publicWifiMode: PublicWifiProtectionMode = PublicWifiProtectionMode.NOTIFY_ONLY,
     val adBlockEnabled: Boolean = true,
     val trackerBlockEnabled: Boolean = true,
     val malwareBlockEnabled: Boolean = true,
@@ -59,12 +92,26 @@ data class UserSecurityPreferences(
     val gameBoosterAppName: String = "",
     val gameBoosterBackupSplitMode: SplitTunnelMode? = null,
     val gameBoosterBackupDnsProvider: DnsProvider? = null,
+    val customGamePackages: Set<String> = emptySet(),
+    val gameOptimizeDndEnabled: Boolean = true,
+    val gameOptimizeRotationLockEnabled: Boolean = true,
+    val gameFloatingHudEnabled: Boolean = false,
+    val gameNetworkFirewallEnabled: Boolean = false,
+    val gameWhitelistPackages: Set<String> = emptySet(),
+    val browserAdBlockEnabled: Boolean = true,
+    val browserWebRtcBlockEnabled: Boolean = true,
+    val browserHttpsOnlyEnabled: Boolean = true,
+    val browserBlockThirdPartyCookies: Boolean = true,
+    val browserUserAgentMode: BrowserUserAgentMode = BrowserUserAgentMode.ANDROID,
+    val browserSiteWhitelist: Set<String> = emptySet(),
     val updateRepo: String = AppUpdateManager.DEFAULT_UPDATE_REPO
 )
 
 class UserPreferencesRepository(private val context: Context) {
     private object Keys {
         val LANGUAGE = stringPreferencesKey("language")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val PUBLIC_WIFI_MODE = stringPreferencesKey("public_wifi_mode")
         val AD_BLOCK = booleanPreferencesKey("ad_block_enabled")
         val TRACKER_BLOCK = booleanPreferencesKey("tracker_block_enabled")
         val MALWARE_BLOCK = booleanPreferencesKey("malware_block_enabled")
@@ -86,6 +133,18 @@ class UserPreferencesRepository(private val context: Context) {
         val GAME_BOOSTER_APP_NAME = stringPreferencesKey("game_booster_app_name")
         val GAME_BOOSTER_BACKUP_SPLIT = stringPreferencesKey("game_booster_backup_split_mode")
         val GAME_BOOSTER_BACKUP_DNS = stringPreferencesKey("game_booster_backup_dns_provider")
+        val CUSTOM_GAME_PACKAGES = stringSetPreferencesKey("custom_game_packages")
+        val GAME_OPT_DND = booleanPreferencesKey("game_opt_dnd")
+        val GAME_OPT_ROTATION_LOCK = booleanPreferencesKey("game_opt_rotation_lock")
+        val GAME_FLOATING_HUD = booleanPreferencesKey("game_floating_hud_enabled")
+        val GAME_NETWORK_FIREWALL = booleanPreferencesKey("game_network_firewall_enabled")
+        val GAME_WHITELIST_PACKAGES = stringSetPreferencesKey("game_whitelist_packages")
+        val BROWSER_AD_BLOCK = booleanPreferencesKey("browser_ad_block")
+        val BROWSER_WEBRTC_BLOCK = booleanPreferencesKey("browser_webrtc_block")
+        val BROWSER_HTTPS_ONLY = booleanPreferencesKey("browser_https_only")
+        val BROWSER_BLOCK_3P_COOKIES = booleanPreferencesKey("browser_block_3p_cookies")
+        val BROWSER_UA_MODE = stringPreferencesKey("browser_ua_mode")
+        val BROWSER_SITE_WHITELIST = stringSetPreferencesKey("browser_site_whitelist")
     }
 
     val preferencesFlow: Flow<UserSecurityPreferences> = context.aegisDataStore.data.map { prefs ->
@@ -93,6 +152,10 @@ class UserPreferencesRepository(private val context: Context) {
         val validInterval = if (savedInterval in listOf(1, 3, 5, 15)) savedInterval else 5
         UserSecurityPreferences(
             language = AppLanguage.fromCode(prefs[Keys.LANGUAGE]),
+            themeMode = AppThemeMode.fromCode(prefs[Keys.THEME_MODE]),
+            publicWifiMode = prefs[Keys.PUBLIC_WIFI_MODE]?.let {
+                runCatching { PublicWifiProtectionMode.valueOf(it) }.getOrNull()
+            } ?: PublicWifiProtectionMode.NOTIFY_ONLY,
             adBlockEnabled = prefs[Keys.AD_BLOCK] ?: true,
             trackerBlockEnabled = prefs[Keys.TRACKER_BLOCK] ?: true,
             malwareBlockEnabled = prefs[Keys.MALWARE_BLOCK] ?: true,
@@ -122,12 +185,34 @@ class UserPreferencesRepository(private val context: Context) {
             gameBoosterBackupDnsProvider = prefs[Keys.GAME_BOOSTER_BACKUP_DNS]?.let {
                 runCatching { DnsProvider.valueOf(it) }.getOrNull()
             },
+            customGamePackages = prefs[Keys.CUSTOM_GAME_PACKAGES] ?: emptySet(),
+            gameOptimizeDndEnabled = prefs[Keys.GAME_OPT_DND] ?: true,
+            gameOptimizeRotationLockEnabled = prefs[Keys.GAME_OPT_ROTATION_LOCK] ?: true,
+            gameFloatingHudEnabled = prefs[Keys.GAME_FLOATING_HUD] ?: false,
+            gameNetworkFirewallEnabled = prefs[Keys.GAME_NETWORK_FIREWALL] ?: false,
+            gameWhitelistPackages = prefs[Keys.GAME_WHITELIST_PACKAGES] ?: emptySet(),
+            browserAdBlockEnabled = prefs[Keys.BROWSER_AD_BLOCK] ?: true,
+            browserWebRtcBlockEnabled = prefs[Keys.BROWSER_WEBRTC_BLOCK] ?: true,
+            browserHttpsOnlyEnabled = prefs[Keys.BROWSER_HTTPS_ONLY] ?: true,
+            browserBlockThirdPartyCookies = prefs[Keys.BROWSER_BLOCK_3P_COOKIES] ?: true,
+            browserUserAgentMode = prefs[Keys.BROWSER_UA_MODE]?.let {
+                runCatching { BrowserUserAgentMode.valueOf(it) }.getOrNull()
+            } ?: BrowserUserAgentMode.ANDROID,
+            browserSiteWhitelist = prefs[Keys.BROWSER_SITE_WHITELIST] ?: emptySet(),
             updateRepo = AppUpdateManager.DEFAULT_UPDATE_REPO
         )
     }
 
     suspend fun setLanguage(language: AppLanguage) {
         context.aegisDataStore.edit { it[Keys.LANGUAGE] = language.code }
+    }
+
+    suspend fun setThemeMode(mode: AppThemeMode) {
+        context.aegisDataStore.edit { it[Keys.THEME_MODE] = mode.code }
+    }
+
+    suspend fun setPublicWifiMode(mode: PublicWifiProtectionMode) {
+        context.aegisDataStore.edit { it[Keys.PUBLIC_WIFI_MODE] = mode.name }
     }
 
     suspend fun setAdBlockEnabled(enabled: Boolean) {
@@ -199,6 +284,84 @@ class UserPreferencesRepository(private val context: Context) {
         context.aegisDataStore.edit {
             it[Keys.GAME_BOOSTER_PACKAGE] = packageName
             it[Keys.GAME_BOOSTER_APP_NAME] = appName
+        }
+    }
+
+    suspend fun addCustomGamePackage(packageName: String) {
+        val clean = packageName.trim()
+        if (clean.isEmpty()) return
+        context.aegisDataStore.edit { prefs ->
+            val updated = (prefs[Keys.CUSTOM_GAME_PACKAGES] ?: emptySet()).toMutableSet()
+            updated.add(clean)
+            prefs[Keys.CUSTOM_GAME_PACKAGES] = updated
+        }
+    }
+
+    suspend fun removeCustomGamePackage(packageName: String) {
+        context.aegisDataStore.edit { prefs ->
+            val updated = (prefs[Keys.CUSTOM_GAME_PACKAGES] ?: emptySet()).toMutableSet()
+            updated.remove(packageName.trim())
+            prefs[Keys.CUSTOM_GAME_PACKAGES] = updated
+        }
+    }
+
+    suspend fun setGameOptimizeDndEnabled(enabled: Boolean) {
+        context.aegisDataStore.edit { it[Keys.GAME_OPT_DND] = enabled }
+    }
+
+    suspend fun setGameOptimizeRotationLockEnabled(enabled: Boolean) {
+        context.aegisDataStore.edit { it[Keys.GAME_OPT_ROTATION_LOCK] = enabled }
+    }
+
+    suspend fun setGameFloatingHudEnabled(enabled: Boolean) {
+        context.aegisDataStore.edit { it[Keys.GAME_FLOATING_HUD] = enabled }
+    }
+
+    suspend fun setGameNetworkFirewallEnabled(enabled: Boolean) {
+        context.aegisDataStore.edit { it[Keys.GAME_NETWORK_FIREWALL] = enabled }
+    }
+
+    suspend fun setGameWhitelistPackage(packageName: String, allowed: Boolean) {
+        val clean = packageName.trim()
+        if (clean.isEmpty()) return
+        context.aegisDataStore.edit { prefs ->
+            val current = (prefs[Keys.GAME_WHITELIST_PACKAGES] ?: emptySet()).toMutableSet()
+            if (allowed) current.add(clean) else current.remove(clean)
+            prefs[Keys.GAME_WHITELIST_PACKAGES] = current
+        }
+    }
+
+    suspend fun setBrowserAdBlockEnabled(enabled: Boolean) {
+        context.aegisDataStore.edit { it[Keys.BROWSER_AD_BLOCK] = enabled }
+    }
+
+    suspend fun setBrowserWebRtcBlockEnabled(enabled: Boolean) {
+        context.aegisDataStore.edit { it[Keys.BROWSER_WEBRTC_BLOCK] = enabled }
+    }
+
+    suspend fun setBrowserHttpsOnlyEnabled(enabled: Boolean) {
+        context.aegisDataStore.edit { it[Keys.BROWSER_HTTPS_ONLY] = enabled }
+    }
+
+    suspend fun setBrowserBlockThirdPartyCookies(enabled: Boolean) {
+        context.aegisDataStore.edit { it[Keys.BROWSER_BLOCK_3P_COOKIES] = enabled }
+    }
+
+    suspend fun setBrowserUserAgentMode(mode: BrowserUserAgentMode) {
+        context.aegisDataStore.edit { it[Keys.BROWSER_UA_MODE] = mode.name }
+    }
+
+    suspend fun setBrowserSiteAdBlockEnabled(host: String, blockAdsOnSite: Boolean) {
+        val cleanHost = host.trim().lowercase().removePrefix("www.")
+        if (cleanHost.isEmpty()) return
+        context.aegisDataStore.edit { prefs ->
+            val current = (prefs[Keys.BROWSER_SITE_WHITELIST] ?: emptySet()).toMutableSet()
+            if (blockAdsOnSite) {
+                current.remove(cleanHost)
+            } else {
+                current.add(cleanHost)
+            }
+            prefs[Keys.BROWSER_SITE_WHITELIST] = current
         }
     }
 

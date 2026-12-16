@@ -55,7 +55,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.strings.LocalAppStrings
-import com.example.ui.theme.CyberEmerald
+import com.example.ui.theme.VeloTheme
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -144,7 +144,7 @@ fun QrCameraScannerDialog(
                         Icon(
                             imageVector = Icons.Filled.QrCodeScanner,
                             contentDescription = strings.scanQrButton,
-                            tint = CyberEmerald,
+                            tint = VeloTheme.colors.emerald,
                             modifier = Modifier.size(22.dp)
                         )
                         Spacer(modifier = Modifier.size(8.dp))
@@ -231,7 +231,7 @@ fun QrCameraScannerDialog(
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .size(200.dp)
-                            .border(2.dp, CyberEmerald.copy(alpha = 0.85f), RoundedCornerShape(16.dp))
+                            .border(2.dp, VeloTheme.colors.emerald.copy(alpha = 0.85f), RoundedCornerShape(16.dp))
                     ) {}
                 }
 

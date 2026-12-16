@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "AegisGuard"
+rootProject.name = "Velo VPN"
 
 include(":app")

@@ -1,6 +1,9 @@
 package com.example
 
 import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
@@ -10,11 +13,17 @@ import android.net.TrafficStats
 import android.net.VpnService
 import android.os.Build
 import android.util.Log
+import androidx.core.app.NotificationCompat
+import com.example.browser.BrowserSecurityEngine
+import com.example.browser.BrowserSessionManager
 import com.example.data.local.AegisDatabase
 import com.example.data.local.VpnProtocol
 import com.example.data.preferences.AppLanguage
+import com.example.data.preferences.PublicWifiProtectionMode
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.SecurityDataRepository
+import com.example.game.GameBoosterSystemController
+import com.example.game.GameNetworkVpnService
 import com.example.update.AppUpdateManager
 import com.example.vpn.AegisVpnService
 import com.example.vpn.Ikev2ConnectOutcome
@@ -61,6 +70,8 @@ class AegisApplication : Application() {
     private var speedSamplerJob: Job? = null
     private var quickPauseJob: Job? = null
     private var networkCallbackRegistered: Boolean = false
+    @Volatile
+    private var lastPublicWifiAlertMillis: Long = 0L
 
     lateinit var database: AegisDatabase
         private set
@@ -79,6 +90,12 @@ class AegisApplication : Application() {
     lateinit var ikev2TunnelManager: Ikev2TunnelManager
         private set
     lateinit var appUpdateManager: AppUpdateManager
+        private set
+    lateinit var browserSecurityEngine: BrowserSecurityEngine
+        private set
+    lateinit var browserSessionManager: BrowserSessionManager
+        private set
+    lateinit var gameBoosterSystemController: GameBoosterSystemController
         private set
 
     override fun onCreate() {
@@ -112,10 +129,22 @@ class AegisApplication : Application() {
         openVpnTunnelManager = OpenVpnTunnelManager(this, vpnStateHolder)
         ikev2TunnelManager = Ikev2TunnelManager(this, vpnStateHolder)
         appUpdateManager = AppUpdateManager(this)
+        browserSecurityEngine = BrowserSecurityEngine()
+        browserSessionManager = BrowserSessionManager()
+        gameBoosterSystemController = GameBoosterSystemController(this, browserSessionManager)
 
         appScope.launch {
             repository.preferencesFlow.collect { prefs ->
                 latestLanguage = prefs.language
+                browserSessionManager.applyPrivacySettingsToAllWebViews(prefs)
+            }
+        }
+        appScope.launch {
+            kotlinx.coroutines.flow.combine(
+                repository.filterRulesFlow,
+                repository.preferencesFlow
+            ) { rules, prefs -> rules to prefs }.collect { (rules, prefs) ->
+                browserSecurityEngine.updateRules(rules, prefs)
             }
         }
 
@@ -182,8 +211,11 @@ class AegisApplication : Application() {
     fun currentLanguageSnapshot(): AppLanguage = latestLanguage
 
     fun isAnyTunnelCurrentlyRunning(): Boolean {
-        if (!::wireGuardTunnelManager.isInitialized) return AegisVpnService.isRunning
+        if (!::wireGuardTunnelManager.isInitialized) {
+            return AegisVpnService.isRunning || GameNetworkVpnService.isRunning
+        }
         return AegisVpnService.isRunning ||
+            GameNetworkVpnService.isRunning ||
             wireGuardTunnelManager.isTunnelRunning ||
             openVpnTunnelManager.isTunnelRunning ||
             ikev2TunnelManager.isTunnelRunning
@@ -268,6 +300,83 @@ class AegisApplication : Application() {
         restoreDesiredVpnIfNeeded()
     }
 
+    fun onGameNetworkFirewallStoppedByUser() {
+        if (!::repository.isInitialized) return
+        appScope.launch {
+            vpnControlMutex.withLock {
+                runCatching { repository.setGameNetworkFirewallEnabled(false) }
+                runCatching { repository.disableGameBoosterAndRestore() }
+                vpnStateHolder.clearGameBoosterState()
+                runCatching { gameBoosterSystemController.restoreSystemOptimizations(null) }
+                com.example.game.GameHudOverlayService.stop(this@AegisApplication)
+            }
+        }
+    }
+
+    suspend fun startGameNetworkFirewallLocked(gamePackage: String, gameName: String) {
+        if (VpnService.prepare(this) != null) return
+        cancelQuickPauseOnUserAction()
+        disconnectAllNonGameVpnTunnelsLocked()
+        delay(180L)
+        syncKeepAliveForRemoteVpn(false)
+        runCatching { repository.setGameNetworkFirewallEnabled(true) }
+        val prefs = runCatching { repository.preferencesFlow.first() }.getOrNull()
+        val whitelist = prefs?.gameWhitelistPackages?.toList().orEmpty()
+        GameNetworkVpnService.start(this, gamePackage, gameName, whitelist)
+    }
+
+    suspend fun stopGameNetworkFirewallLocked(restoreDesiredShieldIfNeeded: Boolean = false) {
+        if (GameNetworkVpnService.isRunning || GameNetworkVpnService.isWifiLocked) {
+            GameNetworkVpnService.stop(this)
+            var waited = 0
+            while (GameNetworkVpnService.isRunning && waited < 1000) {
+                delay(50L)
+                waited += 50
+            }
+        }
+        vpnStateHolder.setGameNetworkFirewallState(active = false, wifiLocked = false)
+        if (::repository.isInitialized) {
+            runCatching { repository.setGameNetworkFirewallEnabled(false) }
+            if (restoreDesiredShieldIfNeeded) {
+                val prefs = runCatching { repository.preferencesFlow.first() }.getOrNull()
+                if (prefs?.vpnDesiredActive == true) {
+                    restoreDesiredVpnInternalLocked()
+                }
+            }
+        }
+    }
+
+    fun toggleGameNetworkFirewallFromHud(
+        onToggled: (Boolean) -> Unit = {},
+        onNeedsVpnConsent: () -> Unit = {}
+    ) {
+        if (!::repository.isInitialized) return
+        appScope.launch(Dispatchers.Main) {
+            val currentlyRunning = GameNetworkVpnService.isRunning ||
+                vpnStateHolder.state.value.isGameNetworkFirewallActive
+            if (currentlyRunning) {
+                vpnControlMutex.withLock {
+                    stopGameNetworkFirewallLocked(restoreDesiredShieldIfNeeded = false)
+                }
+                onToggled(false)
+            } else {
+                if (VpnService.prepare(this@AegisApplication) != null) {
+                    onNeedsVpnConsent()
+                    return@launch
+                }
+                vpnControlMutex.withLock {
+                    val prefs = runCatching { repository.preferencesFlow.first() }.getOrNull()
+                    val pkg = vpnStateHolder.state.value.boostedGamePackage
+                        .ifBlank { prefs?.gameBoosterPackage.orEmpty() }
+                    val name = vpnStateHolder.state.value.boostedGameName
+                        .ifBlank { prefs?.gameBoosterAppName.orEmpty() }
+                    startGameNetworkFirewallLocked(pkg, name)
+                }
+                onToggled(true)
+            }
+        }
+    }
+
     fun stopGameBoosterAsync(onFinished: () -> Unit = {}) {
         if (!::repository.isInitialized) {
             onFinished()
@@ -277,7 +386,10 @@ class AegisApplication : Application() {
             try {
                 vpnControlMutex.withLock {
                     runCatching { repository.disableGameBoosterAndRestore() }
+                    runCatching { repository.setGameNetworkFirewallEnabled(false) }
                     vpnStateHolder.clearGameBoosterState()
+                    runCatching { gameBoosterSystemController.restoreSystemOptimizations(null) }
+                    com.example.game.GameHudOverlayService.stop(this@AegisApplication)
                     val wasConnected = isAnyTunnelCurrentlyRunning()
                     if (wasConnected) {
                         disconnectAllActiveTunnelsOnlyLocked()
@@ -297,7 +409,7 @@ class AegisApplication : Application() {
         }
     }
 
-    private suspend fun disconnectAllActiveTunnelsOnlyLocked() {
+    suspend fun disconnectAllNonGameVpnTunnelsLocked() {
         if (wireGuardTunnelManager.isTunnelRunning) {
             runCatching { wireGuardTunnelManager.disconnect() }
         }
@@ -320,6 +432,20 @@ class AegisApplication : Application() {
                 waited += 50
             }
         }
+        VpnKeepAliveService.stop(this@AegisApplication)
+    }
+
+    private suspend fun disconnectAllActiveTunnelsOnlyLocked() {
+        disconnectAllNonGameVpnTunnelsLocked()
+        if (GameNetworkVpnService.isRunning || GameNetworkVpnService.isWifiLocked) {
+            GameNetworkVpnService.stop(this@AegisApplication)
+            var waited = 0
+            while (GameNetworkVpnService.isRunning && waited < 1000) {
+                delay(50L)
+                waited += 50
+            }
+        }
+        vpnStateHolder.setGameNetworkFirewallState(active = false, wifiLocked = false)
     }
 
     fun disconnectAllByUserAsync(onFinished: () -> Unit = {}) {
@@ -407,6 +533,7 @@ class AegisApplication : Application() {
         networkRecoveryJob = appScope.launch {
             delay(2000L)
             try {
+                evaluatePublicWifiWatchdog()
                 if (vpnControlMutex.isLocked || isAnyTunnelCurrentlyRunning()) return@launch
                 val prefs = repository.preferencesFlow.first()
                 if (prefs.vpnDesiredActive && prefs.autoReconnectEnabled) {
@@ -418,6 +545,78 @@ class AegisApplication : Application() {
             } catch (t: Throwable) {
                 Log.w("AegisApplication", "Network recovery check failed", t)
             }
+        }
+    }
+
+    suspend fun evaluatePublicWifiWatchdog() {
+        if (!::repository.isInitialized || !::networkAuditEngine.isInitialized) return
+        val prefs = runCatching { repository.preferencesFlow.first() }.getOrNull() ?: return
+        val wifiSnapshot = networkAuditEngine.inspectCurrentWifiSecurity()
+        val isOpen = wifiSnapshot.isWifi && wifiSnapshot.isOpenUnencrypted
+        val isProtected = isAnyTunnelCurrentlyRunning() ||
+            vpnStateHolder.state.value.connectionState == VpnConnectionState.CONNECTED
+        vpnStateHolder.setPublicWifiWarning(isOpen && !isProtected)
+
+        if (!isOpen || isProtected || vpnStateHolder.state.value.isQuickPaused) return
+        when (prefs.publicWifiMode) {
+            PublicWifiProtectionMode.OFF -> Unit
+            PublicWifiProtectionMode.AUTO_PROTECT -> {
+                val selected = repository.getSelectedServer()
+                val hasConsent = selected?.protocol != VpnProtocol.IKEV2.name &&
+                    ((runCatching { GoBackend.VpnService.prepare(this) }.getOrNull()
+                        ?: runCatching { VpnService.prepare(this) }.getOrNull()) == null)
+                if (hasConsent && !vpnControlMutex.isLocked) {
+                    runCatching { repository.setVpnDesiredActive(true) }
+                    restoreDesiredVpnIfNeeded()
+                    vpnStateHolder.setPublicWifiWarning(false)
+                } else {
+                    postPublicWifiAlertNotification(prefs.language)
+                }
+            }
+            PublicWifiProtectionMode.NOTIFY_ONLY -> {
+                postPublicWifiAlertNotification(prefs.language)
+            }
+        }
+    }
+
+    private fun postPublicWifiAlertNotification(language: AppLanguage) {
+        val now = System.currentTimeMillis()
+        if (now - lastPublicWifiAlertMillis < 5 * 60_000L) return
+        lastPublicWifiAlertMillis = now
+        runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val ch = NotificationChannel(
+                    "velo_public_wifi_alert",
+                    "Velo VPN Wi-Fi Watchdog",
+                    NotificationManager.IMPORTANCE_HIGH
+                )
+                nm.createNotificationChannel(ch)
+            }
+            val openPending = PendingIntent.getActivity(
+                this,
+                1401,
+                Intent(this, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                },
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            val isVi = language == AppLanguage.VI
+            val notif = NotificationCompat.Builder(this, "velo_public_wifi_alert")
+                .setSmallIcon(R.drawable.ic_shield_notification)
+                .setContentTitle(
+                    if (isVi) "Phát hiện Wi-Fi công cộng không mật khẩu"
+                    else "Unencrypted Public Wi-Fi Detected"
+                )
+                .setContentText(
+                    if (isVi) "Chạm để bật lá chắn Velo VPN bảo vệ dữ liệu của bạn."
+                    else "Tap to engage Velo VPN protection on this network."
+                )
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(openPending)
+                .build()
+            nm.notify(1009, notif)
         }
     }
 

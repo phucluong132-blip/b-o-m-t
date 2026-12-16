@@ -311,7 +311,8 @@ class OpenVpnTunnelManager(
     ): Set<String> {
         val selectedSet = splitPackages.map { it.trim() }.filter { it.isNotBlank() }.toSet()
         return when (splitMode) {
-            SplitTunnelMode.EXCLUDE_SELECTED -> selectedSet - context.packageName
+            SplitTunnelMode.EXCLUDE_SELECTED,
+            SplitTunnelMode.FIREWALL_BLOCK_SELECTED -> selectedSet - context.packageName
             SplitTunnelMode.INCLUDE_ONLY_SELECTED -> {
                 if (selectedSet.isEmpty()) {
                     emptySet()

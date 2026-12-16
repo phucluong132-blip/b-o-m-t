@@ -249,6 +249,6 @@ class AppUpdateManagerTest {
             }
             """.trimIndent()
         )!!
-        assertEquals("AegisGuard-v1.0.8.apk", AppUpdateManager.buildVersionedApkName(release))
+        assertEquals("VeloVPN-v1.0.8.apk", AppUpdateManager.buildVersionedApkName(release))
     }
 }

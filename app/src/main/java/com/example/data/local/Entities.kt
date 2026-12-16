@@ -69,3 +69,15 @@ data class SplitTunnelAppEntity(
     @PrimaryKey val packageName: String,
     val isBypassed: Boolean = true
 )
+
+@Entity(tableName = "daily_block_stats")
+data class DailyBlockStatEntity(
+    @PrimaryKey val dateKey: String, // yyyy-MM-dd
+    val adsBlocked: Int = 0,
+    val trackersBlocked: Int = 0,
+    val malwareBlocked: Int = 0,
+    val savedBytes: Long = 0L
+) {
+    val totalBlocked: Int
+        get() = adsBlocked + trackersBlocked + malwareBlocked
+}

@@ -1,0 +1,1197 @@
+package com.example.ui.screens
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DoNotDisturbOn
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.NetworkCheck
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.RocketLaunch
+import androidx.compose.material.icons.filled.ScreenLockLandscape
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Thermostat
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.preferences.UserSecurityPreferences
+import com.example.data.repository.InstalledAppItem
+import com.example.game.GameBoostExecutionResult
+import com.example.game.GameBoosterSystemController
+import com.example.game.GameSystemTelemetry
+import com.example.ui.components.AsyncAppIcon
+import com.example.ui.components.VeloAmbientBackdrop
+import com.example.ui.components.VeloGlassCard
+import com.example.ui.strings.LocalAppStrings
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.VeloTheme
+import com.example.vpn.GamingLatencyMeasurement
+import com.example.vpn.VpnRuntimeState
+import java.util.Locale
+
+import android.view.Choreographer
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableIntStateOf
+
+@Composable
+fun GameBoosterScreen(
+    preferences: UserSecurityPreferences,
+    vpnState: VpnRuntimeState,
+    systemTelemetry: GameSystemTelemetry,
+    lastBoostExecution: GameBoostExecutionResult?,
+    selectedGameApp: InstalledAppItem?,
+    gamePickerApps: List<InstalledAppItem>,
+    allInstalledApps: List<InstalledAppItem>,
+    gamingLatency: GamingLatencyMeasurement?,
+    livePingMs: Int = -1,
+    isMeasuringLatency: Boolean,
+    isActivatingBooster: Boolean,
+    onScreenActiveChanged: (Boolean) -> Unit = {},
+    onSelectGame: (InstalledAppItem) -> Unit,
+    onAddManualGame: (String) -> Unit,
+    onRemoveManualGame: (String) -> Unit,
+    onToggleGameWhitelistApp: (String, Boolean) -> Unit = { _, _ -> },
+    onMeasureLatency: () -> Unit,
+    onCleanRamNow: () -> Unit,
+    onToggleDndOptimize: (Boolean) -> Unit,
+    onToggleRotationLock: (Boolean, Activity?) -> Unit,
+    onToggleFloatingHud: (Boolean) -> Unit,
+    onToggleNetworkFirewall: (Boolean) -> Unit,
+    onBoostAndPlay: (InstalledAppItem, Activity?) -> Unit,
+    onRelaunchGame: (String) -> Unit,
+    onStopBooster: (Activity?) -> Unit,
+    onRefreshTelemetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    val strings = LocalAppStrings.current
+    val veloColors = VeloTheme.colors
+
+    var showManualAddDialog by remember { mutableStateOf(false) }
+    var showWhitelistDialog by remember { mutableStateOf(false) }
+    var showDndPermissionDialog by remember { mutableStateOf(false) }
+    var showOverlayPermissionDialog by remember { mutableStateOf(false) }
+    var showRotationPermissionDialog by remember { mutableStateOf(false) }
+    var liveFps by remember { mutableIntStateOf(60) }
+
+    DisposableEffect(Unit) {
+        onScreenActiveChanged(true)
+        var active = true
+        var frames = 0
+        var windowStartNs = 0L
+        val callback = object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                if (!active) return
+                if (windowStartNs == 0L) windowStartNs = frameTimeNanos
+                frames++
+                val elapsedNs = frameTimeNanos - windowStartNs
+                if (elapsedNs >= 1_000_000_000L) {
+                    liveFps = ((frames * 1_000_000_000L) / elapsedNs).toInt().coerceIn(1, 144)
+                    frames = 0
+                    windowStartNs = frameTimeNanos
+                }
+                Choreographer.getInstance().postFrameCallback(this)
+            }
+        }
+        Choreographer.getInstance().postFrameCallback(callback)
+        onDispose {
+            active = false
+            Choreographer.getInstance().removeFrameCallback(callback)
+            onScreenActiveChanged(false)
+        }
+    }
+
+    val detectedGames = remember(gamePickerApps) {
+        gamePickerApps.filter { it.isGame }
+    }
+    val whitelistedAppItems = remember(allInstalledApps, preferences.gameWhitelistPackages) {
+        allInstalledApps.filter { preferences.gameWhitelistPackages.contains(it.packageName) }
+    }
+    val isCurrentGameBoostActive = vpnState.isGameBoosterActive &&
+        selectedGameApp != null &&
+        vpnState.boostedGamePackage == selectedGameApp.packageName
+
+    val tempColor = when {
+        systemTelemetry.batteryTempCelsius > 43f -> veloColors.crimson
+        systemTelemetry.batteryTempCelsius > 40f -> veloColors.amber
+        else -> veloColors.emerald
+    }
+    val pingMs = if (livePingMs > 0) livePingMs else (gamingLatency?.pingMs ?: -1)
+    val pingColor = when {
+        pingMs <= 0 -> MaterialTheme.colorScheme.onSurfaceVariant
+        pingMs < 60 -> veloColors.emerald
+        pingMs < 130 -> veloColors.amber
+        else -> veloColors.crimson
+    }
+
+    VeloAmbientBackdrop(
+        accentColor = if (vpnState.isGameBoosterActive) veloColors.emerald else veloColors.violet,
+        intensity = 0.55f,
+        modifier = modifier
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 680.dp),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.gameBoosterTitle,
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = strings.gameTabSubtitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (vpnState.isGameBoosterActive || vpnState.isGameNetworkFirewallActive) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = veloColors.emeraldDim
+                            ) {
+                                Text(
+                                    text = if (vpnState.isGameNetworkFirewallActive) {
+                                        strings.gameBoosterActiveBadge
+                                    } else {
+                                        strings.activeTag
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = veloColors.emerald,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Real-time Hardware & Network Telemetry Grid (100% real sensors, 0% mock)
+                item {
+                    val ramFormatted = String.format(
+                        Locale.US,
+                        strings.gameRamUsageGbFormat,
+                        systemTelemetry.ramUsedGb,
+                        systemTelemetry.ramTotalGb,
+                        systemTelemetry.ramUsagePercent
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            TelemetryMetricTile(
+                                icon = Icons.Filled.Memory,
+                                label = strings.gameTelemetryRamLabel,
+                                value = "${systemTelemetry.ramUsagePercent}%",
+                                detail = ramFormatted,
+                                accent = veloColors.cyan,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TelemetryMetricTile(
+                                icon = Icons.Filled.Thermostat,
+                                label = strings.gameTelemetryTempLabel,
+                                value = if (systemTelemetry.batteryTempCelsius > 0f) {
+                                    String.format(Locale.US, "%.1f°C", systemTelemetry.batteryTempCelsius)
+                                } else {
+                                    "--°C"
+                                },
+                                detail = "${strings.gameTelemetryBatteryLabel}: ${systemTelemetry.batteryLevel}%",
+                                accent = tempColor,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            TelemetryMetricTile(
+                                icon = Icons.Filled.GraphicEq,
+                                label = strings.gameTelemetryFpsLabel,
+                                value = "$liveFps FPS",
+                                detail = "${systemTelemetry.ramAvailMb} MB free",
+                                accent = veloColors.emerald,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TelemetryMetricTile(
+                                icon = Icons.Filled.NetworkCheck,
+                                label = strings.gameTelemetryPingLabel,
+                                value = if (pingMs > 0) "$pingMs ms" else "-- ms",
+                                detail = if (gamingLatency != null && gamingLatency.jitterMs > 0) {
+                                    "8.8.8.8 • Jitter ±${gamingLatency.jitterMs} ms"
+                                } else {
+                                    "TCP 8.8.8.8:53"
+                                },
+                                accent = pingColor,
+                                onClick = onMeasureLatency,
+                                isBusy = isMeasuringLatency,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                // Detected Games + Manual Add Card
+                item {
+                    VeloGlassCard(
+                        borderColor = if (vpnState.isGameBoosterActive) {
+                            veloColors.emerald.copy(alpha = 0.55f)
+                        } else {
+                            veloColors.glassBorder
+                        }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Filled.SportsEsports,
+                                        contentDescription = strings.gamePickerTitle,
+                                        tint = veloColors.violet
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = strings.gamePickerTitle,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { showManualAddDialog = true },
+                                    border = BorderStroke(1.dp, veloColors.cyan.copy(alpha = 0.55f)),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("game_manual_add_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Add,
+                                        contentDescription = strings.gameManualAddButton,
+                                        tint = veloColors.cyan,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = strings.gameManualAddButton,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = veloColors.cyan
+                                    )
+                                }
+                            }
+
+                            if (detectedGames.isEmpty()) {
+                                Text(
+                                    text = strings.gameNoLaunchableError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    items(detectedGames, key = { it.packageName }) { game ->
+                                        val isSelected = selectedGameApp?.packageName == game.packageName
+                                        val isManual = preferences.customGamePackages.contains(game.packageName)
+                                        VeloGlassCard(
+                                            elevated = isSelected,
+                                            borderColor = if (isSelected) veloColors.emerald else veloColors.glassBorder,
+                                            borderWidth = if (isSelected) 1.5.dp else 1.dp,
+                                            onClick = { onSelectGame(game) },
+                                            modifier = Modifier
+                                                .width(126.dp)
+                                                .testTag("game_card_${game.packageName}")
+                                        ) {
+                                            Box(modifier = Modifier.fillMaxWidth()) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(10.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    AsyncAppIcon(
+                                                        packageName = game.packageName,
+                                                        contentDescription = game.appName,
+                                                        modifier = Modifier.size(40.dp)
+                                                    )
+                                                    Text(
+                                                        text = game.appName,
+                                                        style = MaterialTheme.typography.labelMedium.copy(
+                                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                                        ),
+                                                        color = if (isSelected) veloColors.emerald else MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                if (isManual) {
+                                                    IconButton(
+                                                        onClick = { onRemoveManualGame(game.packageName) },
+                                                        modifier = Modifier.align(Alignment.TopEnd)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.Close,
+                                                            contentDescription = strings.deleteServer,
+                                                            modifier = Modifier.size(14.dp),
+                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // System Pre-Launch Optimization Tools Card
+                item {
+                    VeloGlassCard {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = strings.gameOptToolsTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+
+                            // 1. RAM Cache Cleaner + Background WebView Tabs
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CleaningServices,
+                                    contentDescription = strings.gameOptRamCleanTitle,
+                                    tint = veloColors.cyan
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = strings.gameOptRamCleanTitle,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = strings.gameOptRamCleanDesc,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                OutlinedButton(
+                                    onClick = onCleanRamNow,
+                                    border = BorderStroke(1.dp, veloColors.cyan.copy(alpha = 0.6f)),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("game_clean_ram_now_button")
+                                ) {
+                                    Text(
+                                        text = strings.gameOptCleanRamNowButton,
+                                        color = veloColors.cyan,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider(color = veloColors.glassBorder.copy(alpha = 0.5f))
+
+                            // 2. Do Not Disturb (DND)
+                            GameOptimizerToggleRow(
+                                icon = Icons.Filled.DoNotDisturbOn,
+                                title = strings.gameOptDndTitle,
+                                subtitle = strings.gameOptDndDesc,
+                                checked = preferences.gameOptimizeDndEnabled && systemTelemetry.hasDndPermission,
+                                accent = veloColors.violet,
+                                testTag = "game_opt_dnd_switch",
+                                onCheckedChange = { wantEnable ->
+                                    if (wantEnable && !systemTelemetry.hasDndPermission) {
+                                        showDndPermissionDialog = true
+                                    } else {
+                                        onToggleDndOptimize(wantEnable)
+                                    }
+                                }
+                            )
+
+                            HorizontalDivider(color = veloColors.glassBorder.copy(alpha = 0.5f))
+
+                            // 3. Landscape Rotation Lock
+                            GameOptimizerToggleRow(
+                                icon = Icons.Filled.ScreenLockLandscape,
+                                title = strings.gameOptRotationLockTitle,
+                                subtitle = strings.gameOptRotationLockDesc,
+                                checked = preferences.gameOptimizeRotationLockEnabled,
+                                accent = veloColors.amber,
+                                testTag = "game_opt_rotation_switch",
+                                onCheckedChange = { wantEnable ->
+                                    onToggleRotationLock(wantEnable, activity)
+                                    if (wantEnable && !systemTelemetry.hasWriteSettingsPermission) {
+                                        showRotationPermissionDialog = true
+                                    }
+                                }
+                            )
+
+                            HorizontalDivider(color = veloColors.glassBorder.copy(alpha = 0.5f))
+
+                            // 4. Floating Game HUD Overlay
+                            GameOptimizerToggleRow(
+                                icon = Icons.Filled.PictureInPictureAlt,
+                                title = strings.gameOptHudTitle,
+                                subtitle = strings.gameOptHudDesc,
+                                checked = preferences.gameFloatingHudEnabled && systemTelemetry.hasOverlayPermission,
+                                accent = veloColors.emerald,
+                                testTag = "game_opt_hud_switch",
+                                onCheckedChange = { wantEnable ->
+                                    if (wantEnable && !systemTelemetry.hasOverlayPermission) {
+                                        showOverlayPermissionDialog = true
+                                    } else {
+                                        onToggleFloatingHud(wantEnable)
+                                    }
+                                }
+                            )
+
+                            HorizontalDivider(color = veloColors.glassBorder.copy(alpha = 0.5f))
+
+                            // 5. Local VPN Game Network Firewall + Low-Latency Wi-Fi Lock Switch
+                            GameOptimizerToggleRow(
+                                icon = Icons.Filled.Speed,
+                                title = strings.gameOptNetworkFirewallTitle,
+                                subtitle = strings.gameOptNetworkFirewallDesc,
+                                checked = vpnState.isGameNetworkFirewallActive,
+                                accent = veloColors.emerald,
+                                testTag = "game_opt_network_firewall_switch",
+                                onCheckedChange = onToggleNetworkFirewall
+                            )
+
+                            if (vpnState.isGameNetworkFirewallActive) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = veloColors.emeraldDim,
+                                    border = BorderStroke(1.dp, veloColors.emerald.copy(alpha = 0.45f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CheckCircle,
+                                                contentDescription = null,
+                                                tint = veloColors.emerald,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = strings.gameNetworkActiveBadge,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                color = veloColors.emerald
+                                            )
+                                        }
+                                        if (vpnState.isWifiLowLatencyLocked) {
+                                            Text(
+                                                text = "• ${strings.gameWifiLockBadge}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = veloColors.cyan
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Gaming Network Whitelist (Zalo, Messenger, etc.)
+                item {
+                    VeloGlassCard {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Checklist,
+                                        contentDescription = strings.gameWhitelistTitle,
+                                        tint = veloColors.cyan
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column {
+                                        Text(
+                                            text = strings.gameWhitelistTitle,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = strings.gameWhitelistSubtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                OutlinedButton(
+                                    onClick = { showWhitelistDialog = true },
+                                    border = BorderStroke(1.dp, veloColors.cyan.copy(alpha = 0.55f)),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("game_whitelist_pick_button")
+                                ) {
+                                    Text(
+                                        text = strings.gameWhitelistPickButton,
+                                        color = veloColors.cyan,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            if (whitelistedAppItems.isEmpty()) {
+                                Text(
+                                    text = strings.gameWhitelistEmptyHint,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(whitelistedAppItems, key = { it.packageName }) { item ->
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = veloColors.cyanDim,
+                                            border = BorderStroke(1.dp, veloColors.cyan.copy(alpha = 0.45f)),
+                                            onClick = { onToggleGameWhitelistApp(item.packageName, false) },
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                AsyncAppIcon(
+                                                    packageName = item.packageName,
+                                                    contentDescription = item.appName,
+                                                    size = 20.dp,
+                                                    cornerRadius = 6.dp
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = item.appName,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = veloColors.cyan,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Icon(
+                                                    imageVector = Icons.Filled.Close,
+                                                    contentDescription = strings.cancelAction,
+                                                    tint = veloColors.cyan,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Last Boost Execution Telemetry Result Banner
+                if (lastBoostExecution != null) {
+                    item {
+                        VeloGlassCard(borderColor = veloColors.emerald.copy(alpha = 0.65f)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = null,
+                                    tint = veloColors.emerald
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = String.format(
+                                        strings.gameBoostResultFormat,
+                                        lastBoostExecution.ramFreedMb,
+                                        lastBoostExecution.webTabsCleaned,
+                                        lastBoostExecution.availRamAfterMb
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                    color = veloColors.emerald
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Primary CTA: Boost & Play / Stop Booster
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (isCurrentGameBoostActive && selectedGameApp != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = { onRelaunchGame(selectedGameApp.packageName) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = veloColors.emerald),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 52.dp)
+                                        .testTag("game_booster_relaunch_button")
+                                ) {
+                                    Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(strings.gameRelaunchButton)
+                                }
+                                OutlinedButton(
+                                    onClick = { onStopBooster(activity) },
+                                    border = BorderStroke(1.dp, veloColors.crimson.copy(alpha = 0.65f)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 52.dp)
+                                        .testTag("game_booster_stop_button")
+                                ) {
+                                    Text(strings.gameStopBoostButton, color = veloColors.crimson)
+                                }
+                            }
+                        } else {
+                            Button(
+                                onClick = {
+                                    selectedGameApp?.let { onBoostAndPlay(it, activity) }
+                                },
+                                enabled = selectedGameApp != null && !isActivatingBooster,
+                                colors = ButtonDefaults.buttonColors(containerColor = veloColors.emerald),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 54.dp)
+                                    .testTag("game_booster_launch_button")
+                            ) {
+                                if (isActivatingBooster) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(strings.gameBoostingButton)
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.RocketLaunch,
+                                        contentDescription = strings.gameBoostPlayButton,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = strings.gameBoostPlayButton,
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item { Spacer(modifier = Modifier.height(12.dp)) }
+            }
+        }
+    }
+
+    if (showManualAddDialog) {
+        ManualAddGameDialog(
+            allApps = allInstalledApps,
+            alreadyGamePackages = detectedGames.map { it.packageName }.toSet(),
+            onDismiss = { showManualAddDialog = false },
+            onAddPackage = { pkg ->
+                onAddManualGame(pkg)
+                showManualAddDialog = false
+            }
+        )
+    }
+
+    if (showWhitelistDialog) {
+        GameWhitelistPickerDialog(
+            allApps = allInstalledApps,
+            selectedPackages = preferences.gameWhitelistPackages,
+            onDismiss = { showWhitelistDialog = false },
+            onToggleApp = onToggleGameWhitelistApp
+        )
+    }
+
+    if (showDndPermissionDialog) {
+        PermissionExplanationDialog(
+            title = strings.gamePermissionDndTitle,
+            body = strings.gamePermissionDndBody,
+            grantLabel = strings.gamePermissionGrantButton,
+            cancelLabel = strings.cancelAction,
+            onDismiss = { showDndPermissionDialog = false },
+            onGrant = {
+                showDndPermissionDialog = false
+                onToggleDndOptimize(true)
+                runCatching {
+                    context.startActivity(GameBoosterSystemController.buildDndPermissionIntent())
+                }
+                onRefreshTelemetry()
+            }
+        )
+    }
+
+    if (showOverlayPermissionDialog) {
+        PermissionExplanationDialog(
+            title = strings.gamePermissionOverlayTitle,
+            body = strings.gamePermissionOverlayBody,
+            grantLabel = strings.gamePermissionGrantButton,
+            cancelLabel = strings.cancelAction,
+            onDismiss = { showOverlayPermissionDialog = false },
+            onGrant = {
+                showOverlayPermissionDialog = false
+                onToggleFloatingHud(true)
+                runCatching {
+                    context.startActivity(GameBoosterSystemController.buildOverlayPermissionIntent(context))
+                }
+                onRefreshTelemetry()
+            }
+        )
+    }
+
+    if (showRotationPermissionDialog) {
+        PermissionExplanationDialog(
+            title = strings.gamePermissionRotationTitle,
+            body = strings.gamePermissionRotationBody,
+            grantLabel = strings.gamePermissionGrantButton,
+            cancelLabel = strings.closeAction,
+            onDismiss = { showRotationPermissionDialog = false },
+            onGrant = {
+                showRotationPermissionDialog = false
+                runCatching {
+                    context.startActivity(GameBoosterSystemController.buildWriteSettingsIntent(context))
+                }
+                onRefreshTelemetry()
+            }
+        )
+    }
+}
+
+@Composable
+private fun TelemetryMetricTile(
+    icon: ImageVector,
+    label: String,
+    value: String,
+    detail: String,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    isBusy: Boolean = false,
+    onClick: (() -> Unit)? = null
+) {
+    VeloGlassCard(
+        onClick = onClick,
+        borderColor = accent.copy(alpha = 0.35f),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (isBusy) {
+                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = accent)
+                } else {
+                    Icon(icon, contentDescription = label, tint = accent, modifier = Modifier.size(16.dp))
+                }
+            }
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = accent,
+                maxLines = 1
+            )
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun GameOptimizerToggleRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    accent: Color,
+    testTag: String,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = title, tint = accent)
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(testTag),
+            colors = SwitchDefaults.colors(checkedTrackColor = accent)
+        )
+    }
+}
+
+@Composable
+private fun ManualAddGameDialog(
+    allApps: List<InstalledAppItem>,
+    alreadyGamePackages: Set<String>,
+    onDismiss: () -> Unit,
+    onAddPackage: (String) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val veloColors = VeloTheme.colors
+    var packageInput by remember { mutableStateOf("") }
+    var search by remember { mutableStateOf("") }
+
+    val candidates = remember(allApps, alreadyGamePackages, search) {
+        val q = search.trim().lowercase()
+        allApps.filter { app ->
+            !alreadyGamePackages.contains(app.packageName) &&
+                (q.isEmpty() || app.appName.lowercase().contains(q) || app.packageName.lowercase().contains(q))
+        }.take(40)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings.gameManualAddDialogTitle) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = packageInput,
+                    onValueChange = { packageInput = it },
+                    placeholder = { Text(strings.gameManualPackageHint) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = strings.gameManualPickInstalledLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    placeholder = { Text(strings.searchAppsHint) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(210.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(candidates, key = { it.packageName }) { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                                .clickable { onAddPackage(item.packageName) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AsyncAppIcon(
+                                packageName = item.packageName,
+                                contentDescription = item.appName,
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.appName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = item.packageName,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Filled.Add,
+                                contentDescription = strings.addAction,
+                                tint = veloColors.emerald,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onAddPackage(packageInput.trim()) },
+                enabled = packageInput.trim().contains('.'),
+                colors = ButtonDefaults.buttonColors(containerColor = veloColors.emerald)
+            ) {
+                Text(strings.addAction)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.cancelAction)
+            }
+        }
+    )
+}
+
+@Composable
+private fun GameWhitelistPickerDialog(
+    allApps: List<InstalledAppItem>,
+    selectedPackages: Set<String>,
+    onDismiss: () -> Unit,
+    onToggleApp: (String, Boolean) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val veloColors = VeloTheme.colors
+    var search by remember { mutableStateOf("") }
+    val filtered = remember(allApps, search) {
+        val q = search.trim().lowercase()
+        allApps.filter { app ->
+            q.isEmpty() || app.appName.lowercase().contains(q) || app.packageName.lowercase().contains(q)
+        }.take(60)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings.gameWhitelistTitle) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = strings.gameWhitelistSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    placeholder = { Text(strings.searchAppsHint) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(260.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(filtered, key = { it.packageName }) { item ->
+                        val isAllowed = selectedPackages.contains(item.packageName)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (isAllowed) veloColors.cyanDim
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                )
+                                .clickable { onToggleApp(item.packageName, !isAllowed) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AsyncAppIcon(
+                                packageName = item.packageName,
+                                contentDescription = item.appName,
+                                size = 28.dp,
+                                cornerRadius = 8.dp
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.appName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = item.packageName,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Switch(
+                                checked = isAllowed,
+                                onCheckedChange = { onToggleApp(item.packageName, it) },
+                                colors = SwitchDefaults.colors(checkedTrackColor = veloColors.cyan)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) {
+                Text(strings.closeAction)
+            }
+        }
+    )
+}
+
+@Composable
+private fun PermissionExplanationDialog(
+    title: String,
+    body: String,
+    grantLabel: String,
+    cancelLabel: String,
+    onDismiss: () -> Unit,
+    onGrant: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(body, style = MaterialTheme.typography.bodyMedium) },
+        confirmButton = {
+            Button(onClick = onGrant) {
+                Text(grantLabel)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(cancelLabel)
+            }
+        }
+    )
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}

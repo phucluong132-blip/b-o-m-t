@@ -1,3 +1,4 @@
 <resources>
-    <string name="app_name">AegisGuard</string>
+    <string name="app_name">Velo VPN</string>
+    <string name="quick_tile_label">Velo VPN</string>
 </resources>

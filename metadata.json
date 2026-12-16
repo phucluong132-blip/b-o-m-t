@@ -1,6 +1,6 @@
 {
-  "name": "AegisGuard",
-  "description": "Ứng dụng bảo mật VPN ẩn IP, mã hóa DNS và chặn quảng cáo/mã độc theo thời gian thực.",
+  "name": "Velo VPN",
+  "description": "Lá chắn VPN tối giản, mã hóa DNS, thống kê chặn theo ngày, cảnh báo Wi-Fi công cộng và đo tốc độ đường hầm.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

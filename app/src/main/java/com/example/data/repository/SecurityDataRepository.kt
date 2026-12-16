@@ -7,14 +7,19 @@ import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import android.os.Build
 import com.example.data.local.AegisDatabase
+import com.example.data.local.DailyBlockStatEntity
 import com.example.data.local.DefaultSecuritySeed
 import com.example.data.local.FilterRuleEntity
 import com.example.data.local.RuleCategory
+import com.example.data.local.RulePackCodec
 import com.example.data.local.SplitTunnelAppEntity
 import com.example.data.local.ThreatLogEntity
 import com.example.data.local.VpnServerProfile
 import com.example.data.preferences.AppLanguage
+import com.example.data.preferences.AppThemeMode
+import com.example.data.preferences.BrowserUserAgentMode
 import com.example.data.preferences.DnsProvider
+import com.example.data.preferences.PublicWifiProtectionMode
 import com.example.data.preferences.SplitTunnelMode
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.preferences.UserSecurityPreferences
@@ -22,9 +27,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 
 data class InstalledAppItem(
     val packageName: String,
@@ -44,12 +55,19 @@ class SecurityDataRepository(
     private val ruleDao = database.filterRuleDao()
     private val threatLogDao = database.threatLogDao()
     private val splitTunnelDao = database.splitTunnelDao()
+    private val dailyBlockStatDao = database.dailyBlockStatDao()
     private val seedMutex = Mutex()
+    private val logWriteCounter = AtomicInteger(0)
 
     val serverProfilesFlow: Flow<List<VpnServerProfile>> = serverDao.observeProfiles()
     val filterRulesFlow: Flow<List<FilterRuleEntity>> = ruleDao.observeRules()
     val threatLogsFlow: Flow<List<ThreatLogEntity>> = threatLogDao.observeRecentLogs()
-    val blockedCountFlow: Flow<Int> = threatLogDao.observeBlockedCount()
+    val blockedCountFlow: Flow<Int> = dailyBlockStatDao.observeTotalBlockedLifetime()
+    val savedBytesLifetimeFlow: Flow<Long> = dailyBlockStatDao.observeTotalSavedBytesLifetime()
+    val dailyStats7DaysFlow: Flow<List<DailyBlockStatEntity>> =
+        dailyBlockStatDao.observeRecentDailyStats(days = 14).map { rows ->
+            buildSevenDayBuckets(rows)
+        }
     val splitAppsFlow: Flow<List<SplitTunnelAppEntity>> = splitTunnelDao.observeSplitApps()
     val preferencesFlow: Flow<UserSecurityPreferences> = prefsRepo.preferencesFlow
 
@@ -57,6 +75,7 @@ class SecurityDataRepository(
         seedMutex.withLock {
             try {
                 serverDao.deleteLegacySimulatedProfiles()
+                serverDao.updateDefaultLocalProfileName("Velo Local Privacy Shield")
                 if (serverDao.countProfiles() == 0) {
                     serverDao.insertAll(DefaultSecuritySeed.defaultProfiles())
                 } else if (serverDao.getSelectedProfile() == null) {
@@ -169,19 +188,85 @@ class SecurityDataRepository(
         appPackageName: String = "",
         appLabel: String = ""
     ) = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
         threatLogDao.insert(
             ThreatLogEntity(
                 domain = domain,
                 category = category.name,
                 actionTaken = actionTaken,
+                timestamp = now,
                 appPackageName = appPackageName,
                 appLabel = appLabel
             )
         )
+        if (actionTaken == "BLOCKED") {
+            val dateKey = formatDateKey(now)
+            val (adDelta, trackerDelta, malwareDelta, savedBytes) = when (category) {
+                RuleCategory.AD, RuleCategory.SOCIAL_TRACKER, RuleCategory.CUSTOM_BLOCK ->
+                    QuadStats(1, 0, 0, 38_000L)
+                RuleCategory.TRACKER ->
+                    QuadStats(0, 1, 0, 24_000L)
+                RuleCategory.MALWARE, RuleCategory.GAMBLING ->
+                    QuadStats(0, 0, 1, 45_000L)
+                RuleCategory.ALLOWLIST ->
+                    QuadStats(0, 0, 0, 0L)
+            }
+            if (adDelta + trackerDelta + malwareDelta > 0) {
+                dailyBlockStatDao.incrementDay(
+                    dateKey = dateKey,
+                    adsDelta = adDelta,
+                    trackersDelta = trackerDelta,
+                    malwareDelta = malwareDelta,
+                    savedBytesDelta = savedBytes
+                )
+            }
+        }
+        if (logWriteCounter.incrementAndGet() % 25 == 0) {
+            runCatching { threatLogDao.pruneOldLogs(keepCount = 500) }
+        }
     }
 
     suspend fun clearThreatLogs() = withContext(Dispatchers.IO) {
         threatLogDao.clearAll()
+    }
+
+    suspend fun exportRulePackJson(): String = withContext(Dispatchers.IO) {
+        val prefs = prefsRepo.preferencesFlow.first()
+        val rules = ruleDao.observeRules().first()
+        RulePackCodec.encode(
+            dnsProvider = prefs.dnsProvider,
+            adBlockEnabled = prefs.adBlockEnabled,
+            trackerBlockEnabled = prefs.trackerBlockEnabled,
+            malwareBlockEnabled = prefs.malwareBlockEnabled,
+            socialBlockEnabled = prefs.socialBlockEnabled,
+            gamblingBlockEnabled = prefs.gamblingBlockEnabled,
+            customRules = rules
+        )
+    }
+
+    suspend fun importRulePackJson(rawJson: String): Result<Int> = withContext(Dispatchers.IO) {
+        val parsed = RulePackCodec.decode(rawJson).getOrElse { return@withContext Result.failure(it) }
+        val existingSet = ruleDao.observeRules().first()
+            .map { "${it.domain.lowercase()}|${it.category}" }
+            .toHashSet()
+        val newEntities = parsed.customRules.mapNotNull { (domain, cat) ->
+            val key = "${domain.lowercase()}|${cat.name}"
+            if (existingSet.add(key)) {
+                FilterRuleEntity(domain = domain, category = cat.name, isEnabled = true)
+            } else {
+                null
+            }
+        }
+        if (newEntities.isNotEmpty()) {
+            ruleDao.insertAll(newEntities)
+        }
+        parsed.dnsProvider?.let { prefsRepo.setDnsProvider(it) }
+        parsed.adBlockEnabled?.let { prefsRepo.setAdBlockEnabled(it) }
+        parsed.trackerBlockEnabled?.let { prefsRepo.setTrackerBlockEnabled(it) }
+        parsed.malwareBlockEnabled?.let { prefsRepo.setMalwareBlockEnabled(it) }
+        parsed.socialBlockEnabled?.let { prefsRepo.setSocialBlockEnabled(it) }
+        parsed.gamblingBlockEnabled?.let { prefsRepo.setGamblingBlockEnabled(it) }
+        Result.success(newEntities.size)
     }
 
     suspend fun setSplitAppSelected(packageName: String, selected: Boolean) =
@@ -193,7 +278,10 @@ class SecurityDataRepository(
         splitTunnelDao.getSelectedPackages()
     }
 
-    suspend fun loadLaunchableApps(selectedPackages: Set<String>): List<InstalledAppItem> =
+    suspend fun loadLaunchableApps(
+        selectedPackages: Set<String>,
+        customGamePackages: Set<String> = emptySet()
+    ): List<InstalledAppItem> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val pm = context.packageManager
@@ -202,13 +290,13 @@ class SecurityDataRepository(
                 }
                 val resolveInfos = pm.queryIntentActivities(launcherIntent, PackageManager.MATCH_ALL)
                 val seen = HashSet<String>()
-                resolveInfos.mapNotNull { info ->
+                val list = resolveInfos.mapNotNull { info ->
                     val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
                     if (pkg == context.packageName || !seen.add(pkg)) return@mapNotNull null
                     val label = info.loadLabel(pm).toString().ifBlank { pkg }
                     val icon = runCatching { info.loadIcon(pm) }.getOrNull()
                     val appInfo = info.activityInfo?.applicationInfo
-                    val isGameApp = isLikelyGameApp(pkg, appInfo)
+                    val isGameApp = customGamePackages.contains(pkg) || isLikelyGameApp(pkg, appInfo)
                     InstalledAppItem(
                         packageName = pkg,
                         appName = label,
@@ -216,11 +304,38 @@ class SecurityDataRepository(
                         isSelectedForSplit = selectedPackages.contains(pkg),
                         isGame = isGameApp
                     )
-                }.sortedBy { it.appName.lowercase() }
+                }.toMutableList()
+
+                // Include any manually added packages that might lack a standard LAUNCHER activity or were missed
+                for (customPkg in customGamePackages) {
+                    if (customPkg == context.packageName || !seen.add(customPkg)) continue
+                    val appInfo = runCatching {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            pm.getApplicationInfo(customPkg, PackageManager.ApplicationInfoFlags.of(0))
+                        } else {
+                            @Suppress("DEPRECATION")
+                            pm.getApplicationInfo(customPkg, 0)
+                        }
+                    }.getOrNull()
+                    val label = appInfo?.let { runCatching { pm.getApplicationLabel(it).toString() }.getOrNull() }
+                        ?.takeIf { it.isNotBlank() } ?: customPkg
+                    val icon = appInfo?.let { runCatching { pm.getApplicationIcon(it) }.getOrNull() }
+                    list += InstalledAppItem(
+                        packageName = customPkg,
+                        appName = label,
+                        icon = icon,
+                        isSelectedForSplit = selectedPackages.contains(customPkg),
+                        isGame = true
+                    )
+                }
+
+                list.sortedBy { it.appName.lowercase() }
             }.getOrDefault(emptyList())
         }
 
     suspend fun setLanguage(language: AppLanguage) = prefsRepo.setLanguage(language)
+    suspend fun setThemeMode(mode: AppThemeMode) = prefsRepo.setThemeMode(mode)
+    suspend fun setPublicWifiMode(mode: PublicWifiProtectionMode) = prefsRepo.setPublicWifiMode(mode)
     suspend fun setAdBlockEnabled(enabled: Boolean) = prefsRepo.setAdBlockEnabled(enabled)
     suspend fun setTrackerBlockEnabled(enabled: Boolean) = prefsRepo.setTrackerBlockEnabled(enabled)
     suspend fun setMalwareBlockEnabled(enabled: Boolean) = prefsRepo.setMalwareBlockEnabled(enabled)
@@ -238,6 +353,24 @@ class SecurityDataRepository(
     suspend fun setAutoReconnectEnabled(enabled: Boolean) = prefsRepo.setAutoReconnectEnabled(enabled)
     suspend fun setSelectedGameApp(packageName: String, appName: String) =
         prefsRepo.setSelectedGameApp(packageName, appName)
+    suspend fun addCustomGamePackage(packageName: String) = prefsRepo.addCustomGamePackage(packageName)
+    suspend fun removeCustomGamePackage(packageName: String) = prefsRepo.removeCustomGamePackage(packageName)
+    suspend fun setGameOptimizeDndEnabled(enabled: Boolean) = prefsRepo.setGameOptimizeDndEnabled(enabled)
+    suspend fun setGameOptimizeRotationLockEnabled(enabled: Boolean) =
+        prefsRepo.setGameOptimizeRotationLockEnabled(enabled)
+    suspend fun setGameFloatingHudEnabled(enabled: Boolean) = prefsRepo.setGameFloatingHudEnabled(enabled)
+    suspend fun setGameNetworkFirewallEnabled(enabled: Boolean) =
+        prefsRepo.setGameNetworkFirewallEnabled(enabled)
+    suspend fun setGameWhitelistPackage(packageName: String, allowed: Boolean) =
+        prefsRepo.setGameWhitelistPackage(packageName, allowed)
+    suspend fun setBrowserAdBlockEnabled(enabled: Boolean) = prefsRepo.setBrowserAdBlockEnabled(enabled)
+    suspend fun setBrowserWebRtcBlockEnabled(enabled: Boolean) = prefsRepo.setBrowserWebRtcBlockEnabled(enabled)
+    suspend fun setBrowserHttpsOnlyEnabled(enabled: Boolean) = prefsRepo.setBrowserHttpsOnlyEnabled(enabled)
+    suspend fun setBrowserBlockThirdPartyCookies(enabled: Boolean) =
+        prefsRepo.setBrowserBlockThirdPartyCookies(enabled)
+    suspend fun setBrowserUserAgentMode(mode: BrowserUserAgentMode) = prefsRepo.setBrowserUserAgentMode(mode)
+    suspend fun setBrowserSiteAdBlockEnabled(host: String, blockAdsOnSite: Boolean) =
+        prefsRepo.setBrowserSiteAdBlockEnabled(host, blockAdsOnSite)
     suspend fun enableGameBooster(packageName: String, appName: String, fastestDnsProvider: DnsProvider) =
         prefsRepo.enableGameBooster(packageName, appName, fastestDnsProvider)
     suspend fun disableGameBoosterAndRestore() = prefsRepo.disableGameBoosterAndRestore()
@@ -277,8 +410,11 @@ class SecurityDataRepository(
             "com.square_enix"
         )
 
-        fun buildGameFocusWhitelist(gamePackage: String): List<String> {
-            return (listOf(gamePackage.trim()) + GAME_CORE_SYSTEM_PACKAGES)
+        fun buildGameFocusWhitelist(
+            gamePackage: String,
+            extraWhitelistPackages: Set<String> = emptySet()
+        ): List<String> {
+            return (listOf(gamePackage.trim()) + GAME_CORE_SYSTEM_PACKAGES + extraWhitelistPackages.map { it.trim() })
                 .filter { it.isNotBlank() }
                 .distinct()
         }
@@ -296,7 +432,7 @@ class SecurityDataRepository(
             storedSplitPackages: List<String>
         ): List<String> {
             return if (prefs.gameBoosterEnabled && prefs.gameBoosterPackage.isNotBlank()) {
-                buildGameFocusWhitelist(prefs.gameBoosterPackage)
+                buildGameFocusWhitelist(prefs.gameBoosterPackage, prefs.gameWhitelistPackages)
             } else {
                 storedSplitPackages
             }
@@ -318,5 +454,34 @@ class SecurityDataRepository(
             return KNOWN_GAME_PACKAGE_MARKERS.any { lower.contains(it) } ||
                 lower.contains(".game.")
         }
+
+        private fun formatDateKey(millis: Long): String {
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            return sdf.format(Date(millis))
+        }
+
+        fun buildSevenDayBuckets(
+            rows: List<DailyBlockStatEntity>,
+            referenceTimeMillis: Long = System.currentTimeMillis()
+        ): List<DailyBlockStatEntity> {
+            val map = rows.associateBy { it.dateKey }
+            val cal = Calendar.getInstance().apply { timeInMillis = referenceTimeMillis }
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val result = ArrayList<DailyBlockStatEntity>(7)
+            for (offset in 6 downTo 0) {
+                val dayCal = cal.clone() as Calendar
+                dayCal.add(Calendar.DAY_OF_YEAR, -offset)
+                val key = sdf.format(dayCal.time)
+                result.add(map[key] ?: DailyBlockStatEntity(dateKey = key))
+            }
+            return result
+        }
     }
 }
+
+private data class QuadStats(
+    val ads: Int,
+    val trackers: Int,
+    val malware: Int,
+    val savedBytes: Long
+)

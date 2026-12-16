@@ -364,7 +364,7 @@ class AppUpdateManager(private val context: Context) {
             val resolved = resolveWebReleaseForTag(
                 repoSlug = repoSlug,
                 tagName = tag,
-                releaseName = "AegisGuard $tag",
+                releaseName = "Velo VPN $tag",
                 publishedAt = "",
                 currentVersionName = currentVersionName
             )
@@ -440,7 +440,7 @@ class AppUpdateManager(private val context: Context) {
         val defaultApkUrl = "https://github.com/$repoSlug/releases/download/$tagName/app-debug.apk"
         val headReq = Request.Builder()
             .url(defaultApkUrl)
-            .header("User-Agent", "AegisGuard-Android/$currentVersionName")
+            .header("User-Agent", "VeloVPN-Android/$currentVersionName")
             .head()
             .build()
         return runCatching {
@@ -471,7 +471,7 @@ class AppUpdateManager(private val context: Context) {
             .url(url)
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
-            .header("User-Agent", "AegisGuard-Android/$currentVersionName")
+            .header("User-Agent", "VeloVPN-Android/$currentVersionName")
             .get()
             .build()
     }
@@ -479,7 +479,7 @@ class AppUpdateManager(private val context: Context) {
     private fun buildWebGetRequest(url: String, currentVersionName: String): Request {
         return Request.Builder()
             .url(url)
-            .header("User-Agent", "AegisGuard-Android/$currentVersionName")
+            .header("User-Agent", "VeloVPN-Android/$currentVersionName")
             .get()
             .build()
     }
@@ -518,7 +518,7 @@ class AppUpdateManager(private val context: Context) {
             RollbackDownloadResult(
                 cacheApkFile = cacheFile,
                 savedDisplayPath = if (savedPublic) {
-                    "Downloads/AegisGuard/$versionedName"
+                    "Downloads/VeloVPN/$versionedName"
                 } else {
                     cacheFile.absolutePath
                 },
@@ -552,7 +552,7 @@ class AppUpdateManager(private val context: Context) {
             val request = Request.Builder()
                 .url(release.apkDownloadUrl)
                 .header("Accept", "application/octet-stream")
-                .header("User-Agent", "AegisGuard-Android")
+                .header("User-Agent", "VeloVPN-Android")
                 .get()
                 .build()
 
@@ -612,7 +612,7 @@ class AppUpdateManager(private val context: Context) {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching {
                 val resolver = context.contentResolver
-                val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/AegisGuard"
+                val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/VeloVPN"
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, displayName)
                     put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive")
@@ -641,7 +641,7 @@ class AppUpdateManager(private val context: Context) {
             runCatching {
                 @Suppress("DEPRECATION")
                 val downloadsRoot = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                val targetDir = File(downloadsRoot, "AegisGuard").apply { mkdirs() }
+                val targetDir = File(downloadsRoot, "VeloVPN").apply { mkdirs() }
                 val dest = File(targetDir, displayName)
                 sourceFile.copyTo(dest, overwrite = true)
                 dest.exists() && dest.length() > 0L
@@ -727,7 +727,7 @@ class AppUpdateManager(private val context: Context) {
         fun buildVersionedApkName(release: AppReleaseInfo): String {
             val cleanTag = release.tagName.trim().ifBlank { "v${release.versionName}" }
                 .replace(Regex("[^A-Za-z0-9._-]"), "_")
-            return sanitizeApkFileName("AegisGuard-$cleanTag.apk")
+            return sanitizeApkFileName("VeloVPN-$cleanTag.apk")
         }
 
         fun parseReleaseJson(jsonText: String): AppReleaseInfo? {

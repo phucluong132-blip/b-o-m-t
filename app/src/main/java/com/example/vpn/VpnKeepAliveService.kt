@@ -163,7 +163,7 @@ class VpnKeepAliveService : Service() {
             val disconnectLabel = if (isVi) "Ngắt hẳn" else "Stop"
             return NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_shield_notification)
-                .setContentTitle(if (isVi) "AegisGuard đang tạm dừng" else "AegisGuard Paused")
+                .setContentTitle(if (isVi) "Velo VPN đang tạm dừng" else "Velo VPN Paused")
                 .setContentText(pauseText)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -239,7 +239,7 @@ class VpnKeepAliveService : Service() {
         val disconnectLabel = if (isVi) "Ngắt VPN" else "Disconnect"
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_shield_notification)
-            .setContentTitle("AegisGuard VPN")
+            .setContentTitle("Velo VPN")
             .setContentText(statusLine)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -323,7 +323,7 @@ class VpnKeepAliveService : Service() {
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "AegisGuard VPN Keep-Alive",
+                "Velo VPN Keep-Alive",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
                 setShowBadge(false)

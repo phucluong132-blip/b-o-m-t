@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import androidx.test.core.app.ApplicationProvider
 import com.example.vpn.AegisVpnService
 import com.example.vpn.BootRestoreReceiver
+import com.example.vpn.VeloQuickSettingsTileService
 import com.example.vpn.VpnKeepAliveService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -19,9 +20,9 @@ import org.robolectric.annotation.Config
 class ExampleRobolectricTest {
 
     @Test
-    fun appContext_exposesAegisGuardNameAndVpnManifestServices() {
+    fun appContext_exposesVeloVpnNameAndVpnManifestServices() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        assertEquals("AegisGuard", context.getString(R.string.app_name))
+        assertEquals("Velo VPN", context.getString(R.string.app_name))
 
         val packageInfo = context.packageManager.getPackageInfo(
             context.packageName,
@@ -30,15 +31,27 @@ class ExampleRobolectricTest {
         val serviceNames = packageInfo.services?.map { it.name }.orEmpty().toSet()
         assertTrue(serviceNames.contains(AegisVpnService::class.java.name))
         assertTrue(serviceNames.contains(VpnKeepAliveService::class.java.name))
+        assertTrue(serviceNames.contains(VeloQuickSettingsTileService::class.java.name))
+        assertTrue(serviceNames.contains(com.example.game.GameHudOverlayService::class.java.name))
+        assertTrue(serviceNames.contains(com.example.game.GameNetworkVpnService::class.java.name))
+        val gameVpnServiceInfo = packageInfo.services?.firstOrNull {
+            it.name == com.example.game.GameNetworkVpnService::class.java.name
+        }
+        assertEquals(android.Manifest.permission.BIND_VPN_SERVICE, gameVpnServiceInfo?.permission)
         assertTrue(serviceNames.contains("com.wireguard.android.backend.GoBackend\$VpnService"))
         assertTrue(serviceNames.contains("com.tim.openvpn.service.OpenVPNService"))
 
         val requestedPermissions = packageInfo.requestedPermissions?.toSet().orEmpty()
         assertTrue(requestedPermissions.contains(android.Manifest.permission.INTERNET))
+        assertTrue(requestedPermissions.contains(android.Manifest.permission.WAKE_LOCK))
         assertTrue(requestedPermissions.contains(android.Manifest.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS))
         assertTrue(requestedPermissions.contains(android.Manifest.permission.RECEIVE_BOOT_COMPLETED))
         assertTrue(requestedPermissions.contains(android.Manifest.permission.FOREGROUND_SERVICE))
         assertTrue(requestedPermissions.contains(android.Manifest.permission.FOREGROUND_SERVICE_SPECIAL_USE))
+        assertTrue(requestedPermissions.contains(android.Manifest.permission.QUERY_ALL_PACKAGES))
+        assertTrue(requestedPermissions.contains(android.Manifest.permission.ACCESS_NOTIFICATION_POLICY))
+        assertTrue(requestedPermissions.contains(android.Manifest.permission.SYSTEM_ALERT_WINDOW))
+        assertTrue(requestedPermissions.contains(android.Manifest.permission.WRITE_SETTINGS))
 
         val restoreReceivers = context.packageManager.queryBroadcastReceivers(
             Intent(BootRestoreReceiver.ACTION_RESTORE_VPN).setPackage(context.packageName),

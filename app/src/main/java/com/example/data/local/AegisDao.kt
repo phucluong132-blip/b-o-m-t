@@ -42,6 +42,9 @@ interface VpnServerDao {
     @Query("UPDATE vpn_server_profiles SET authUsername = :username, authPassword = :password WHERE id = :id")
     suspend fun updateCredentials(id: Long, username: String, password: String)
 
+    @Query("UPDATE vpn_server_profiles SET name = :newName WHERE isLocalDnsOnly = 1 AND isCustom = 0")
+    suspend fun updateDefaultLocalProfileName(newName: String)
+
     @Query("DELETE FROM vpn_server_profiles WHERE id = :id AND isCustom = 1")
     suspend fun deleteCustomProfile(id: Long)
 
@@ -81,7 +84,7 @@ interface FilterRuleDao {
 
 @Dao
 interface ThreatLogDao {
-    @Query("SELECT * FROM threat_logs ORDER BY timestamp DESC LIMIT 100")
+    @Query("SELECT * FROM threat_logs ORDER BY timestamp DESC LIMIT 250")
     fun observeRecentLogs(): Flow<List<ThreatLogEntity>>
 
     @Query("SELECT COUNT(*) FROM threat_logs WHERE actionTaken = 'BLOCKED'")
@@ -89,6 +92,9 @@ interface ThreatLogDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(log: ThreatLogEntity)
+
+    @Query("DELETE FROM threat_logs WHERE id NOT IN (SELECT id FROM threat_logs ORDER BY timestamp DESC LIMIT :keepCount)")
+    suspend fun pruneOldLogs(keepCount: Int = 500)
 
     @Query("DELETE FROM threat_logs")
     suspend fun clearAll()
@@ -107,4 +113,41 @@ interface SplitTunnelDao {
 
     @Query("DELETE FROM split_tunnel_apps")
     suspend fun clearAll()
+}
+
+@Dao
+interface DailyBlockStatDao {
+    @Query("SELECT * FROM daily_block_stats ORDER BY dateKey DESC LIMIT :days")
+    fun observeRecentDailyStats(days: Int = 30): Flow<List<DailyBlockStatEntity>>
+
+    @Query("SELECT COALESCE(SUM(adsBlocked + trackersBlocked + malwareBlocked), 0) FROM daily_block_stats")
+    fun observeTotalBlockedLifetime(): Flow<Int>
+
+    @Query("SELECT COALESCE(SUM(savedBytes), 0) FROM daily_block_stats")
+    fun observeTotalSavedBytesLifetime(): Flow<Long>
+
+    @Query("SELECT * FROM daily_block_stats WHERE dateKey = :dateKey LIMIT 1")
+    suspend fun getByDate(dateKey: String): DailyBlockStatEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(stat: DailyBlockStatEntity)
+
+    @Transaction
+    suspend fun incrementDay(
+        dateKey: String,
+        adsDelta: Int,
+        trackersDelta: Int,
+        malwareDelta: Int,
+        savedBytesDelta: Long
+    ) {
+        val current = getByDate(dateKey) ?: DailyBlockStatEntity(dateKey = dateKey)
+        upsert(
+            current.copy(
+                adsBlocked = current.adsBlocked + adsDelta,
+                trackersBlocked = current.trackersBlocked + trackersDelta,
+                malwareBlocked = current.malwareBlocked + malwareDelta,
+                savedBytes = current.savedBytes + savedBytesDelta
+            )
+        )
+    }
 }

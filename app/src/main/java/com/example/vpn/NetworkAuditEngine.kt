@@ -27,7 +27,14 @@ import java.util.concurrent.TimeUnit
 data class PublicIpInfo(
     val ip: String,
     val country: String = "",
-    val countryCode: String = ""
+    val countryCode: String = "",
+    val isp: String = ""
+)
+
+private data class IpGeoMetadata(
+    val country: String = "",
+    val countryCode: String = "",
+    val isp: String = ""
 )
 
 enum class AuditSeverity {
@@ -52,7 +59,8 @@ data class NetworkAuditReport(
     val vpnActive: Boolean,
     val items: List<AuditCheckItem>,
     val timestampMillis: Long = System.currentTimeMillis(),
-    val publicIpInfo: PublicIpInfo = PublicIpInfo(publicIp)
+    val publicIpInfo: PublicIpInfo = PublicIpInfo(publicIp),
+    val isp: String = publicIpInfo.isp
 )
 
 data class QuickDnsLatencyResult(
@@ -69,6 +77,21 @@ data class GamingLatencyMeasurement(
     val cloudflarePingMs: Int,
     val googlePingMs: Int,
     val pingReductionMs: Int
+)
+
+data class TunnelSpeedResult(
+    val downloadMbps: Double,
+    val pingMs: Int,
+    val jitterMs: Int,
+    val bytesTransferred: Long,
+    val testedViaVpn: Boolean,
+    val timestampMillis: Long = System.currentTimeMillis()
+)
+
+data class WifiSecuritySnapshot(
+    val isWifi: Boolean,
+    val isOpenUnencrypted: Boolean,
+    val securityLabel: String
 )
 
 class NetworkAuditEngine(private val context: Context) {
@@ -149,8 +172,13 @@ class NetworkAuditEngine(private val context: Context) {
             return@withContext PublicIpInfo(ip = "Unavailable")
         }
 
-        val (country, countryCode) = fetchGeoLocationForIp(probeClient, resolvedIp)
-        PublicIpInfo(ip = resolvedIp, country = country, countryCode = countryCode)
+        val geo = fetchGeoLocationForIp(probeClient, resolvedIp)
+        PublicIpInfo(
+            ip = resolvedIp,
+            country = geo.country,
+            countryCode = geo.countryCode,
+            isp = geo.isp
+        )
     }
 
     private fun queryPlainIp(client: OkHttpClient, url: String): String {
@@ -170,8 +198,8 @@ class NetworkAuditEngine(private val context: Context) {
         }.getOrDefault("")
     }
 
-    private fun fetchGeoLocationForIp(client: OkHttpClient, ip: String): Pair<String, String> {
-        // 1. ipwho.is (HTTPS JSON with full country name & code)
+    private fun fetchGeoLocationForIp(client: OkHttpClient, ip: String): IpGeoMetadata {
+        // 1. ipwho.is (HTTPS JSON with full country name, code, and ISP)
         runCatching {
             val request = Request.Builder()
                 .url("https://ipwho.is/$ip")
@@ -185,8 +213,15 @@ class NetworkAuditEngine(private val context: Context) {
                     if (json.optBoolean("success", true)) {
                         val code = json.optString("country_code", "").trim()
                         val name = json.optString("country", "").trim()
-                        if (name.isNotBlank() || code.isNotBlank()) {
-                            return name.ifBlank { resolveCountryNameFromCode(code) } to code
+                        val conn = json.optJSONObject("connection")
+                        val isp = conn?.optString("isp", "")?.trim().orEmpty()
+                            .ifBlank { conn?.optString("org", "")?.trim().orEmpty() }
+                        if (name.isNotBlank() || code.isNotBlank() || isp.isNotBlank()) {
+                            return IpGeoMetadata(
+                                country = name.ifBlank { resolveCountryNameFromCode(code) },
+                                countryCode = code,
+                                isp = isp
+                            )
                         }
                     }
                 }
@@ -205,8 +240,13 @@ class NetworkAuditEngine(private val context: Context) {
                 if (resp.isSuccessful) {
                     val json = JSONObject(resp.body?.string().orEmpty())
                     val code = json.optString("country", "").trim()
-                    if (code.isNotBlank()) {
-                        return resolveCountryNameFromCode(code) to code
+                    val org = json.optString("org", "").trim()
+                    if (code.isNotBlank() || org.isNotBlank()) {
+                        return IpGeoMetadata(
+                            country = resolveCountryNameFromCode(code),
+                            countryCode = code,
+                            isp = org
+                        )
                     }
                 }
             }
@@ -225,14 +265,19 @@ class NetworkAuditEngine(private val context: Context) {
                     val json = JSONObject(resp.body?.string().orEmpty())
                     val code = json.optString("countryCode", "").trim()
                     val name = json.optString("countryName", "").trim()
-                    if (name.isNotBlank() || code.isNotBlank()) {
-                        return name.ifBlank { resolveCountryNameFromCode(code) } to code
+                    val isp = json.optString("asnOrganization", "").trim()
+                    if (name.isNotBlank() || code.isNotBlank() || isp.isNotBlank()) {
+                        return IpGeoMetadata(
+                            country = name.ifBlank { resolveCountryNameFromCode(code) },
+                            countryCode = code,
+                            isp = isp
+                        )
                     }
                 }
             }
         }
 
-        return "" to ""
+        return IpGeoMetadata()
     }
 
     private fun resolveCountryNameFromCode(countryCode: String): String {
@@ -261,6 +306,21 @@ class NetworkAuditEngine(private val context: Context) {
             InetAddress.getByName(host).isReachable(1800)
         }.getOrDefault(false)
         if (reachable) (System.currentTimeMillis() - icmpStart).toInt().coerceAtLeast(5) else -1
+    }
+
+    suspend fun measureDirectTcpPing8888(): Int = withContext(Dispatchers.IO) {
+        val startNs = System.nanoTime()
+        val ok = runCatching {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress("8.8.8.8", 53), 2000)
+            }
+            true
+        }.getOrDefault(false)
+        if (ok) {
+            ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
+        } else {
+            -1
+        }
     }
 
     suspend fun pingDnsProvider(provider: DnsProvider): Int = withContext(Dispatchers.IO) {
@@ -392,6 +452,125 @@ class NetworkAuditEngine(private val context: Context) {
         )
     }
 
+    @Suppress("DEPRECATION")
+    fun inspectCurrentWifiSecurity(): WifiSecuritySnapshot {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return WifiSecuritySnapshot(false, false, "")
+        val hasWifi = runCatching {
+            cm.allNetworks.any { net ->
+                cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            } || cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        }.getOrDefault(false)
+        if (!hasWifi) return WifiSecuritySnapshot(false, false, "")
+        val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        val wifiInfo = wifiManager?.connectionInfo
+        val securityLabel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            when (wifiInfo?.currentSecurityType) {
+                WifiInfo.SECURITY_TYPE_SAE -> "WPA3"
+                WifiInfo.SECURITY_TYPE_PSK -> "WPA2"
+                WifiInfo.SECURITY_TYPE_WEP -> "WEP"
+                WifiInfo.SECURITY_TYPE_OPEN -> "OPEN"
+                else -> "Wi-Fi"
+            }
+        } else {
+            "Wi-Fi"
+        }
+        return WifiSecuritySnapshot(
+            isWifi = true,
+            isOpenUnencrypted = securityLabel == "OPEN" || securityLabel == "WEP",
+            securityLabel = securityLabel
+        )
+    }
+
+    suspend fun runTunnelSpeedBenchmark(
+        vpnActive: Boolean,
+        isLocalDnsOnly: Boolean,
+        selectedDnsProvider: DnsProvider
+    ): TunnelSpeedResult = withContext(Dispatchers.IO) {
+        val bindToRemoteVpn = vpnActive && !isLocalDnsOnly
+        val vpnNet = if (bindToRemoteVpn) findActiveVpnNetwork() else null
+
+        val pingSamples = mutableListOf<Int>()
+        repeat(3) {
+            val start = System.currentTimeMillis()
+            val ok = runCatching {
+                val socket = vpnNet?.socketFactory?.createSocket() ?: Socket()
+                socket.use { s ->
+                    s.connect(InetSocketAddress(selectedDnsProvider.ipAddress, 443), 1800)
+                }
+                true
+            }.getOrDefault(false)
+            if (ok) {
+                pingSamples += (System.currentTimeMillis() - start).toInt().coerceAtLeast(3)
+            }
+            if (pingSamples.size < 3) delay(40L)
+        }
+        val avgPing = if (pingSamples.isNotEmpty()) pingSamples.average().toInt().coerceAtLeast(1) else -1
+        val jitter = computeJitterMs(pingSamples)
+
+        val client = OkHttpClient.Builder()
+            .connectionPool(ConnectionPool(0, 1, TimeUnit.MILLISECONDS))
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .apply {
+                if (vpnNet != null) {
+                    socketFactory(vpnNet.socketFactory)
+                    dns(object : Dns {
+                        override fun lookup(hostname: String): List<InetAddress> =
+                            vpnNet.getAllByName(hostname).toList()
+                    })
+                }
+            }
+            .build()
+
+        val testEndpoints = listOf(
+            "https://speed.cloudflare.com/__down?bytes=1500000",
+            "https://ash-speed.hetzner.com/1MB.bin"
+        )
+
+        var measuredMbps = 0.0
+        var totalBytes = 0L
+        for (endpoint in testEndpoints) {
+            val attempt = runCatching {
+                val req = Request.Builder()
+                    .url(endpoint)
+                    .cacheControl(CacheControl.FORCE_NETWORK)
+                    .header("Connection", "close")
+                    .header("User-Agent", "VeloVPN-SpeedTest/1.0")
+                    .get()
+                    .build()
+                val dlStartNs = System.nanoTime()
+                var bytesRead = 0L
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val stream = resp.body?.byteStream() ?: return@use
+                    val buf = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = stream.read(buf)
+                        if (read <= 0) break
+                        bytesRead += read
+                        // Cap single test burst at ~1.5 MB for fast, data-friendly checks
+                        if (bytesRead >= 1_500_000L) break
+                    }
+                }
+                val elapsedSec = ((System.nanoTime() - dlStartNs).coerceAtLeast(1_000_000L)) / 1_000_000_000.0
+                if (bytesRead > 32_768L) {
+                    totalBytes = bytesRead
+                    measuredMbps = ((bytesRead * 8.0) / 1_000_000.0) / elapsedSec
+                }
+            }
+            if (attempt.isSuccess && measuredMbps > 0.0) break
+        }
+
+        TunnelSpeedResult(
+            downloadMbps = measuredMbps,
+            pingMs = avgPing,
+            jitterMs = jitter,
+            bytesTransferred = totalBytes,
+            testedViaVpn = vpnNet != null
+        )
+    }
+
     suspend fun runFullAudit(
         vpnActive: Boolean,
         ipv6ProtectionEnabled: Boolean,
@@ -423,9 +602,9 @@ class NetworkAuditEngine(private val context: Context) {
                 titleKey = "public_ip",
                 summary = if (isVietnamese) "Đường hầm VPN đang hoạt động" else "VPN tunnel active",
                 detail = if (isVietnamese) {
-                    "IP hiển thị: $publicIp • Lưu lượng truy cập được mã hóa & ẩn IP qua đường hầm AegisGuard."
+                    "IP hiển thị: $publicIp • Lưu lượng truy cập được mã hóa & ẩn IP qua đường hầm Velo VPN."
                 } else {
-                    "Visible IP: $publicIp • Traffic is encrypted and masked through AegisGuard."
+                    "Visible IP: $publicIp • Traffic is encrypted and masked through Velo VPN."
                 },
                 severity = AuditSeverity.SECURE
             )
@@ -482,9 +661,9 @@ class NetworkAuditEngine(private val context: Context) {
                 titleKey = "dns_leak",
                 summary = if (isVietnamese) "DNS nhà mạng đang xử lý trực tiếp" else "ISP/Network DNS is active",
                 detail = if (isVietnamese) {
-                    "Máy chủ DNS hiện tại: $dnsJoined. Khuyến nghị bật lọc DoH của AegisGuard."
+                    "Máy chủ DNS hiện tại: $dnsJoined. Khuyến nghị bật lọc DoH của Velo VPN."
                 } else {
-                    "Active DNS servers: $dnsJoined. Enable AegisGuard encrypted DoH shield."
+                    "Active DNS servers: $dnsJoined. Enable Velo VPN encrypted DoH shield."
                 },
                 severity = AuditSeverity.WARNING
             )
@@ -546,7 +725,8 @@ class NetworkAuditEngine(private val context: Context) {
             dnsServers = dnsServers,
             vpnActive = hasVpnTransport,
             items = checks,
-            publicIpInfo = ipInfo
+            publicIpInfo = ipInfo,
+            isp = ipInfo.isp
         )
     }
 
@@ -580,6 +760,7 @@ class NetworkAuditEngine(private val context: Context) {
                 when (wifiInfo?.currentSecurityType) {
                     WifiInfo.SECURITY_TYPE_SAE -> "WPA3"
                     WifiInfo.SECURITY_TYPE_PSK -> "WPA2"
+                    WifiInfo.SECURITY_TYPE_WEP -> "WEP"
                     WifiInfo.SECURITY_TYPE_OPEN -> "OPEN"
                     else -> "Secured Wi-Fi"
                 }
@@ -587,16 +768,20 @@ class NetworkAuditEngine(private val context: Context) {
                 "Wi-Fi"
             }
 
-            val isOpenWifi = securityLabel == "OPEN"
-            return if (isOpenWifi && !hasVpn) {
+            val isWeakOrOpenWifi = securityLabel == "OPEN" || securityLabel == "WEP"
+            return if (isWeakOrOpenWifi && !hasVpn) {
                 AuditCheckItem(
                     id = "wifi",
                     titleKey = "wifi",
-                    summary = if (isVietnamese) "Wi-Fi công cộng không mật khẩu (Rủi ro cao)" else "Open unencrypted Wi-Fi detected",
-                    detail = if (isVietnamese) {
-                        "Mạng không có mã hóa WPA2/WPA3. Nên bật VPN AegisGuard ngay."
+                    summary = if (securityLabel == "WEP") {
+                        if (isVietnamese) "Wi-Fi mã hóa WEP yếu (Rủi ro cao)" else "Weak WEP Wi-Fi encryption detected"
                     } else {
-                        "This Wi-Fi lacks WPA2/WPA3 encryption. Keep AegisGuard VPN enabled."
+                        if (isVietnamese) "Wi-Fi công cộng không mật khẩu (Rủi ro cao)" else "Open unencrypted Wi-Fi detected"
+                    },
+                    detail = if (isVietnamese) {
+                        "Mạng không có mã hóa WPA2/WPA3 an toàn ($securityLabel). Nên bật Velo VPN ngay."
+                    } else {
+                        "This Wi-Fi uses $securityLabel instead of WPA2/WPA3. Keep Velo VPN enabled."
                     },
                     severity = AuditSeverity.WARNING
                 )

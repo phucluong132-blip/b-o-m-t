@@ -1,779 +1,401 @@
 package com.example.ui.strings
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.example.data.preferences.AppLanguage
 
-data class AppStrings(
-    val appTitle: String,
-    val navShield: String,
-    val navServers: String,
-    val navApps: String,
-    val navSecurity: String,
-    val statusProtected: String,
-    val statusConnecting: String,
-    val statusUnprotected: String,
-    val statusError: String,
-    val tapToConnect: String,
-    val tapToDisconnect: String,
-    val connectingSubtitle: String,
-    val protectedSubtitle: String,
-    val protectedOpenVpnSubtitle: String,
-    val protectedIkev2Subtitle: String,
-    val protectedLocalDnsSubtitle: String,
-    val unprotectedSubtitle: String,
-    val maskedIpLabel: String,
-    val localDnsTunnelLabel: String,
-    val realIpLabel: String,
-    val hiddenValue: String,
-    val originalIpKept: String,
-    val detectingIp: String,
-    val selectedNodeLabel: String,
-    val encryptionLabel: String,
-    val adsBlockedLabel: String,
-    val threatsBlockedLabel: String,
-    val durationLabel: String,
-    val trafficLabel: String,
-    val wireguardTrafficLabel: String,
-    val protectionPillarsTitle: String,
-    val adBlockerTitle: String,
-    val adBlockerDesc: String,
-    val trackerBlockerTitle: String,
-    val trackerBlockerDesc: String,
-    val malwareBlockerTitle: String,
-    val malwareBlockerDesc: String,
-    val threatLogTitle: String,
-    val threatLogEmpty: String,
-    val clearLogs: String,
-    val addDomainRule: String,
-    val domainHint: String,
-    val blockOption: String,
-    val allowOption: String,
-    val addAction: String,
-    val cancelAction: String,
-    val serversTitle: String,
-    val serversSubtitle: String,
-    val localDnsSectionTitle: String,
-    val localDnsSectionDesc: String,
-    val keepOriginalIpBadge: String,
-    val remoteVpnSectionTitle: String,
-    val remoteVpnSectionDesc: String,
-    val emptyWireGuardHint: String,
-    val maskIpBadge: String,
-    val openVpnBadge: String,
-    val ikev2Badge: String,
-    val importWireGuardButton: String,
-    val addIkev2Button: String,
-    val pasteWireGuardTitle: String,
-    val pasteConfigTab: String,
-    val ikev2ConfigTab: String,
-    val pasteWireGuardNameLabel: String,
-    val pasteWireGuardHint: String,
-    val importWireGuardSuccess: String,
-    val openVpnImportSuccess: String,
-    val ikev2SaveSuccess: String,
-    val importWireGuardError: String,
-    val openVpnCredentialsTitle: String,
-    val openVpnCredentialsSubtitle: String,
-    val usernameLabel: String,
-    val passwordLabel: String,
-    val pskLabel: String,
-    val ikev2ServerAddrLabel: String,
-    val ikev2IdentityLabel: String,
-    val ikev2AuthTypeLabel: String,
-    val ikev2AuthEapLabel: String,
-    val ikev2AuthPskLabel: String,
-    val ikev2CaCertLabel: String,
-    val ikev2RequiresAndroid11: String,
-    val ikev2LimitationsNote: String,
-    val pingAllAction: String,
-    val saveServerAction: String,
-    val activeTag: String,
-    val customTag: String,
-    val deleteServer: String,
-    val splitTunnelTitle: String,
-    val splitTunnelSubtitle: String,
-    val searchAppsHint: String,
-    val excludeSelectedMode: String,
-    val includeOnlyMode: String,
-    val excludeModeDesc: String,
-    val includeModeDesc: String,
-    val reconnectToApply: String,
-    val applyNow: String,
-    val noAppsFound: String,
-    val selectedAppsCount: String,
-    val securityAuditTitle: String,
-    val runAuditButton: String,
-    val auditingProgress: String,
-    val auditIdleHint: String,
-    val publicIpCheckTitle: String,
-    val dnsLeakCheckTitle: String,
-    val wifiSecurityCheckTitle: String,
-    val ipv6LeakCheckTitle: String,
-    val secureStatus: String,
-    val warningStatus: String,
-    val infoStatus: String,
-    val settingsTitle: String,
-    val languageSettingTitle: String,
-    val dnsProviderTitle: String,
-    val killSwitchTitle: String,
-    val killSwitchDesc: String,
-    val ipv6ShieldTitle: String,
-    val ipv6ShieldDesc: String,
-    val vpnPermissionDenied: String,
-    val notificationInfoNote: String,
-    val testThreatSample: String,
-    val domainRulesTitle: String,
-    val noRulesYet: String,
-    val disclosureTitle: String,
-    val disclosureIntro: String,
-    val disclosureVpnTitle: String,
-    val disclosureVpnBody: String,
-    val disclosureNotifTitle: String,
-    val disclosureNotifBody: String,
-    val disclosureAgreeButton: String,
-    val disclosureDeclineButton: String,
-    val autoRotateTitle: String,
-    val autoRotatePoolFormat: String,
-    val autoRotateNeedMoreHint: String,
-    val autoRotateEmptyHint: String,
-    val autoRotateIntervalLabel: String,
-    val autoRotateMinuteFormat: String,
-    val rotateIpNowButton: String,
-    val rotateIpNowInProgressButton: String,
-    val rotatingIpProgress: String,
-    val countdownNextRotateLabel: String,
-    val nextServerPreviewLabel: String,
-    val autoRotateWaitConnect: String,
-    val appUpdateTitle: String,
-    val appUpdateCurrentVersionLabel: String,
-    val appUpdateOfficialChannelDesc: String,
-    val appUpdateOfficialBadge: String,
-    val appUpdateCheckButton: String,
-    val appUpdateCheckingProgress: String,
-    val appUpdateUpToDate: String,
-    val appUpdateAvailableTitle: String,
-    val appUpdateNowButton: String,
-    val appUpdateDownloadingFormat: String,
-    val appUpdateReadyToInstall: String,
-    val appUpdateInstallNowButton: String,
-    val appUpdateNoReleaseYet: String,
-    val appUpdateUnknownSourcesHint: String,
-    val originalIpDnsOnlyLabel: String,
-    val quickSwitchToWireGuardButton: String,
-    val batteryOptTitle: String,
-    val batteryOptGrantedBadge: String,
-    val batteryOptNeedsBadge: String,
-    val batteryOptDesc: String,
-    val batteryOptButton: String,
-    val batteryOptSettingsButton: String,
-    val autoReconnectTitle: String,
-    val autoReconnectDesc: String,
-    val alwaysOnVpnButton: String,
-    val autostartSettingsButton: String,
-    val hyperOsRecentsLockTip: String,
-    val shieldBatteryWarningTitle: String,
-    val shieldBatteryWarningAction: String,
-    val onboardingTitle: String,
-    val onboardingSubtitle: String,
-    val onboardingStep1Title: String,
-    val onboardingStep1Desc: String,
-    val onboardingStep2Title: String,
-    val onboardingStep2Desc: String,
-    val onboardingStep3Title: String,
-    val onboardingStep3Desc: String,
-    val onboardingGotItButton: String,
-    val dataSavedLabel: String,
-    val liveSpeedLabel: String,
-    val quickPause5mButton: String,
-    val quickPausedStatus: String,
-    val quickPausedSubtitle: String,
-    val resumeNowButton: String,
-    val socialBlockerTitle: String,
-    val socialBlockerDesc: String,
-    val gamblingBlockerTitle: String,
-    val gamblingBlockerDesc: String,
-    val quickDnsTestButton: String,
-    val quickDnsChecking: String,
-    val quickDnsLeakFreeFormat: String,
-    val quickDnsLeakWarningFormat: String,
-    val relativeJustNow: String,
-    val relativeMinutesAgoFormat: String,
-    val relativeHoursAgoFormat: String,
-    val whitelistDialogTitle: String,
-    val whitelistDialogBodyFormat: String,
-    val whitelistConfirmButton: String,
-    val whitelistAddedMessageFormat: String,
-    val tapToAllowHint: String,
-    val dnsQuickPickerTitle: String,
-    val dnsQuickPickerSubtitle: String,
-    val pingDnsButton: String,
-    val scanQrButton: String,
-    val scanQrDialogTitle: String,
-    val scanQrCameraOption: String,
-    val scanQrGalleryOption: String,
-    val scanQrCameraHint: String,
-    val scanQrPermissionDenied: String,
-    val scanQrNotFoundInImage: String,
-    val appTrackersBlockedFormat: String,
-    val gameBoosterTitle: String,
-    val gameBoosterSubtitle: String,
-    val gameBoosterActiveBadge: String,
-    val gameBoosterReadyBadge: String,
-    val gameSelectPlaceholder: String,
-    val gameChangeButton: String,
-    val gamePingLabel: String,
-    val gameJitterLabel: String,
-    val gameJitterStable: String,
-    val gameJitterModerate: String,
-    val gameJitterHigh: String,
-    val gameBoostPlayButton: String,
-    val gameBoostingButton: String,
-    val gameRelaunchButton: String,
-    val gameStopBoostButton: String,
-    val gameOptFocusRule: String,
-    val gameOptDnsLockedFormat: String,
-    val gameOptPingReducedFormat: String,
-    val gamePickerTitle: String,
-    val gamePickerSearchHint: String,
-    val gameTagBadge: String,
-    val gameNoLaunchableError: String,
-    val gameAppsOverrideBannerFormat: String,
-    val rollbackOpenButton: String,
-    val rollbackDialogTitle: String,
-    val rollbackDialogSubtitle: String,
-    val rollbackLoadingHistory: String,
-    val rollbackEmptyHistory: String,
-    val rollbackInstalledBadge: String,
-    val rollbackNewerBadge: String,
-    val rollbackOlderBadge: String,
-    val rollbackDownloadVersionButton: String,
-    val rollbackDownloadingFormat: String,
-    val rollbackReadyTitleFormat: String,
-    val rollbackSavedLocationFormat: String,
-    val rollbackAndroidNotice: String,
-    val rollbackUninstallCurrentButton: String,
-    val rollbackOpenDownloadsButton: String,
-    val rollbackTryDirectInstallButton: String,
-    val rollbackBackToListButton: String,
-    val rollbackRetryButton: String,
+@Immutable
+interface AppStrings {
+    val appTitle: String
+    val navShield: String
+    val navBrowser: String
+    val navGameBooster: String
+    val navServers: String
+    val navApps: String
+    val navSecurity: String
+    val statusProtected: String
+    val statusConnecting: String
+    val statusUnprotected: String
+    val statusError: String
+    val tapToConnect: String
+    val tapToDisconnect: String
+    val connectingSubtitle: String
+    val protectedSubtitle: String
+    val protectedOpenVpnSubtitle: String
+    val protectedIkev2Subtitle: String
+    val protectedLocalDnsSubtitle: String
+    val unprotectedSubtitle: String
+    val maskedIpLabel: String
+    val localDnsTunnelLabel: String
+    val realIpLabel: String
+    val hiddenValue: String
+    val originalIpKept: String
+    val detectingIp: String
+    val selectedNodeLabel: String
+    val encryptionLabel: String
+    val adsBlockedLabel: String
+    val threatsBlockedLabel: String
+    val durationLabel: String
+    val trafficLabel: String
+    val wireguardTrafficLabel: String
+    val protectionPillarsTitle: String
+    val adBlockerTitle: String
+    val adBlockerDesc: String
+    val trackerBlockerTitle: String
+    val trackerBlockerDesc: String
+    val malwareBlockerTitle: String
+    val malwareBlockerDesc: String
+    val threatLogTitle: String
+    val threatLogEmpty: String
+    val clearLogs: String
+    val addDomainRule: String
+    val domainHint: String
+    val blockOption: String
+    val allowOption: String
+    val addAction: String
+    val cancelAction: String
+    val serversTitle: String
+    val serversSubtitle: String
+    val localDnsSectionTitle: String
+    val localDnsSectionDesc: String
+    val keepOriginalIpBadge: String
+    val remoteVpnSectionTitle: String
+    val remoteVpnSectionDesc: String
+    val emptyWireGuardHint: String
+    val maskIpBadge: String
+    val openVpnBadge: String
+    val ikev2Badge: String
+    val importWireGuardButton: String
+    val addIkev2Button: String
+    val pasteWireGuardTitle: String
+    val pasteConfigTab: String
+    val ikev2ConfigTab: String
+    val pasteWireGuardNameLabel: String
+    val pasteWireGuardHint: String
+    val importWireGuardSuccess: String
+    val openVpnImportSuccess: String
+    val ikev2SaveSuccess: String
+    val importWireGuardError: String
+    val openVpnCredentialsTitle: String
+    val openVpnCredentialsSubtitle: String
+    val usernameLabel: String
+    val passwordLabel: String
+    val pskLabel: String
+    val ikev2ServerAddrLabel: String
+    val ikev2IdentityLabel: String
+    val ikev2AuthTypeLabel: String
+    val ikev2AuthEapLabel: String
+    val ikev2AuthPskLabel: String
+    val ikev2CaCertLabel: String
+    val ikev2RequiresAndroid11: String
+    val ikev2LimitationsNote: String
+    val pingAllAction: String
+    val saveServerAction: String
+    val activeTag: String
+    val customTag: String
+    val deleteServer: String
+    val splitTunnelTitle: String
+    val splitTunnelSubtitle: String
+    val searchAppsHint: String
+    val excludeSelectedMode: String
+    val includeOnlyMode: String
+    val excludeModeDesc: String
+    val includeModeDesc: String
+    val reconnectToApply: String
+    val applyNow: String
+    val noAppsFound: String
+    val selectedAppsCount: String
+    val securityAuditTitle: String
+    val runAuditButton: String
+    val auditingProgress: String
+    val auditIdleHint: String
+    val publicIpCheckTitle: String
+    val dnsLeakCheckTitle: String
+    val wifiSecurityCheckTitle: String
+    val ipv6LeakCheckTitle: String
+    val secureStatus: String
+    val warningStatus: String
+    val infoStatus: String
+    val settingsTitle: String
+    val languageSettingTitle: String
+    val dnsProviderTitle: String
+    val killSwitchTitle: String
+    val killSwitchDesc: String
+    val ipv6ShieldTitle: String
+    val ipv6ShieldDesc: String
+    val vpnPermissionDenied: String
+    val notificationInfoNote: String
+    val testThreatSample: String
+    val domainRulesTitle: String
+    val noRulesYet: String
+    val disclosureTitle: String
+    val disclosureIntro: String
+    val disclosureVpnTitle: String
+    val disclosureVpnBody: String
+    val disclosureNotifTitle: String
+    val disclosureNotifBody: String
+    val disclosureAgreeButton: String
+    val disclosureDeclineButton: String
+    val autoRotateTitle: String
+    val autoRotatePoolFormat: String
+    val autoRotateNeedMoreHint: String
+    val autoRotateEmptyHint: String
+    val autoRotateIntervalLabel: String
+    val autoRotateMinuteFormat: String
+    val rotateIpNowButton: String
+    val rotateIpNowInProgressButton: String
+    val rotatingIpProgress: String
+    val countdownNextRotateLabel: String
+    val nextServerPreviewLabel: String
+    val autoRotateWaitConnect: String
+    val appUpdateTitle: String
+    val appUpdateCurrentVersionLabel: String
+    val appUpdateOfficialChannelDesc: String
+    val appUpdateOfficialBadge: String
+    val appUpdateCheckButton: String
+    val appUpdateCheckingProgress: String
+    val appUpdateUpToDate: String
+    val appUpdateAvailableTitle: String
+    val appUpdateNowButton: String
+    val appUpdateDownloadingFormat: String
+    val appUpdateReadyToInstall: String
+    val appUpdateInstallNowButton: String
+    val appUpdateNoReleaseYet: String
+    val appUpdateUnknownSourcesHint: String
+    val originalIpDnsOnlyLabel: String
+    val quickSwitchToWireGuardButton: String
+    val batteryOptTitle: String
+    val batteryOptGrantedBadge: String
+    val batteryOptNeedsBadge: String
+    val batteryOptDesc: String
+    val batteryOptButton: String
+    val batteryOptSettingsButton: String
+    val autoReconnectTitle: String
+    val autoReconnectDesc: String
+    val alwaysOnVpnButton: String
+    val autostartSettingsButton: String
+    val hyperOsRecentsLockTip: String
+    val shieldBatteryWarningTitle: String
+    val shieldBatteryWarningAction: String
+    val onboardingTitle: String
+    val onboardingSubtitle: String
+    val onboardingStep1Title: String
+    val onboardingStep1Desc: String
+    val onboardingStep2Title: String
+    val onboardingStep2Desc: String
+    val onboardingStep3Title: String
+    val onboardingStep3Desc: String
+    val onboardingGotItButton: String
+    val dataSavedLabel: String
+    val liveSpeedLabel: String
+    val quickPause5mButton: String
+    val quickPausedStatus: String
+    val quickPausedSubtitle: String
+    val resumeNowButton: String
+    val socialBlockerTitle: String
+    val socialBlockerDesc: String
+    val gamblingBlockerTitle: String
+    val gamblingBlockerDesc: String
+    val quickDnsTestButton: String
+    val quickDnsChecking: String
+    val quickDnsLeakFreeFormat: String
+    val quickDnsLeakWarningFormat: String
+    val relativeJustNow: String
+    val relativeMinutesAgoFormat: String
+    val relativeHoursAgoFormat: String
+    val whitelistDialogTitle: String
+    val whitelistDialogBodyFormat: String
+    val whitelistConfirmButton: String
+    val whitelistAddedMessageFormat: String
+    val tapToAllowHint: String
+    val dnsQuickPickerTitle: String
+    val dnsQuickPickerSubtitle: String
+    val pingDnsButton: String
+    val scanQrButton: String
+    val scanQrDialogTitle: String
+    val scanQrCameraOption: String
+    val scanQrGalleryOption: String
+    val scanQrCameraHint: String
+    val scanQrPermissionDenied: String
+    val scanQrNotFoundInImage: String
+    val appTrackersBlockedFormat: String
+    val gameBoosterTitle: String
+    val gameBoosterSubtitle: String
+    val gameBoosterActiveBadge: String
+    val gameBoosterReadyBadge: String
+    val gameSelectPlaceholder: String
+    val gameChangeButton: String
+    val gamePingLabel: String
+    val gameJitterLabel: String
+    val gameJitterStable: String
+    val gameJitterModerate: String
+    val gameJitterHigh: String
+    val gameBoostPlayButton: String
+    val gameBoostingButton: String
+    val gameRelaunchButton: String
+    val gameStopBoostButton: String
+    val gameOptFocusRule: String
+    val gameOptDnsLockedFormat: String
+    val gameOptPingReducedFormat: String
+    val gamePickerTitle: String
+    val gamePickerSearchHint: String
+    val gameTagBadge: String
+    val gameNoLaunchableError: String
+    val gameAppsOverrideBannerFormat: String
+    val rollbackOpenButton: String
+    val rollbackDialogTitle: String
+    val rollbackDialogSubtitle: String
+    val rollbackLoadingHistory: String
+    val rollbackEmptyHistory: String
+    val rollbackInstalledBadge: String
+    val rollbackNewerBadge: String
+    val rollbackOlderBadge: String
+    val rollbackDownloadVersionButton: String
+    val rollbackDownloadingFormat: String
+    val rollbackReadyTitleFormat: String
+    val rollbackSavedLocationFormat: String
+    val rollbackAndroidNotice: String
+    val rollbackUninstallCurrentButton: String
+    val rollbackOpenDownloadsButton: String
+    val rollbackTryDirectInstallButton: String
+    val rollbackBackToListButton: String
+    val rollbackRetryButton: String
     val closeAction: String
-)
-
-val ViStrings = AppStrings(
-    appTitle = "AegisGuard",
-    navShield = "Lá chắn",
-    navServers = "Máy chủ",
-    navApps = "Ứng dụng",
-    navSecurity = "Bảo mật",
-    statusProtected = "ĐÃ BẢO VỆ",
-    statusConnecting = "ĐANG MÃ HÓA...",
-    statusUnprotected = "CHƯA BẢO VỆ",
-    statusError = "LỖI KẾT NỐI",
-    tapToConnect = "Chạm để bật VPN & Bảo vệ DNS",
-    tapToDisconnect = "Chạm để ngắt kết nối VPN",
-    connectingSubtitle = "Đang thiết lập đường hầm bảo mật...",
-    protectedSubtitle = "Đường hầm WireGuard GoBackend (0.0.0.0/0) đang mã hóa toàn bộ lưu lượng",
-    protectedOpenVpnSubtitle = "Đường hầm OpenVPN 3 (libovpn3) đang mã hóa toàn bộ lưu lượng",
-    protectedIkev2Subtitle = "Đường hầm hệ thống IKEv2/IPsec đang mã hóa lưu lượng toàn máy",
-    protectedLocalDnsSubtitle = "Lọc DNS DoH nội bộ (port 53) • Giữ IP gốc, không chặn mạng lướt web/game",
-    unprotectedSubtitle = "Truy vấn DNS và IP thiết bị chưa được che chắn",
-    maskedIpLabel = "IP ẢO ĐƯỜNG HẦM",
-    localDnsTunnelLabel = "LỌC DNS NỘI BỘ",
-    realIpLabel = "IP CÔNG KHAI",
-    hiddenValue = "Đường hầm VPN",
-    originalIpKept = "Giữ IP gốc",
-    detectingIp = "Đang cập nhật IP...",
-    selectedNodeLabel = "Nút VPN đang chọn",
-    encryptionLabel = "Mã hóa",
-    adsBlockedLabel = "Quảng cáo chặn",
-    threatsBlockedLabel = "Tracker & Mã độc",
-    durationLabel = "Thời lượng",
-    trafficLabel = "Truy vấn lọc",
-    wireguardTrafficLabel = "Lưu lượng mã hóa",
-    protectionPillarsTitle = "Lá chắn lọc gói tin & DNS",
-    adBlockerTitle = "Chặn quảng cáo độc hại",
-    adBlockerDesc = "Ngăn banner, pop-up và mạng phân phối quảng cáo",
-    trackerBlockerTitle = "Chặn trình theo dõi",
-    trackerBlockerDesc = "Bảo vệ dữ liệu cá nhân khỏi SDK đo đạc ẩn",
-    malwareBlockerTitle = "Chặn phần mềm độc hại & lừa đảo",
-    malwareBlockerDesc = "Cô lập tên miền mã độc, đào tiền ảo và phishing",
-    threatLogTitle = "Nhật ký chặn gần đây",
-    threatLogEmpty = "Chưa ghi nhận tên miền độc hại nào bị chặn.",
-    clearLogs = "Xóa nhật ký",
-    addDomainRule = "Thêm quy tắc tên miền",
-    domainHint = "Ví dụ: tracking.example.com",
-    blockOption = "Chặn tên miền",
-    allowOption = "Cho phép (Tin cậy)",
-    addAction = "Thêm",
-    cancelAction = "Hủy",
-    serversTitle = "Máy chủ & Đường hầm VPN",
-    serversSubtitle = "Hỗ trợ Lá chắn DNS nội bộ, WireGuard (.conf), OpenVPN (.ovpn) và IKEv2/IPsec",
-    localDnsSectionTitle = "Lá chắn DNS nội bộ (Lọc DNS - Giữ IP gốc)",
-    localDnsSectionDesc = "Định tuyến riêng DNS cổng 53 qua DoH mã hóa để chặn quảng cáo/mã độc mà vẫn giữ nguyên IP và tốc độ mạng.",
-    keepOriginalIpBadge = "GIỮ IP GỐC",
-    remoteVpnSectionTitle = "Máy chủ VPN thật (WireGuard / OpenVPN / IKEv2)",
-    remoteVpnSectionDesc = "Nhập tệp .conf WireGuard, tệp .ovpn OpenVPN hoặc thêm cấu hình IKEv2/IPsec để đổi IP công khai.",
-    emptyWireGuardHint = "Chưa có hồ sơ VPN nào. Hãy nhập tệp .conf/.ovpn hoặc thêm máy chủ IKEv2/IPsec để đổi IP công khai.",
-    maskIpBadge = "WIREGUARD",
-    openVpnBadge = "OPENVPN",
-    ikev2Badge = "IKEV2/IPSEC",
-    importWireGuardButton = "Nhập (.conf / .ovpn)",
-    addIkev2Button = "Thêm IKEv2",
-    pasteWireGuardTitle = "Thêm hồ sơ VPN",
-    pasteConfigTab = "Dán .conf / .ovpn",
-    ikev2ConfigTab = "IKEv2 / IPsec",
-    pasteWireGuardNameLabel = "Tên máy chủ (ví dụ: Singapore VPN)",
-    pasteWireGuardHint = "WireGuard (.conf):\n[Interface] PrivateKey=...\n[Peer] PublicKey=...\n\nHoặc OpenVPN (.ovpn):\nclient\nremote vpn.example.com 1194 udp",
-    importWireGuardSuccess = "Đã nhập cấu hình WireGuard thành công!",
-    openVpnImportSuccess = "Đã nhập cấu hình OpenVPN (.ovpn) thành công!",
-    ikev2SaveSuccess = "Đã lưu máy chủ IKEv2/IPsec thành công!",
-    importWireGuardError = "Cấu hình .conf / .ovpn không hợp lệ. Vui lòng kiểm tra lại nội dung tệp.",
-    openVpnCredentialsTitle = "Đăng nhập OpenVPN",
-    openVpnCredentialsSubtitle = "Cấu hình .ovpn này yêu cầu tên đăng nhập và mật khẩu (auth-user-pass).",
-    usernameLabel = "Tên đăng nhập",
-    passwordLabel = "Mật khẩu",
-    pskLabel = "Khóa chia sẻ trước (PSK)",
-    ikev2ServerAddrLabel = "Địa chỉ máy chủ (Host / IP)",
-    ikev2IdentityLabel = "Remote Identity (để trống = giống Host)",
-    ikev2AuthTypeLabel = "Phương thức xác thực",
-    ikev2AuthEapLabel = "User / Pass (EAP)",
-    ikev2AuthPskLabel = "IPsec PSK",
-    ikev2CaCertLabel = "Chứng chỉ Root CA PEM (tùy chọn)",
-    ikev2RequiresAndroid11 = "IKEv2/IPsec tích hợp yêu cầu Android 11 trở lên.",
-    ikev2LimitationsNote = "IKEv2 chạy toàn máy qua IPsec hệ thống (không hỗ trợ tách từng app hoặc ghi đè DNS cục bộ; WireGuard & OpenVPN hỗ trợ đầy đủ).",
-    pingAllAction = "Đo độ trễ",
-    saveServerAction = "Lưu cấu hình",
-    activeTag = "ĐANG CHỌN",
-    customTag = "TÙY CHỈNH",
-    deleteServer = "Xóa cấu hình",
-    splitTunnelTitle = "Tách đường hầm (Split Tunneling)",
-    splitTunnelSubtitle = "Kiểm soát ứng dụng nào đi qua hoặc bỏ qua đường hầm WireGuard / OpenVPN / DNS",
-    searchAppsHint = "Tìm theo tên hoặc gói ứng dụng...",
-    excludeSelectedMode = "Bỏ qua app đã chọn",
-    includeOnlyMode = "Chỉ bảo vệ app đã chọn",
-    excludeModeDesc = "Mọi ứng dụng đều qua VPN trừ các app được bật công tắc bên dưới.",
-    includeModeDesc = "Chỉ các app được bật công tắc bên dưới mới đi qua đường hầm VPN.",
-    reconnectToApply = "Cần kết nối lại VPN để áp dụng danh sách ứng dụng mới.",
-    applyNow = "Áp dụng ngay",
-    noAppsFound = "Không tìm thấy ứng dụng phù hợp.",
-    selectedAppsCount = "ứng dụng đã chọn",
-    securityAuditTitle = "Kiểm tra rò rỉ DNS / IP & Wi-Fi",
-    runAuditButton = "Quét bảo mật mạng ngay",
-    auditingProgress = "Đang phân tích IP, DNS và độ an toàn Wi-Fi...",
-    auditIdleHint = "Kiểm tra xem IP thật, DNS hệ thống hoặc mạng Wi-Fi có đang tiềm ẩn rủi ro lộ thông tin hay không.",
-    publicIpCheckTitle = "Kiểm tra IP công khai",
-    dnsLeakCheckTitle = "Kiểm tra rò rỉ DNS",
-    wifiSecurityCheckTitle = "An toàn mạng Wi-Fi / Di động",
-    ipv6LeakCheckTitle = "Bảo vệ rò rỉ IPv6",
-    secureStatus = "An toàn",
-    warningStatus = "Cần chú ý",
-    infoStatus = "Thông tin",
-    settingsTitle = "Cài đặt bảo mật & Ngôn ngữ",
-    languageSettingTitle = "Ngôn ngữ hiển thị",
-    dnsProviderTitle = "Máy chủ DNS mã hóa (DoH)",
-    killSwitchTitle = "Cảnh báo mất kết nối VPN",
-    killSwitchDesc = "Thông báo ngay nếu đường hầm bảo vệ bị hệ thống thu hồi",
-    ipv6ShieldTitle = "Chặn rò rỉ lưu lượng IPv6",
-    ipv6ShieldDesc = "Kiểm tra và cảnh báo địa chỉ IPv6 công khai trong báo cáo bảo mật",
-    vpnPermissionDenied = "Bạn cần cấp quyền kết nối VPN của Android để kích hoạt lá chắn.",
-    notificationInfoNote = "Dịch vụ VPN chạy nền hiển thị biểu tượng chìa khóa trên thanh trạng thái.",
-    testThreatSample = "Mô phỏng chặn tên miền mẫu",
-    domainRulesTitle = "Quy tắc tên miền tùy chỉnh",
-    noRulesYet = "Chưa có quy tắc tùy chỉnh nào.",
-    disclosureTitle = "Thông báo quyền & Bảo mật dữ liệu",
-    disclosureIntro = "Trước khi kích hoạt lá chắn bảo vệ, AegisGuard cần bạn xác nhận 2 quyền hệ thống sau:",
-    disclosureVpnTitle = "1. Quyền kết nối VPN (VpnService / IPsec)",
-    disclosureVpnBody = "Tạo đường hầm mạng để lọc tên miền độc hại/quảng cáo (Lá chắn nội bộ) hoặc đẩy lưu lượng qua máy chủ WireGuard (.conf), OpenVPN (.ovpn) hoặc IKEv2/IPsec do bạn thiết lập. Ứng dụng KHÔNG thu thập hay gửi lịch sử duyệt web ra máy chủ ngoài.",
-    disclosureNotifTitle = "2. Quyền Thông báo (Android 13+)",
-    disclosureNotifBody = "Duy trì dịch vụ nền ổn định theo chuẩn Android 14–16 (HyperOS), hiển thị trạng thái kết nối và cảnh báo ngay khi VPN bị ngắt.",
-    disclosureAgreeButton = "Đồng ý & Tiếp tục",
-    disclosureDeclineButton = "Để sau",
-    autoRotateTitle = "Tự động xoay IP định kỳ",
-    autoRotatePoolFormat = "%d máy chủ VPN • Luân chuyển Round-Robin",
-    autoRotateNeedMoreHint = "Mẹo: Nhập thêm hồ sơ WireGuard, OpenVPN hoặc IKEv2 ở tab Máy chủ để xoay qua nhiều IP khác nhau.",
-    autoRotateEmptyHint = "Cần ít nhất 1 cấu hình WireGuard, OpenVPN hoặc IKEv2 để sử dụng tính năng xoay IP.",
-    autoRotateIntervalLabel = "Chu kỳ xoay IP",
-    autoRotateMinuteFormat = "%d phút",
-    rotateIpNowButton = "Đổi IP ngay lập tức",
-    rotateIpNowInProgressButton = "Đang xoay IP...",
-    rotatingIpProgress = "Đang ngắt tunnel cũ & đổi sang máy chủ tiếp theo...",
-    countdownNextRotateLabel = "Đổi IP tiếp theo sau",
-    nextServerPreviewLabel = "Tiếp theo",
-    autoRotateWaitConnect = "Hãy bật VPN để bắt đầu đồng hồ đếm ngược xoay IP.",
-    appUpdateTitle = "Cập nhật ứng dụng",
-    appUpdateCurrentVersionLabel = "Phiên bản hiện tại",
-    appUpdateOfficialChannelDesc = "Kênh phát hành chính thức • Tự động kiểm tra và cài đặt bản cập nhật có chữ ký hợp lệ.",
-    appUpdateOfficialBadge = "CHÍNH THỨC",
-    appUpdateCheckButton = "Kiểm tra cập nhật",
-    appUpdateCheckingProgress = "Đang kiểm tra phiên bản mới nhất...",
-    appUpdateUpToDate = "Bạn đang sử dụng phiên bản mới nhất.",
-    appUpdateAvailableTitle = "Có phiên bản mới",
-    appUpdateNowButton = "Cập nhật ngay",
-    appUpdateDownloadingFormat = "Đang tải APK về bộ nhớ đệm... %d%%",
-    appUpdateReadyToInstall = "Đã tải xong tệp cài đặt APK",
-    appUpdateInstallNowButton = "Mở trình cài đặt ngay",
-    appUpdateNoReleaseYet = "Hiện chưa có bản phát hành mới nào trên máy chủ cập nhật.",
-    appUpdateUnknownSourcesHint = "Hãy cấp quyền Cài đặt ứng dụng không xác định cho AegisGuard để tiếp tục cập nhật.",
-    originalIpDnsOnlyLabel = "(IP gốc - Chế độ chỉ lọc DNS)",
-    quickSwitchToWireGuardButton = "Chuyển nhanh sang VPN đổi IP",
-    batteryOptTitle = "Giữ chạy nền bền bỉ (Xiaomi HyperOS)",
-    batteryOptGrantedBadge = "KHÔNG HẠN CHẾ",
-    batteryOptNeedsBadge = "CẦN THIẾT LẬP",
-    batteryOptDesc = "Trên HyperOS và Android 14–16, hãy chọn \"Không hạn chế\" (Bỏ qua tối ưu hóa pin) để hệ thống không tắt ngầm đường hầm VPN khi khóa màn hình.",
-    batteryOptButton = "Bỏ qua tối ưu hóa pin",
-    batteryOptSettingsButton = "Mở lại cài đặt tối ưu hóa pin",
-    autoReconnectTitle = "Watchdog tự khôi phục VPN nền",
-    autoReconnectDesc = "Giữ tiến trình nền luôn hoạt động và tự kết nối lại nếu hệ thống hoặc chuyển mạng làm rớt VPN",
-    alwaysOnVpnButton = "Always-on VPN hệ thống",
-    autostartSettingsButton = "Quyền Tự khởi chạy / Chạy nền",
-    hyperOsRecentsLockTip = "Mẹo Xiaomi HyperOS: Mở Đa nhiệm → nhấn giữ AegisGuard → chọn biểu tượng Ổ khóa để khóa RAM.",
-    shieldBatteryWarningTitle = "Pin đang giới hạn chạy nền — HyperOS có thể đóng VPN khi tắt màn hình",
-    shieldBatteryWarningAction = "Thiết lập",
-    onboardingTitle = "Hướng dẫn nhanh",
-    onboardingSubtitle = "3 bước đơn giản để bật bảo vệ và chạy ổn định ngay:",
-    onboardingStep1Title = "1. Bật Lá chắn DNS hoặc nhập VPN",
-    onboardingStep1Desc = "Mặc định chế độ Lá chắn DNS nội bộ đã sẵn sàng — bấm nút nguồn ở tab Lá chắn để chặn quảng cáo & mã độc ngay, hoặc vào tab Máy chủ để nhập tệp .conf / .ovpn của riêng bạn.",
-    onboardingStep2Title = "2. Cấp quyền kết nối VPN",
-    onboardingStep2Desc = "Khi bấm bật lần đầu, hãy chọn Đồng ý / OK cho quyền VPN và Thông báo của Android để thiết lập đường hầm bảo vệ.",
-    onboardingStep3Title = "3. Tắt tối ưu hóa pin để chạy nền",
-    onboardingStep3Desc = "Vào tab Bảo mật chọn \"Không hạn chế\" tối ưu hóa pin để thiết bị (nhất là HyperOS/MIUI) không tự đóng VPN khi khóa màn hình.",
-    onboardingGotItButton = "Đã hiểu",
-    dataSavedLabel = "Tiết kiệm",
-    liveSpeedLabel = "Tốc độ mạng",
-    quickPause5mButton = "Tạm dừng 5 phút",
-    quickPausedStatus = "ĐANG TẠM DỪNG",
-    quickPausedSubtitle = "Tạm ngắt để dùng app ngân hàng / game • Tự bật lại sau",
-    resumeNowButton = "Tiếp tục bảo vệ ngay",
-    socialBlockerTitle = "Chặn quảng cáo mạng xã hội",
-    socialBlockerDesc = "TikTok, Facebook, Instagram, Snapchat ads & tracking",
-    gamblingBlockerTitle = "Chặn web cờ bạc & lừa đảo",
-    gamblingBlockerDesc = "Ngăn trang cá độ, tài xỉu và liên kết lừa đảo",
-    quickDnsTestButton = "Đo độ trễ & rò rỉ DNS",
-    quickDnsChecking = "Đang đo...",
-    quickDnsLeakFreeFormat = "%d ms • Không rò rỉ DNS (%s)",
-    quickDnsLeakWarningFormat = "%d ms • DNS nhà mạng đang mở (%s)",
-    relativeJustNow = "vừa xong",
-    relativeMinutesAgoFormat = "%d phút trước",
-    relativeHoursAgoFormat = "%d giờ trước",
-    whitelistDialogTitle = "Cho phép tên miền này (Whitelist)",
-    whitelistDialogBodyFormat = "Bạn có muốn đưa \"%s\" vào danh sách tin cậy để không bị chặn nữa không?",
-    whitelistConfirmButton = "Cho phép",
-    whitelistAddedMessageFormat = "Đã cho phép %s",
-    tapToAllowHint = "Chạm để cho phép",
-    dnsQuickPickerTitle = "Chọn nhanh máy chủ DNS & Đo Ping",
-    dnsQuickPickerSubtitle = "Chọn DNS phản hồi nhanh nhất cho Lá chắn nội bộ",
-    pingDnsButton = "Đo Ping DNS",
-    scanQrButton = "Quét mã QR",
-    scanQrDialogTitle = "Quét mã QR cấu hình VPN",
-    scanQrCameraOption = "Quét trực tiếp bằng Camera",
-    scanQrGalleryOption = "Chọn ảnh QR từ thư viện",
-    scanQrCameraHint = "Đưa mã QR WireGuard (.conf) hoặc OpenVPN (.ovpn) vào khung hình",
-    scanQrPermissionDenied = "Cần cấp quyền Camera để quét mã QR trực tiếp, hoặc chọn ảnh QR từ thư viện.",
-    scanQrNotFoundInImage = "Không tìm thấy mã QR hợp lệ trong ảnh đã chọn.",
-    appTrackersBlockedFormat = "%d tracker/QC bị chặn",
-    gameBoosterTitle = "Tăng tốc mạng Game",
-    gameBoosterSubtitle = "Tập trung 100% băng thông cho game & khóa DNS độ trễ thấp",
-    gameBoosterActiveBadge = "ĐANG TĂNG TỐC",
-    gameBoosterReadyBadge = "SẴN SÀNG",
-    gameSelectPlaceholder = "Chạm để chọn tựa game muốn tăng tốc...",
-    gameChangeButton = "Đổi game",
-    gamePingLabel = "Ping hiện tại",
-    gameJitterLabel = "Ổn định (Jitter)",
-    gameJitterStable = "Rất ổn định",
-    gameJitterModerate = "Trung bình",
-    gameJitterHigh = "Dao động cao",
-    gameBoostPlayButton = "Tăng tốc & Chơi ngay",
-    gameBoostingButton = "Đang tối ưu & mở game...",
-    gameRelaunchButton = "Mở game ngay",
-    gameStopBoostButton = "Tắt tăng tốc",
-    gameOptFocusRule = "Đã chặn lưu lượng nền • Chỉ giữ Game & Google Play Services",
-    gameOptDnsLockedFormat = "Đã khóa DNS tốc độ cao: %s",
-    gameOptPingReducedFormat = "Tối ưu phản hồi: giảm -%d ms ping",
-    gamePickerTitle = "Chọn Game cần tăng tốc",
-    gamePickerSearchHint = "Tìm tên game hoặc ứng dụng...",
-    gameTagBadge = "GAME",
-    gameNoLaunchableError = "Không thể mở tự động ứng dụng này trên thiết bị.",
-    gameAppsOverrideBannerFormat = "Chế độ Tăng tốc Game đang bật cho %s: tạm thời chỉ cho phép Game & Play Services đi qua mạng.",
-    rollbackOpenButton = "Lùi phiên bản / Cài lại bản cũ",
-    rollbackDialogTitle = "Lùi phiên bản / Cài lại bản cũ",
-    rollbackDialogSubtitle = "Chọn phiên bản trước đó từ kênh chính thức để tải về và cài lại.",
-    rollbackLoadingHistory = "Đang tải danh sách các phiên bản đã phát hành...",
-    rollbackEmptyHistory = "Chưa tìm thấy danh sách phiên bản cũ khả dụng.",
-    rollbackInstalledBadge = "ĐANG CÀI",
-    rollbackNewerBadge = "MỚI HƠN",
-    rollbackOlderBadge = "BẢN CŨ",
-    rollbackDownloadVersionButton = "Tải bản này",
-    rollbackDownloadingFormat = "Đang tải %s về Tải xuống... %d%%",
-    rollbackReadyTitleFormat = "Đã sẵn sàng cài lại %s",
-    rollbackSavedLocationFormat = "Đã lưu tệp APK an toàn tại: %s",
-    rollbackAndroidNotice = "Lưu ý của Android: Không thể cài đè trực tiếp bản cũ lên bản mới hơn. Hãy bấm \"Gỡ bản hiện tại\", sau đó mở mục Tải xuống (Downloads/AegisGuard) và chạm vào tệp APK vừa lưu để cài lại.",
-    rollbackUninstallCurrentButton = "Gỡ bản hiện tại",
-    rollbackOpenDownloadsButton = "Mở thư mục Tải xuống",
-    rollbackTryDirectInstallButton = "Thử cài trực tiếp",
-    rollbackBackToListButton = "Chọn bản khác",
-    rollbackRetryButton = "Thử lại",
-    closeAction = "Đóng"
-)
-
-val EnStrings = AppStrings(
-    appTitle = "AegisGuard",
-    navShield = "Shield",
-    navServers = "Servers",
-    navApps = "Apps",
-    navSecurity = "Security",
-    statusProtected = "PROTECTED",
-    statusConnecting = "ENCRYPTING...",
-    statusUnprotected = "UNPROTECTED",
-    statusError = "CONNECTION ERROR",
-    tapToConnect = "Tap to enable VPN & DNS Shield",
-    tapToDisconnect = "Tap to disconnect VPN",
-    connectingSubtitle = "Establishing encrypted tunnel...",
-    protectedSubtitle = "WireGuard GoBackend (0.0.0.0/0) is encrypting all network traffic",
-    protectedOpenVpnSubtitle = "OpenVPN 3 (libovpn3) tunnel is encrypting all network traffic",
-    protectedIkev2Subtitle = "System IKEv2/IPsec tunnel is encrypting device-wide traffic",
-    protectedLocalDnsSubtitle = "Local DoH DNS filter (port 53) • Keeps original IP & full speed",
-    unprotectedSubtitle = "DNS queries and device IP are unprotected",
-    maskedIpLabel = "VIRTUAL TUNNEL IP",
-    localDnsTunnelLabel = "LOCAL DNS FILTER",
-    realIpLabel = "PUBLIC IP",
-    hiddenValue = "VPN Tunnel",
-    originalIpKept = "Original IP",
-    detectingIp = "Updating IP...",
-    selectedNodeLabel = "Selected VPN Node",
-    encryptionLabel = "Encryption",
-    adsBlockedLabel = "Ads Blocked",
-    threatsBlockedLabel = "Trackers & Malware",
-    durationLabel = "Duration",
-    trafficLabel = "Filtered Queries",
-    wireguardTrafficLabel = "Encrypted Traffic",
-    protectionPillarsTitle = "DNS & Packet Filtering Shields",
-    adBlockerTitle = "Malicious Ad Blocker",
-    adBlockerDesc = "Blocks intrusive banners, pop-ups, and ad networks",
-    trackerBlockerTitle = "Tracker Blocker",
-    trackerBlockerDesc = "Stops hidden analytics and telemetry SDKs",
-    malwareBlockerTitle = "Malware & Phishing Shield",
-    malwareBlockerDesc = "Sinkholes malicious, cryptojacking, and phishing domains",
-    threatLogTitle = "Recent Blocked Activity",
-    threatLogEmpty = "No malicious or tracking domains blocked yet.",
-    clearLogs = "Clear logs",
-    addDomainRule = "Add Domain Rule",
-    domainHint = "e.g. tracking.example.com",
-    blockOption = "Block domain",
-    allowOption = "Allowlist (Trust)",
-    addAction = "Add",
-    cancelAction = "Cancel",
-    serversTitle = "VPN Servers & Profiles",
-    serversSubtitle = "Supports Local DNS Shield, WireGuard (.conf), OpenVPN (.ovpn), and IKEv2/IPsec",
-    localDnsSectionTitle = "Local DNS Shield (DNS Filter - Keeps Original IP)",
-    localDnsSectionDesc = "Routes only DNS port 53 via encrypted DoH to block ads/malware while keeping your original IP and full speed.",
-    keepOriginalIpBadge = "ORIGINAL IP",
-    remoteVpnSectionTitle = "Remote VPN Profiles (WireGuard / OpenVPN / IKEv2)",
-    remoteVpnSectionDesc = "Import WireGuard (.conf), OpenVPN (.ovpn), or configure an IKEv2/IPsec server to mask your public IP.",
-    emptyWireGuardHint = "No remote VPN profiles yet. Import a .conf / .ovpn file or add an IKEv2/IPsec profile to change your public IP.",
-    maskIpBadge = "WIREGUARD",
-    openVpnBadge = "OPENVPN",
-    ikev2Badge = "IKEV2/IPSEC",
-    importWireGuardButton = "Import (.conf / .ovpn)",
-    addIkev2Button = "Add IKEv2",
-    pasteWireGuardTitle = "Add VPN Profile",
-    pasteConfigTab = "Paste .conf / .ovpn",
-    ikev2ConfigTab = "IKEv2 / IPsec",
-    pasteWireGuardNameLabel = "Profile Name (e.g. Singapore VPN)",
-    pasteWireGuardHint = "WireGuard (.conf):\n[Interface] PrivateKey=...\n[Peer] PublicKey=...\n\nOr OpenVPN (.ovpn):\nclient\nremote vpn.example.com 1194 udp",
-    importWireGuardSuccess = "WireGuard configuration imported successfully!",
-    openVpnImportSuccess = "OpenVPN (.ovpn) configuration imported!",
-    ikev2SaveSuccess = "IKEv2/IPsec server saved!",
-    importWireGuardError = "Invalid .conf / .ovpn config. Please verify the file contents.",
-    openVpnCredentialsTitle = "OpenVPN Credentials",
-    openVpnCredentialsSubtitle = "This .ovpn profile requires a username and password (auth-user-pass).",
-    usernameLabel = "Username",
-    passwordLabel = "Password",
-    pskLabel = "Pre-Shared Key (PSK)",
-    ikev2ServerAddrLabel = "Server Address (Host / IP)",
-    ikev2IdentityLabel = "Remote Identity (optional, defaults to Host)",
-    ikev2AuthTypeLabel = "Authentication Method",
-    ikev2AuthEapLabel = "User / Pass (EAP)",
-    ikev2AuthPskLabel = "IPsec PSK",
-    ikev2CaCertLabel = "Root CA PEM Certificate (optional)",
-    ikev2RequiresAndroid11 = "Built-in IKEv2/IPsec requires Android 11 or higher.",
-    ikev2LimitationsNote = "IKEv2 runs system-wide via Android IPsec (per-app split tunneling and local DNS override do not apply; WireGuard & OpenVPN support both).",
-    pingAllAction = "Measure Latency",
-    saveServerAction = "Save Config",
-    activeTag = "SELECTED",
-    customTag = "CUSTOM",
-    deleteServer = "Delete config",
-    splitTunnelTitle = "App Split Tunneling",
-    splitTunnelSubtitle = "Control which apps route through or bypass WireGuard / OpenVPN / DNS",
-    searchAppsHint = "Search by app or package name...",
-    excludeSelectedMode = "Bypass selected apps",
-    includeOnlyMode = "Protect selected only",
-    excludeModeDesc = "All apps use the VPN tunnel except apps toggled on below.",
-    includeModeDesc = "Only apps toggled on below are routed through the VPN tunnel.",
-    reconnectToApply = "Reconnect VPN to apply updated app routing.",
-    applyNow = "Apply now",
-    noAppsFound = "No matching apps found.",
-    selectedAppsCount = "apps selected",
-    securityAuditTitle = "DNS / IP Leak & Wi-Fi Audit",
-    runAuditButton = "Run Network Security Audit",
-    auditingProgress = "Analyzing public IP, DNS servers, and Wi-Fi posture...",
-    auditIdleHint = "Verify whether your public IP, system DNS, or active Wi-Fi exposes private network details.",
-    publicIpCheckTitle = "Public IP Exposure",
-    dnsLeakCheckTitle = "DNS Leak Inspection",
-    wifiSecurityCheckTitle = "Wi-Fi / Cellular Security",
-    ipv6LeakCheckTitle = "IPv6 Leak Protection",
-    secureStatus = "Secure",
-    warningStatus = "Attention",
-    infoStatus = "Info",
-    settingsTitle = "Security Settings & Language",
-    languageSettingTitle = "Display Language",
-    dnsProviderTitle = "Encrypted DNS Provider (DoH)",
-    killSwitchTitle = "VPN Disconnect Alert",
-    killSwitchDesc = "Notify immediately if the system revokes the VPN tunnel",
-    ipv6ShieldTitle = "Monitor IPv6 Leak Posture",
-    ipv6ShieldDesc = "Detect and warn on exposed global IPv6 addresses during network audits",
-    vpnPermissionDenied = "Android VPN permission is required to activate the privacy shield.",
-    notificationInfoNote = "Active VPN service displays the Android key icon in your status bar.",
-    testThreatSample = "Test Sample Domain Block",
-    domainRulesTitle = "Custom Domain Rules",
-    noRulesYet = "No custom rules added yet.",
-    disclosureTitle = "Permission & Privacy Disclosure",
-    disclosureIntro = "Before activating protection, AegisGuard requests the following Android permissions:",
-    disclosureVpnTitle = "1. VPN Connection Permission (VpnService / IPsec)",
-    disclosureVpnBody = "Creates a tunnel to filter malicious/ad DNS queries (Local Shield) or route traffic via your WireGuard (.conf), OpenVPN (.ovpn), or IKEv2/IPsec server. Your browsing history is NEVER collected or uploaded.",
-    disclosureNotifTitle = "2. Notifications Permission (Android 13+)",
-    disclosureNotifBody = "Keeps the foreground VPN service stable on Android 14–16 (HyperOS), displays live connection status, and alerts you if the tunnel disconnects.",
-    disclosureAgreeButton = "Agree & Continue",
-    disclosureDeclineButton = "Not Now",
-    autoRotateTitle = "Periodic Auto IP Rotation",
-    autoRotatePoolFormat = "%d VPN profiles • Round-Robin pool",
-    autoRotateNeedMoreHint = "Tip: Import additional WireGuard, OpenVPN, or IKEv2 profiles in Servers to rotate across multiple IPs.",
-    autoRotateEmptyHint = "Import at least 1 WireGuard, OpenVPN, or IKEv2 profile to enable IP rotation.",
-    autoRotateIntervalLabel = "Rotation interval",
-    autoRotateMinuteFormat = "%dm",
-    rotateIpNowButton = "Rotate IP Now",
-    rotateIpNowInProgressButton = "Rotating IP...",
-    rotatingIpProgress = "Swapping tunnel smoothly to next server...",
-    countdownNextRotateLabel = "Next rotation in",
-    nextServerPreviewLabel = "Next",
-    autoRotateWaitConnect = "Connect VPN to start the IP rotation countdown.",
-    appUpdateTitle = "App Updates",
-    appUpdateCurrentVersionLabel = "Current version",
-    appUpdateOfficialChannelDesc = "Official release channel • Verifies & installs signed app updates automatically.",
-    appUpdateOfficialBadge = "OFFICIAL",
-    appUpdateCheckButton = "Check for updates",
-    appUpdateCheckingProgress = "Checking for the latest release...",
-    appUpdateUpToDate = "You are on the latest version.",
-    appUpdateAvailableTitle = "Update available",
-    appUpdateNowButton = "Update Now",
-    appUpdateDownloadingFormat = "Downloading APK to cache... %d%%",
-    appUpdateReadyToInstall = "APK download complete",
-    appUpdateInstallNowButton = "Install Update Now",
-    appUpdateNoReleaseYet = "No published updates are available right now.",
-    appUpdateUnknownSourcesHint = "Please allow AegisGuard to install unknown apps in system settings to finish updating.",
-    originalIpDnsOnlyLabel = "(Original IP - DNS filter only)",
-    quickSwitchToWireGuardButton = "Switch to IP-Changing VPN",
-    batteryOptTitle = "Background Persistence (HyperOS / Battery)",
-    batteryOptGrantedBadge = "UNRESTRICTED",
-    batteryOptNeedsBadge = "ACTION NEEDED",
-    batteryOptDesc = "On Xiaomi HyperOS & Android 14–16, allow \"Unrestricted\" battery usage so the system keeps the VPN shield running when your screen is locked.",
-    batteryOptButton = "Ignore Battery Optimization",
-    batteryOptSettingsButton = "Review Battery Optimization",
-    autoReconnectTitle = "Background Watchdog Auto-Reconnect",
-    autoReconnectDesc = "Keeps the VPN foreground process persistent and auto-reconnects if killed by OS or network changes",
-    alwaysOnVpnButton = "System Always-on VPN",
-    autostartSettingsButton = "Allow Autostart & Background",
-    hyperOsRecentsLockTip = "Xiaomi HyperOS Tip: Open Recents → long-press AegisGuard → tap Lock icon to prevent RAM cleanup.",
-    shieldBatteryWarningTitle = "Battery optimization is active — OS may close VPN when screen turns off",
-    shieldBatteryWarningAction = "Fix",
-    onboardingTitle = "Quick Start Guide",
-    onboardingSubtitle = "3 simple steps to stay protected right away:",
-    onboardingStep1Title = "1. Start DNS Shield or Import VPN",
-    onboardingStep1Desc = "Local DNS Shield is ready by default — tap the power button on Shield to block ads & malware right away, or open Servers to import your own .conf / .ovpn config.",
-    onboardingStep2Title = "2. Grant VPN Permission",
-    onboardingStep2Desc = "On first launch, accept Android's VPN & Notification prompts so your privacy tunnel can run reliably.",
-    onboardingStep3Title = "3. Disable Battery Optimization",
-    onboardingStep3Desc = "Open Security and select \"Unrestricted\" battery mode (especially on HyperOS/MIUI) so your VPN stays active when the screen is off.",
-    onboardingGotItButton = "Got it",
-    dataSavedLabel = "Data Saved",
-    liveSpeedLabel = "Live Speed",
-    quickPause5mButton = "Pause 5 min",
-    quickPausedStatus = "QUICK PAUSED",
-    quickPausedSubtitle = "Paused for banking/gaming • Auto-resuming in",
-    resumeNowButton = "Resume Protection Now",
-    socialBlockerTitle = "Social Ads & Trackers",
-    socialBlockerDesc = "TikTok, Facebook, Instagram, Snapchat ads & pixels",
-    gamblingBlockerTitle = "Gambling & Scam Shield",
-    gamblingBlockerDesc = "Blocks betting, casino, and deceptive scam domains",
-    quickDnsTestButton = "Check Latency & DNS Leak",
-    quickDnsChecking = "Testing...",
-    quickDnsLeakFreeFormat = "%d ms • No DNS Leak (%s)",
-    quickDnsLeakWarningFormat = "%d ms • ISP DNS active (%s)",
-    relativeJustNow = "just now",
-    relativeMinutesAgoFormat = "%dm ago",
-    relativeHoursAgoFormat = "%dh ago",
-    whitelistDialogTitle = "Allowlist this domain",
-    whitelistDialogBodyFormat = "Add \"%s\" to your trusted allowlist so it will no longer be blocked?",
-    whitelistConfirmButton = "Allow",
-    whitelistAddedMessageFormat = "Allowlisted %s",
-    tapToAllowHint = "Tap to allow",
-    dnsQuickPickerTitle = "Quick DNS Picker & Ping",
-    dnsQuickPickerSubtitle = "Pick the fastest DoH resolver for Local DNS Shield",
-    pingDnsButton = "Ping DNS",
-    scanQrButton = "Scan QR",
-    scanQrDialogTitle = "Import VPN via QR Code",
-    scanQrCameraOption = "Scan live with Camera",
-    scanQrGalleryOption = "Pick QR image from Gallery",
-    scanQrCameraHint = "Point your camera at a WireGuard (.conf) or OpenVPN (.ovpn) QR code",
-    scanQrPermissionDenied = "Camera permission is needed for live QR scanning, or choose a QR image from your gallery.",
-    scanQrNotFoundInImage = "No valid QR code found in the selected image.",
-    appTrackersBlockedFormat = "%d trackers/ads blocked",
-    gameBoosterTitle = "Game Network Booster",
-    gameBoosterSubtitle = "Dedicates network bandwidth to your game with low-latency DNS",
-    gameBoosterActiveBadge = "BOOSTING",
-    gameBoosterReadyBadge = "READY",
-    gameSelectPlaceholder = "Tap to pick a game to boost...",
-    gameChangeButton = "Change",
-    gamePingLabel = "Current Ping",
-    gameJitterLabel = "Stability (Jitter)",
-    gameJitterStable = "Very Stable",
-    gameJitterModerate = "Moderate",
-    gameJitterHigh = "High Jitter",
-    gameBoostPlayButton = "Boost & Play Now",
-    gameBoostingButton = "Optimizing & launching...",
-    gameRelaunchButton = "Launch Game",
-    gameStopBoostButton = "Stop Boost",
-    gameOptFocusRule = "Background traffic paused • Game & Play Services only",
-    gameOptDnsLockedFormat = "High-speed Gaming DNS locked: %s",
-    gameOptPingReducedFormat = "Latency optimized: -%d ms ping",
-    gamePickerTitle = "Choose Game to Boost",
-    gamePickerSearchHint = "Search game or app name...",
-    gameTagBadge = "GAME",
-    gameNoLaunchableError = "Unable to launch this application automatically.",
-    gameAppsOverrideBannerFormat = "Game Booster is active for %s: temporarily allowing only the game & Play Services.",
-    rollbackOpenButton = "Rollback / Reinstall Older Version",
-    rollbackDialogTitle = "Rollback / Reinstall Version",
-    rollbackDialogSubtitle = "Pick an earlier official release to download and reinstall.",
-    rollbackLoadingHistory = "Loading published version history...",
-    rollbackEmptyHistory = "No previous releases are available right now.",
-    rollbackInstalledBadge = "CURRENT",
-    rollbackNewerBadge = "NEWER",
-    rollbackOlderBadge = "OLDER",
-    rollbackDownloadVersionButton = "Download",
-    rollbackDownloadingFormat = "Downloading %s to Downloads... %d%%",
-    rollbackReadyTitleFormat = "Ready to reinstall %s",
-    rollbackSavedLocationFormat = "APK safely saved to: %s",
-    rollbackAndroidNotice = "Android note: Android blocks overwriting a newer version with an older one directly. Tap \"Uninstall Current App\", then open your Downloads/AegisGuard folder and tap the saved APK to install it.",
-    rollbackUninstallCurrentButton = "Uninstall Current App",
-    rollbackOpenDownloadsButton = "Open Downloads Folder",
-    rollbackTryDirectInstallButton = "Try Direct Install",
-    rollbackBackToListButton = "Choose Another Version",
-    rollbackRetryButton = "Retry",
-    closeAction = "Close"
-)
+    val themeModeTitle: String
+    val themeModeSubtitle: String
+    val themeSystemLabel: String
+    val themeDarkLabel: String
+    val themeLightLabel: String
+    val dailyStatsTitle: String
+    val dailyStats7DaysSubtitle: String
+    val dailyStatsTodayLabel: String
+    val dailyStats7DayTotalLabel: String
+    val dailyStatsViewHistoryButton: String
+    val dailyStatsAdsLegend: String
+    val dailyStatsTrackersLegend: String
+    val dailyStatsMalwareLegend: String
+    val activitySearchHint: String
+    val quickToolsTitle: String
+    val toolIpDnsTitle: String
+    val toolIpDnsSubtitle: String
+    val toolGameBoosterTitle: String
+    val toolAutoRotateTitle: String
+    val toolCustomRulesTitle: String
+    val toolRulesCountFormat: String
+    val speedTestButton: String
+    val speedTestingProgress: String
+    val speedTestResultFormat: String
+    val speedTestViaVpnLabel: String
+    val speedTestDirectLabel: String
+    val publicWifiModeTitle: String
+    val publicWifiModeSubtitle: String
+    val publicWifiOffLabel: String
+    val publicWifiNotifyLabel: String
+    val publicWifiAutoLabel: String
+    val publicWifiBannerTitle: String
+    val publicWifiBannerAction: String
+    val topTrackingAppsTitle: String
+    val topTrackingAppsSubtitle: String
+    val topTrackingDomainsTitle: String
+    val exportRulesJsonButton: String
+    val importRulesJsonButton: String
+    val exportRulesSuccessMessage: String
+    val importRulesSuccessFormat: String
+    val importRulesErrorMessage: String
+    val presetBlocklistsToggleLabel: String
+    val dnsDefaultLabel: String
+    val dnsDefaultDesc: String
+    val browserTitle: String
+    val browserAddressHint: String
+    val browserHomeTitle: String
+    val browserHomeSubtitle: String
+    val browserBlockedOnPageFormat: String
+    val browserBlockedTotalFormat: String
+    val browserPrivacySettingsTitle: String
+    val browserAdBlockTitle: String
+    val browserAdBlockDesc: String
+    val browserWebRtcTitle: String
+    val browserWebRtcDesc: String
+    val browserHttpsOnlyTitle: String
+    val browserHttpsOnlyDesc: String
+    val browserCookies3pTitle: String
+    val browserCookies3pDesc: String
+    val browserUserAgentTitle: String
+    val browserUaAndroid: String
+    val browserUaDesktop: String
+    val browserUaPrivate: String
+    val browserClearDataButton: String
+    val browserClearDataSuccess: String
+    val browserSiteSecurityTitle: String
+    val browserSslVerifiedBadge: String
+    val browserHttpInsecureBadge: String
+    val browserSslErrorBadge: String
+    val browserSslIssuedToLabel: String
+    val browserSslIssuedByLabel: String
+    val browserSslValidUntilLabel: String
+    val browserSslNoneLabel: String
+    val browserSiteAdBlockSwitchTitle: String
+    val browserSiteAdBlockSwitchDesc: String
+    val browserTabsTitle: String
+    val browserNewTabButton: String
+    val browserActiveDnsLabel: String
+    val gameTabSubtitle: String
+    val gameTelemetryRamLabel: String
+    val gameTelemetryTempLabel: String
+    val gameTelemetryBatteryLabel: String
+    val gameTelemetryPingLabel: String
+    val gameManualAddButton: String
+    val gameManualAddDialogTitle: String
+    val gameManualPackageHint: String
+    val gameManualPickInstalledLabel: String
+    val gameManualPackageAddedFormat: String
+    val gameOptToolsTitle: String
+    val gameOptRamCleanTitle: String
+    val gameOptRamCleanDesc: String
+    val gameOptCleanRamNowButton: String
+    val gameOptDndTitle: String
+    val gameOptDndDesc: String
+    val gameOptRotationLockTitle: String
+    val gameOptRotationLockDesc: String
+    val gameOptHudTitle: String
+    val gameOptHudDesc: String
+    val gameOptFocusTunnelTitle: String
+    val gameOptFocusTunnelDesc: String
+    val gameOptNetworkFirewallTitle: String
+    val gameOptNetworkFirewallDesc: String
+    val gameNetworkActiveBadge: String
+    val gameWifiLockBadge: String
+    val gamePermissionVpnBody: String
+    val gamePermissionDndTitle: String
+    val gamePermissionDndBody: String
+    val gamePermissionOverlayTitle: String
+    val gamePermissionOverlayBody: String
+    val gamePermissionRotationTitle: String
+    val gamePermissionRotationBody: String
+    val gamePermissionGrantButton: String
+    val gameBoostResultFormat: String
+    val gameRamCleanedFormat: String
+    val serversTabServersSegment: String
+    val serversTabAppsSegment: String
+    val firewallBlockMode: String
+    val firewallModeDesc: String
+    val firewallQuickDnsTitle: String
+    val appFirewallBlockedBadge: String
+    val appFirewallAllowedBadge: String
+    val auditIspLabel: String
+    val auditVpnDnsActiveBadge: String
+    val auditVpnDnsOffBadge: String
+    val gameRamUsageGbFormat: String
+    val gameTelemetryFpsLabel: String
+    val gameWhitelistTitle: String
+    val gameWhitelistSubtitle: String
+    val gameWhitelistPickButton: String
+    val gameWhitelistEmptyHint: String
+}
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {
     AppLanguage.VI -> ViStrings
     AppLanguage.EN -> EnStrings
 }
 
-val LocalAppStrings = staticCompositionLocalOf { ViStrings }
+val LocalAppStrings = staticCompositionLocalOf<AppStrings> { ViStrings }

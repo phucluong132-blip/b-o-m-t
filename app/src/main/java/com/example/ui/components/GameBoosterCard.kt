@@ -2,7 +2,6 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,7 +9,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -27,7 +25,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -38,8 +35,6 @@ import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,21 +54,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.graphics.drawable.toBitmap
 import com.example.data.preferences.UserSecurityPreferences
 import com.example.data.repository.InstalledAppItem
 import com.example.ui.strings.LocalAppStrings
-import com.example.ui.theme.CyberAmber
-import com.example.ui.theme.CyberEmerald
-import com.example.ui.theme.CyberViolet
-import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.VeloTheme
 import com.example.vpn.GamingLatencyMeasurement
 import com.example.vpn.VpnRuntimeState
 
@@ -94,6 +84,7 @@ fun GameBoosterCard(
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
+    val veloColors = VeloTheme.colors
     var showGamePicker by remember { mutableStateOf(false) }
 
     val isBoostActive = preferences.gameBoosterEnabled && vpnState.isGameBoosterActive
@@ -109,9 +100,9 @@ fun GameBoosterCard(
     }
     val pingColor = when {
         effectivePing <= 0 -> MaterialTheme.colorScheme.onSurfaceVariant
-        effectivePing <= 45 -> CyberEmerald
-        effectivePing <= 90 -> ElectricCyan
-        else -> CyberAmber
+        effectivePing <= 45 -> veloColors.emerald
+        effectivePing <= 90 -> veloColors.cyan
+        else -> veloColors.amber
     }
     val jitterStabilityLabel = when {
         effectiveJitter < 0 -> "---"
@@ -121,19 +112,15 @@ fun GameBoosterCard(
     }
     val jitterColor = when {
         effectiveJitter < 0 -> MaterialTheme.colorScheme.onSurfaceVariant
-        effectiveJitter <= 8 -> CyberEmerald
-        effectiveJitter <= 20 -> ElectricCyan
-        else -> CyberAmber
+        effectiveJitter <= 8 -> veloColors.emerald
+        effectiveJitter <= 20 -> veloColors.cyan
+        else -> veloColors.amber
     }
 
-    Card(
+    VeloGlassCard(
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(
-            width = if (isBoostActive) 1.5.dp else 1.dp,
-            color = if (isBoostActive) ElectricCyan.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outline
-        ),
-        shape = MaterialTheme.shapes.large
+        borderWidth = if (isBoostActive) 1.5.dp else 1.dp,
+        borderColor = if (isBoostActive) veloColors.cyan.copy(alpha = 0.7f) else veloColors.glassBorder
     ) {
         Column(
             modifier = Modifier
@@ -141,7 +128,7 @@ fun GameBoosterCard(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            (if (isBoostActive) ElectricCyan else CyberViolet).copy(alpha = 0.09f),
+                            (if (isBoostActive) veloColors.cyan else veloColors.violet).copy(alpha = 0.08f),
                             Color.Transparent
                         )
                     )
@@ -162,13 +149,13 @@ fun GameBoosterCard(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background((if (isBoostActive) CyberEmerald else ElectricCyan).copy(alpha = 0.16f)),
+                            .background((if (isBoostActive) veloColors.emerald else veloColors.cyan).copy(alpha = 0.16f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Filled.SportsEsports,
                             contentDescription = strings.gameBoosterTitle,
-                            tint = if (isBoostActive) CyberEmerald else ElectricCyan,
+                            tint = if (isBoostActive) veloColors.emerald else veloColors.cyan,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -193,12 +180,12 @@ fun GameBoosterCard(
                 Spacer(modifier = Modifier.width(8.dp))
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = (if (isBoostActive) CyberEmerald else CyberViolet).copy(alpha = 0.16f)
+                    color = (if (isBoostActive) veloColors.emerald else veloColors.violet).copy(alpha = 0.16f)
                 ) {
                     Text(
                         text = if (isBoostActive) strings.gameBoosterActiveBadge else strings.gameBoosterReadyBadge,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isBoostActive) CyberEmerald else CyberViolet,
+                        color = if (isBoostActive) veloColors.emerald else veloColors.violet,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         softWrap = false,
@@ -207,45 +194,25 @@ fun GameBoosterCard(
                 }
             }
 
-            // Selected game picker row
-            val selectedBitmap = remember(selectedGame?.packageName) {
-                selectedGame?.icon?.let { runCatching { it.toBitmap(84, 84).asImageBitmap() }.getOrNull() }
-            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+                    .border(1.dp, veloColors.glassBorder, RoundedCornerShape(12.dp))
                     .clickable { showGamePicker = true }
                     .padding(horizontal = 12.dp, vertical = 10.dp)
                     .testTag("game_booster_select_row"),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (selectedBitmap != null) {
-                    Image(
-                        bitmap = selectedBitmap,
-                        contentDescription = selectedGame?.appName,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(ElectricCyan.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Apps,
-                            contentDescription = null,
-                            tint = ElectricCyan,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
+                AsyncAppIcon(
+                    packageName = selectedGame?.packageName ?: preferences.gameBoosterPackage,
+                    contentDescription = selectedGame?.appName,
+                    size = 36.dp,
+                    cornerRadius = 9.dp,
+                    fallbackIcon = Icons.Filled.Apps,
+                    fallbackTint = veloColors.cyan
+                )
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -274,14 +241,13 @@ fun GameBoosterCard(
                 Text(
                     text = strings.gameChangeButton,
                     style = MaterialTheme.typography.labelMedium,
-                    color = ElectricCyan,
+                    color = veloColors.cyan,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     softWrap = false
                 )
             }
 
-            // Ping + Jitter strip
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -293,7 +259,7 @@ fun GameBoosterCard(
                         .weight(0.85f)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
                         .clickable(enabled = !isMeasuringLatency, onClick = onMeasureLatency)
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.SpaceBetween
@@ -314,13 +280,13 @@ fun GameBoosterCard(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(12.dp),
                                 strokeWidth = 1.8.dp,
-                                color = ElectricCyan
+                                color = veloColors.cyan
                             )
                         } else {
                             Icon(
                                 imageVector = Icons.Filled.Refresh,
                                 contentDescription = strings.gamePingLabel,
-                                tint = ElectricCyan,
+                                tint = veloColors.cyan,
                                 modifier = Modifier.size(14.dp)
                             )
                         }
@@ -343,14 +309,12 @@ fun GameBoosterCard(
                         .weight(1.15f)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
                         .clickable(enabled = !isMeasuringLatency, onClick = onMeasureLatency)
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Filled.NetworkCheck,
                             contentDescription = strings.gameJitterLabel,
@@ -381,12 +345,11 @@ fun GameBoosterCard(
                 }
             }
 
-            // Live Optimization Status Details when active
             AnimatedVisibility(visible = isBoostActive || isActivatingBooster) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = CyberEmerald.copy(alpha = 0.1f),
-                    border = BorderStroke(1.dp, CyberEmerald.copy(alpha = 0.35f)),
+                    color = veloColors.emeraldDim,
+                    border = BorderStroke(1.dp, veloColors.emerald.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -410,7 +373,6 @@ fun GameBoosterCard(
                 }
             }
 
-            // Action Buttons
             if (isBoostActive && selectedGame != null && selectedGame.packageName == preferences.gameBoosterPackage) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -419,7 +381,7 @@ fun GameBoosterCard(
                     Button(
                         onClick = { onRelaunchGame(selectedGame.packageName) },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = CyberEmerald,
+                            containerColor = veloColors.emerald,
                             contentColor = MaterialTheme.colorScheme.onPrimary
                         ),
                         modifier = Modifier
@@ -442,8 +404,8 @@ fun GameBoosterCard(
 
                     OutlinedButton(
                         onClick = onStopBooster,
-                        border = BorderStroke(1.dp, CyberAmber.copy(alpha = 0.7f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = CyberAmber),
+                        border = BorderStroke(1.dp, veloColors.amber.copy(alpha = 0.7f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = veloColors.amber),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("game_stop_boost_button")
@@ -472,8 +434,8 @@ fun GameBoosterCard(
                     },
                     enabled = !isActivatingBooster,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = ElectricCyan,
-                        contentColor = Color(0xFF001B29)
+                        containerColor = MaterialTheme.colorScheme.secondary,
+                        contentColor = MaterialTheme.colorScheme.onSecondary
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -484,7 +446,7 @@ fun GameBoosterCard(
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
-                            color = Color(0xFF001B29)
+                            color = MaterialTheme.colorScheme.onSecondary
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
@@ -529,18 +491,19 @@ fun GameBoosterCard(
 
 @Composable
 private fun OptimizationCheckRow(text: String) {
+    val veloColors = VeloTheme.colors
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(
             imageVector = Icons.Filled.CheckCircle,
             contentDescription = null,
-            tint = CyberEmerald,
+            tint = veloColors.emerald,
             modifier = Modifier.size(14.dp)
         )
         Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
-            color = CyberEmerald,
+            color = veloColors.emerald,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
@@ -555,6 +518,7 @@ private fun GameAppPickerDialog(
     onSelect: (InstalledAppItem) -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val veloColors = VeloTheme.colors
     var search by remember { mutableStateOf("") }
     val filtered = remember(apps, search) {
         val q = search.trim().lowercase()
@@ -569,11 +533,12 @@ private fun GameAppPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = veloColors.glassSurfaceElevated,
         icon = {
             Icon(
                 imageVector = Icons.Filled.SportsEsports,
                 contentDescription = null,
-                tint = ElectricCyan
+                tint = veloColors.cyan
             )
         },
         title = { Text(strings.gamePickerTitle) },
@@ -608,42 +573,29 @@ private fun GameAppPickerDialog(
                 ) {
                     items(filtered, key = { it.packageName }) { item ->
                         val isChosen = item.packageName == selectedPackage
-                        val iconBmp = remember(item.packageName) {
-                            item.icon?.let { runCatching { it.toBitmap(72, 72).asImageBitmap() }.getOrNull() }
-                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(
-                                    if (isChosen) ElectricCyan.copy(alpha = 0.14f)
+                                    if (isChosen) veloColors.cyanDim
                                     else MaterialTheme.colorScheme.surfaceVariant
                                 )
                                 .border(
                                     width = 1.dp,
-                                    color = if (isChosen) ElectricCyan else Color.Transparent,
+                                    color = if (isChosen) veloColors.cyan else Color.Transparent,
                                     shape = RoundedCornerShape(10.dp)
                                 )
                                 .clickable { onSelect(item) }
                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (iconBmp != null) {
-                                Image(
-                                    bitmap = iconBmp,
-                                    contentDescription = item.appName,
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.Apps,
-                                    contentDescription = item.appName,
-                                    tint = ElectricCyan,
-                                    modifier = Modifier.size(34.dp)
-                                )
-                            }
+                            AsyncAppIcon(
+                                packageName = item.packageName,
+                                contentDescription = item.appName,
+                                size = 34.dp,
+                                cornerRadius = 8.dp
+                            )
                             Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -659,12 +611,12 @@ private fun GameAppPickerDialog(
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Surface(
                                             shape = RoundedCornerShape(5.dp),
-                                            color = CyberViolet.copy(alpha = 0.2f)
+                                            color = veloColors.violet.copy(alpha = 0.2f)
                                         ) {
                                             Text(
                                                 text = strings.gameTagBadge,
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = CyberViolet,
+                                                color = veloColors.violet,
                                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                             )
                                         }
