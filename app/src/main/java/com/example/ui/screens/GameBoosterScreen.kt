@@ -33,7 +33,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DoNotDisturbOn
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.NetworkCheck
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.ScreenLockLandscape
@@ -116,7 +115,6 @@ fun GameBoosterScreen(
     onToggleFloatingHud: (Boolean) -> Unit,
     onToggleNetworkFirewall: (Boolean) -> Unit,
     onBoostAndPlay: (InstalledAppItem, Activity?) -> Unit,
-    onRelaunchGame: (String) -> Unit,
     onStopBooster: (Activity?) -> Unit,
     onRefreshTelemetry: () -> Unit,
     modifier: Modifier = Modifier
@@ -360,7 +358,7 @@ fun GameBoosterScreen(
 
                             if (detectedGames.isEmpty()) {
                                 Text(
-                                    text = strings.gameNoLaunchableError,
+                                    text = strings.gameSelectPlaceholder,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -438,7 +436,7 @@ fun GameBoosterScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
 
-                            // 1. RAM Cache Cleaner + Background WebView Tabs
+                            // 1. Background RAM Cache Cleaner
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
@@ -710,7 +708,6 @@ fun GameBoosterScreen(
                                     text = String.format(
                                         strings.gameBoostResultFormat,
                                         lastBoostExecution.ramFreedMb,
-                                        lastBoostExecution.webTabsCleaned,
                                         lastBoostExecution.availRamAfterMb
                                     ),
                                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
@@ -721,36 +718,46 @@ fun GameBoosterScreen(
                     }
                 }
 
-                // Primary CTA: Boost & Play / Stop Booster
+                // Primary CTA: Activate Game Network Boost / Stop Booster
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (isCurrentGameBoostActive && selectedGameApp != null) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = veloColors.emeraldDim,
+                                border = BorderStroke(1.dp, veloColors.emerald.copy(alpha = 0.5f)),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Button(
-                                    onClick = { onRelaunchGame(selectedGameApp.packageName) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = veloColors.emerald),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 52.dp)
-                                        .testTag("game_booster_relaunch_button")
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(strings.gameRelaunchButton)
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = null,
+                                        tint = veloColors.emerald,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = String.format(
+                                            strings.gameManualLaunchGuideFormat,
+                                            selectedGameApp.appName
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                        color = veloColors.emerald
+                                    )
                                 }
-                                OutlinedButton(
-                                    onClick = { onStopBooster(activity) },
-                                    border = BorderStroke(1.dp, veloColors.crimson.copy(alpha = 0.65f)),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 52.dp)
-                                        .testTag("game_booster_stop_button")
-                                ) {
-                                    Text(strings.gameStopBoostButton, color = veloColors.crimson)
-                                }
+                            }
+                            OutlinedButton(
+                                onClick = { onStopBooster(activity) },
+                                border = BorderStroke(1.dp, veloColors.crimson.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 52.dp)
+                                    .testTag("game_booster_stop_button")
+                            ) {
+                                Text(strings.gameStopBoostButton, color = veloColors.crimson)
                             }
                         } else {
                             Button(

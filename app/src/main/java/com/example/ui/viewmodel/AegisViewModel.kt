@@ -12,9 +12,6 @@ import androidx.lifecycle.viewModelScope
 import com.example.AegisApplication
 import com.example.BuildConfig
 import android.graphics.drawable.Drawable
-import com.example.browser.BrowserSecurityEngine
-import com.example.browser.BrowserSessionManager
-import com.example.browser.BrowserSessionUiState
 import com.example.data.local.DailyBlockStatEntity
 import com.example.data.local.FilterRuleEntity
 import com.example.data.local.RuleCategory
@@ -23,7 +20,6 @@ import com.example.data.local.VpnProtocol
 import com.example.data.local.VpnServerProfile
 import com.example.data.preferences.AppLanguage
 import com.example.data.preferences.AppThemeMode
-import com.example.data.preferences.BrowserUserAgentMode
 import com.example.data.preferences.DnsProvider
 import com.example.data.preferences.PublicWifiProtectionMode
 import com.example.data.preferences.SplitTunnelMode
@@ -98,12 +94,9 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     private val openVpnManager = app.openVpnTunnelManager
     private val ikev2Manager = app.ikev2TunnelManager
     private val updateManager = app.appUpdateManager
-    val browserSecurityEngine: BrowserSecurityEngine = app.browserSecurityEngine
-    val browserSessionManager: BrowserSessionManager = app.browserSessionManager
     val gameBoosterSystemController: GameBoosterSystemController = app.gameBoosterSystemController
 
     val vpnState: StateFlow<VpnRuntimeState> = stateHolder.state
-    val browserUiState: StateFlow<BrowserSessionUiState> = browserSessionManager.uiState
 
     val preferences: StateFlow<UserSecurityPreferences> = repository.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserSecurityPreferences())
@@ -196,9 +189,6 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isActivatingGameBooster = MutableStateFlow(false)
     val isActivatingGameBooster: StateFlow<Boolean> = _isActivatingGameBooster.asStateFlow()
-
-    private val _pendingLaunchGamePackage = MutableStateFlow<String?>(null)
-    val pendingLaunchGamePackage: StateFlow<String?> = _pendingLaunchGamePackage.asStateFlow()
 
     private val _systemTelemetry = MutableStateFlow(GameSystemTelemetry())
     val systemTelemetry: StateFlow<GameSystemTelemetry> = _systemTelemetry.asStateFlow()
@@ -736,12 +726,28 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (GameNetworkVpnService.isRunning || vpnState.value.isGameNetworkFirewallActive) {
                 vpnControlMutex.withLock {
+                    if (preferences.value.gameBoosterEnabled) {
+                        runCatching {
+                            repository.enableGameBooster(
+                                packageName = appItem.packageName,
+                                appName = appItem.appName,
+                                fastestDnsProvider = gamingLatency.value?.fastestProvider ?: preferences.value.dnsProvider
+                            )
+                        }
+                        stateHolder.setGameBoosterState(
+                            active = true,
+                            gamePackage = appItem.packageName,
+                            gameName = appItem.appName,
+                            pingMs = vpnState.value.gamePingMs,
+                            jitterMs = vpnState.value.gameJitterMs,
+                            pingReductionMs = vpnState.value.gamePingReductionMs,
+                            dnsLabel = "1.1.1.1 / 8.8.8.8"
+                        )
+                    }
                     app.startGameNetworkFirewallLocked(appItem.packageName, appItem.appName)
                 }
-            } else if (preferences.value.gameBoosterEnabled &&
-                vpnState.value.connectionState == VpnConnectionState.CONNECTED
-            ) {
-                activateGameBoosterAndLaunch(appItem, launchAfter = false)
+            } else if (preferences.value.gameBoosterEnabled) {
+                activateGameNetworkBoost(appItem)
             }
         }
     }
@@ -766,9 +772,8 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun activateGameBoosterAndLaunch(
+    fun activateGameNetworkBoost(
         game: InstalledAppItem,
-        launchAfter: Boolean = true,
         activity: Activity? = null
     ) {
         viewModelScope.launch {
@@ -792,7 +797,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                     val currentPrefs = preferences.value
                     val measurement = auditEngine.measureGamingLatencyAndDns(
                         currentProvider = currentPrefs.dnsProvider,
-                        preferVpnNetwork = isAnyRemoteTunnelRunning
+                        preferVpnNetwork = false
                     )
                     _gamingLatency.value = measurement
 
@@ -818,10 +823,6 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                         gameName = game.appName
                     )
                 }
-                if (launchAfter) {
-                    delay(450L)
-                    _pendingLaunchGamePackage.value = game.packageName
-                }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
@@ -842,11 +843,11 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun cleanRamForGamingNow(onDone: (Long, Int) -> Unit = { _, _ -> }) {
+    fun cleanRamForGamingNow(onDone: (Long) -> Unit = { _ -> }) {
         viewModelScope.launch {
-            val (freedMb, tabsCleaned) = gameBoosterSystemController.cleanRamAndBackgroundWebViews()
+            val freedMb = gameBoosterSystemController.cleanRam()
             refreshSystemTelemetry()
-            onDone(freedMb, tabsCleaned)
+            onDone(freedMb)
         }
     }
 
@@ -949,10 +950,6 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-    }
-
-    fun consumePendingLaunchGame() {
-        _pendingLaunchGamePackage.value = null
     }
 
     fun quickPause5Minutes() {
@@ -1612,65 +1609,6 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             runCatching { repository.setIpv6LeakProtection(enabled) }
             restartVpnIfConnected()
-        }
-    }
-
-    fun setBrowserAdBlockEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            runCatching { repository.setBrowserAdBlockEnabled(enabled) }
-        }
-    }
-
-    fun setBrowserWebRtcBlockEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            runCatching { repository.setBrowserWebRtcBlockEnabled(enabled) }
-        }
-    }
-
-    fun setBrowserHttpsOnlyEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            runCatching { repository.setBrowserHttpsOnlyEnabled(enabled) }
-        }
-    }
-
-    fun setBrowserBlockThirdPartyCookies(enabled: Boolean) {
-        viewModelScope.launch {
-            runCatching { repository.setBrowserBlockThirdPartyCookies(enabled) }
-        }
-    }
-
-    fun setBrowserUserAgentMode(mode: BrowserUserAgentMode) {
-        viewModelScope.launch {
-            runCatching { repository.setBrowserUserAgentMode(mode) }
-        }
-    }
-
-    fun setBrowserSiteAdBlockEnabled(host: String, blockAdsOnSite: Boolean) {
-        viewModelScope.launch {
-            runCatching { repository.setBrowserSiteAdBlockEnabled(host, blockAdsOnSite) }
-        }
-    }
-
-    fun clearBrowserTrackingData() {
-        browserSessionManager.clearAllTrackingData(app)
-    }
-
-    fun onBrowserRequestBlocked(tabId: String, blockedHost: String, category: RuleCategory) {
-        browserSessionManager.recordBlockedRequest(tabId, blockedHost)
-        stateHolder.recordBlocked(
-            isAd = (category == RuleCategory.AD || category == RuleCategory.SOCIAL_TRACKER),
-            appPackageName = app.packageName
-        )
-        viewModelScope.launch {
-            runCatching {
-                repository.recordThreatLog(
-                    domain = blockedHost,
-                    category = category,
-                    actionTaken = "BLOCKED",
-                    appPackageName = app.packageName,
-                    appLabel = "Velo Browser"
-                )
-            }
         }
     }
 

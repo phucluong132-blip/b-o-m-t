@@ -170,14 +170,14 @@ class AegisVpnService : VpnService() {
             val dnsPart = state.gameDnsLabel.ifBlank { state.dnsServer }
             val pingPart = if (state.gamePingMs > 0) " • ${state.gamePingMs}ms" else ""
             val title = if (isVi) {
-                "Tăng tốc Game: ${state.boostedGameName}"
+                "Tối ưu mạng Game: ${state.boostedGameName}"
             } else {
-                "Game Booster: ${state.boostedGameName}"
+                "Game Network Boost: ${state.boostedGameName}"
             }
             val text = if (isVi) {
-                "Tập trung băng thông • DNS $dnsPart$pingPart"
+                "Game đi mạng gốc • Chặn app nền ($dnsPart$pingPart) • Tự mở game từ màn hình chính"
             } else {
-                "Focus Tunnel active • DNS $dnsPart$pingPart"
+                "Game bypasses VPN • Background blocked ($dnsPart$pingPart) • Open game from Home"
             }
             val stopBoostLabel = if (isVi) "Tắt tăng tốc" else "Stop Boost"
             return NotificationCompat.Builder(this, CHANNEL_ID)

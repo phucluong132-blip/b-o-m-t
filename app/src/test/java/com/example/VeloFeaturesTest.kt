@@ -1,11 +1,9 @@
 package com.example
 
-import com.example.browser.BrowserInterceptAction
-import com.example.browser.BrowserSecurityEngine
-import com.example.data.local.FilterRuleEntity
-import com.example.data.local.RuleCategory
 import com.example.data.preferences.DnsProvider
+import com.example.data.preferences.SplitTunnelMode
 import com.example.data.preferences.UserSecurityPreferences
+import com.example.data.repository.SecurityDataRepository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -18,71 +16,25 @@ import org.robolectric.annotation.Config
 class VeloFeaturesTest {
 
     @Test
-    fun browserSecurityEngine_blocksAdsAndMalwareAndHonorsSiteWhitelist() {
-        val engine = BrowserSecurityEngine()
+    fun gameBooster_bypassesTunForGameAndPlayServicesViaExcludeSelected() {
         val prefs = UserSecurityPreferences(
-            browserAdBlockEnabled = true,
-            adBlockEnabled = true,
-            trackerBlockEnabled = true,
-            malwareBlockEnabled = true
-        )
-        engine.updateRules(
-            rules = listOf(
-                FilterRuleEntity(domain = "evil-phish.example", category = RuleCategory.MALWARE.name)
-            ),
-            preferences = prefs
-        )
-
-        val adDecision = engine.evaluateRequest(
-            requestUrl = "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
-            currentPageHost = "news.example.com",
-            isMainFrame = false,
-            preferences = prefs
-        )
-        assertEquals(BrowserInterceptAction.BLOCK_SUBRESOURCE, adDecision.action)
-
-        val malwareDecision = engine.evaluateRequest(
-            requestUrl = "https://evil-phish.example/login",
-            currentPageHost = "evil-phish.example",
-            isMainFrame = true,
-            preferences = prefs
-        )
-        assertEquals(BrowserInterceptAction.BLOCK_MALWARE_PAGE, malwareDecision.action)
-
-        val whitelistedPrefs = prefs.copy(browserSiteWhitelist = setOf("news.example.com"))
-        val allowedOnWhitelistedSite = engine.evaluateRequest(
-            requestUrl = "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
-            currentPageHost = "www.news.example.com",
-            isMainFrame = false,
-            preferences = whitelistedPrefs
-        )
-        assertEquals(BrowserInterceptAction.ALLOW, allowedOnWhitelistedSite.action)
-    }
-
-    @Test
-    fun browserSecurityEngine_httpsOnlyUpgradesPublicHttpAndSkipsLocalAddresses() {
-        assertEquals(
-            "https://example.com/path?x=1",
-            BrowserSecurityEngine.upgradeToHttpsIfNeeded("http://example.com/path?x=1", httpsOnlyEnabled = true)
+            splitTunnelMode = SplitTunnelMode.FIREWALL_BLOCK_SELECTED,
+            gameBoosterEnabled = true,
+            gameBoosterPackage = "com.dts.freefireth",
+            gameWhitelistPackages = setOf("com.zing.zalo")
         )
         assertEquals(
-            "http://192.168.1.1/admin",
-            BrowserSecurityEngine.upgradeToHttpsIfNeeded("http://192.168.1.1/admin", httpsOnlyEnabled = true)
+            SplitTunnelMode.EXCLUDE_SELECTED,
+            SecurityDataRepository.resolveEffectiveSplitMode(prefs)
         )
-        assertEquals(
-            "http://localhost:8080/test",
-            BrowserSecurityEngine.upgradeToHttpsIfNeeded("http://localhost:8080/test", httpsOnlyEnabled = true)
+        val bypassPackages = SecurityDataRepository.resolveEffectiveSplitPackages(
+            prefs = prefs,
+            storedSplitPackages = listOf("com.android.chrome")
         )
-    }
-
-    @Test
-    fun browserSecurityEngine_normalizesDomainsAndSearchQueries() {
-        assertEquals(
-            "https://vnexpress.net",
-            BrowserSecurityEngine.normalizeNavigableInput("vnexpress.net", httpsOnlyEnabled = true)
-        )
-        val searchUrl = BrowserSecurityEngine.normalizeNavigableInput("privacy test", httpsOnlyEnabled = true)
-        assertTrue(searchUrl.startsWith("https://duckduckgo.com/?q="))
+        assertTrue(bypassPackages.contains("com.dts.freefireth"))
+        assertTrue(bypassPackages.contains("com.google.android.gms"))
+        assertTrue(bypassPackages.contains("com.zing.zalo"))
+        assertTrue(!bypassPackages.contains("com.android.chrome"))
     }
 
     @Test

@@ -11,8 +11,6 @@ import android.os.BatteryManager
 import android.os.Build
 import android.provider.Settings
 import android.view.Surface
-import com.example.browser.BrowserSessionManager
-
 import android.content.BroadcastReceiver
 import androidx.core.content.ContextCompat
 
@@ -35,14 +33,12 @@ data class GameSystemTelemetry(
 data class GameBoostExecutionResult(
     val ramFreedMb: Long,
     val availRamAfterMb: Long,
-    val webTabsCleaned: Int,
     val dndActivated: Boolean,
     val orientationLocked: Boolean
 )
 
 class GameBoosterSystemController(
-    context: Context,
-    private val browserSessionManager: BrowserSessionManager
+    context: Context
 ) {
     private val appContext: Context = context.applicationContext
 
@@ -179,17 +175,14 @@ class GameBoosterSystemController(
         )
     }
 
-    fun cleanRamAndBackgroundWebViews(): Pair<Long, Int> {
+    fun cleanRam(): Long {
         val beforeBytes = readAvailMemoryBytes()
-        val cleanedTabs = browserSessionManager.trimBackgroundTabsForGameBooster()
-        browserSessionManager.clearAllTrackingData(appContext)
         runCatching {
             Runtime.getRuntime().gc()
             System.gc()
         }
         val afterBytes = readAvailMemoryBytes()
-        val freedMb = ((afterBytes - beforeBytes) / (1024L * 1024L)).coerceAtLeast(0L)
-        return freedMb to cleanedTabs
+        return ((afterBytes - beforeBytes) / (1024L * 1024L)).coerceAtLeast(0L)
     }
 
     fun setDndEnabled(enable: Boolean): Boolean {
@@ -260,14 +253,13 @@ class GameBoosterSystemController(
         lockLandscape: Boolean,
         activity: Activity?
     ): GameBoostExecutionResult {
-        val (ramFreedMb, tabsCleaned) = cleanRamAndBackgroundWebViews()
+        val ramFreedMb = cleanRam()
         val afterAvail = readSystemTelemetry().ramAvailMb
         val dndOk = if (enableDnd) setDndEnabled(true) else false
         val rotOk = if (lockLandscape) applyRotationLock(true, activity) else false
         return GameBoostExecutionResult(
             ramFreedMb = ramFreedMb,
             availRamAfterMb = afterAvail,
-            webTabsCleaned = tabsCleaned,
             dndActivated = dndOk,
             orientationLocked = rotOk
         )

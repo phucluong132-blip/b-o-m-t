@@ -38,14 +38,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Dns
-import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SportsEsports
@@ -100,7 +98,6 @@ import com.example.data.local.VpnProtocol
 import com.example.ui.components.QuickStartOnboardingDialog
 import com.example.ui.components.RollbackVersionDialog
 import com.example.ui.screens.AppsScreen
-import com.example.ui.screens.BrowserScreen
 import com.example.ui.screens.GameBoosterScreen
 import com.example.ui.screens.OpenVpnCredentialsDialog
 import com.example.ui.screens.SecurityAuditSettingsScreen
@@ -120,7 +117,6 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 private const val ROUTE_SHIELD = "shield"
-private const val ROUTE_BROWSER = "browser"
 private const val ROUTE_GAME_BOOSTER = "game_booster"
 private const val ROUTE_SERVERS = "servers"
 private const val ROUTE_APPS = "apps"
@@ -205,7 +201,6 @@ fun AegisRootApp(viewModel: AegisViewModel) {
     val gamingLatency by viewModel.gamingLatency.collectAsStateWithLifecycle()
     val isMeasuringGamingLatency by viewModel.isMeasuringGamingLatency.collectAsStateWithLifecycle()
     val isActivatingGameBooster by viewModel.isActivatingGameBooster.collectAsStateWithLifecycle()
-    val pendingLaunchGamePackage by viewModel.pendingLaunchGamePackage.collectAsStateWithLifecycle()
     val dnsProviderLatencies by viewModel.dnsProviderLatencies.collectAsStateWithLifecycle()
     val isPingingDnsProviders by viewModel.isPingingDnsProviders.collectAsStateWithLifecycle()
     val isPinging by viewModel.isPingingServers.collectAsStateWithLifecycle()
@@ -216,7 +211,6 @@ fun AegisRootApp(viewModel: AegisViewModel) {
     val pendingInstallApk by viewModel.pendingInstallApk.collectAsStateWithLifecycle()
     val pendingIkev2ConsentIntent by viewModel.pendingIkev2ConsentIntent.collectAsStateWithLifecycle()
     val pendingOpenVpnAuthProfile by viewModel.pendingOpenVpnAuthProfile.collectAsStateWithLifecycle()
-    val browserUiState by viewModel.browserUiState.collectAsStateWithLifecycle()
     val systemTelemetry by viewModel.systemTelemetry.collectAsStateWithLifecycle()
     val livePingMs by viewModel.livePingMs.collectAsStateWithLifecycle()
     val lastBoostExecution by viewModel.lastBoostExecution.collectAsStateWithLifecycle()
@@ -356,23 +350,6 @@ fun AegisRootApp(viewModel: AegisViewModel) {
         }
     }
 
-    val launchGamePackage: (String) -> Unit = { pkg ->
-        val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg)?.apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        if (launchIntent != null && runCatching { context.startActivity(launchIntent) }.isSuccess) {
-            Unit
-        } else {
-            scope.launch { snackbarHostState.showSnackbar(strings.gameNoLaunchableError) }
-        }
-    }
-
-    LaunchedEffect(pendingLaunchGamePackage) {
-        val pkg = pendingLaunchGamePackage ?: return@LaunchedEffect
-        viewModel.consumePendingLaunchGame()
-        launchGamePackage(pkg)
-    }
-
     val notificationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) {
@@ -383,7 +360,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
         pendingGameBoostActivity = null
         pendingNetworkFirewallToggle = false
         when {
-            pendingGame != null -> viewModel.activateGameBoosterAndLaunch(pendingGame, activity = pendingActivity)
+            pendingGame != null -> viewModel.activateGameNetworkBoost(pendingGame, activity = pendingActivity)
             pendingNetFirewall -> viewModel.setGameNetworkFirewallEnabled(true, selectedGameApp)
             else -> viewModel.startVpnService()
         }
@@ -403,7 +380,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                 pendingGameBoostActivity = null
                 pendingNetworkFirewallToggle = false
                 when {
-                    pendingGame != null -> viewModel.activateGameBoosterAndLaunch(pendingGame, activity = pendingActivity)
+                    pendingGame != null -> viewModel.activateGameNetworkBoost(pendingGame, activity = pendingActivity)
                     pendingNetFirewall -> viewModel.setGameNetworkFirewallEnabled(true, selectedGameApp)
                     else -> viewModel.startVpnService()
                 }
@@ -418,7 +395,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
             pendingGameBoostActivity = null
             pendingNetworkFirewallToggle = false
             when {
-                pendingGame != null -> viewModel.activateGameBoosterAndLaunch(pendingGame, activity = pendingActivity)
+                pendingGame != null -> viewModel.activateGameNetworkBoost(pendingGame, activity = pendingActivity)
                 pendingNetFirewall -> viewModel.setGameNetworkFirewallEnabled(true, selectedGameApp)
                 else -> viewModel.startVpnService()
             }
@@ -469,7 +446,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
         if (isIkev2Selected) {
             startVpnAfterPermission()
         } else {
-            val prepareIntent = if (pendingNetworkFirewallToggle) {
+            val prepareIntent = if (pendingNetworkFirewallToggle || pendingGameBoostItem != null) {
                 runCatching { VpnService.prepare(context) }.getOrNull()
             } else {
                 runCatching {
@@ -528,9 +505,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
     }
 
     val requestBoostAndPlayGameWithActivity: (com.example.data.repository.InstalledAppItem, Activity?) -> Unit = { game, hostActivity ->
-        val needsVpnPrepare = (runCatching {
-            com.wireguard.android.backend.GoBackend.VpnService.prepare(context)
-        }.getOrNull() ?: runCatching { VpnService.prepare(context) }.getOrNull()) != null
+        val needsVpnPrepare = runCatching { VpnService.prepare(context) }.getOrNull() != null
         val needsNotifPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(
                 context,
@@ -546,7 +521,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                 launchSystemPermissionChain()
             }
         } else {
-            viewModel.activateGameBoosterAndLaunch(game, activity = hostActivity)
+            viewModel.activateGameNetworkBoost(game, activity = hostActivity)
         }
     }
 
@@ -586,7 +561,6 @@ fun AegisRootApp(viewModel: AegisViewModel) {
 
         val navItems = listOf(
             NavDestinationItem(ROUTE_SHIELD, strings.navShield, Icons.Filled.Shield, Icons.Outlined.Shield, "nav_shield"),
-            NavDestinationItem(ROUTE_BROWSER, strings.navBrowser, Icons.Filled.Public, Icons.Outlined.Public, "nav_browser"),
             NavDestinationItem(ROUTE_GAME_BOOSTER, strings.navGameBooster, Icons.Filled.SportsEsports, Icons.Outlined.SportsEsports, "nav_game_booster"),
             NavDestinationItem(ROUTE_SERVERS, strings.navServers, Icons.Filled.Dns, Icons.Outlined.Dns, "nav_servers"),
             NavDestinationItem(ROUTE_SECURITY, strings.navSecurity, Icons.Filled.Security, Icons.Outlined.Security, "nav_security")
@@ -767,7 +741,6 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 onSelectGameApp = viewModel::selectGameForBooster,
                                 onMeasureGamingLatency = viewModel::measureGamingPingAndJitter,
                                 onBoostAndPlayGame = requestBoostAndPlayGame,
-                                onRelaunchGame = launchGamePackage,
                                 onStopGameBooster = viewModel::deactivateGameBooster,
                                 onOpenServers = { navigateTo(ROUTE_SERVERS) },
                                 onQuickSwitchToWireGuard = {
@@ -810,27 +783,6 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                             )
                         }
 
-                        composable(ROUTE_BROWSER) {
-                            BrowserScreen(
-                                browserState = browserUiState,
-                                preferences = preferences,
-                                browserSecurityEngine = viewModel.browserSecurityEngine,
-                                browserSessionManager = viewModel.browserSessionManager,
-                                onRequestBlocked = viewModel::onBrowserRequestBlocked,
-                                onToggleAdBlock = viewModel::setBrowserAdBlockEnabled,
-                                onToggleWebRtcBlock = viewModel::setBrowserWebRtcBlockEnabled,
-                                onToggleHttpsOnly = viewModel::setBrowserHttpsOnlyEnabled,
-                                onToggleThirdPartyCookies = viewModel::setBrowserBlockThirdPartyCookies,
-                                onSelectUserAgentMode = viewModel::setBrowserUserAgentMode,
-                                onSelectDnsProvider = viewModel::setDnsProvider,
-                                onToggleSiteAdBlock = viewModel::setBrowserSiteAdBlockEnabled,
-                                onClearTrackingData = viewModel::clearBrowserTrackingData,
-                                onShowMessage = { msg ->
-                                    scope.launch { snackbarHostState.showSnackbar(msg) }
-                                }
-                            )
-                        }
-
                         composable(ROUTE_GAME_BOOSTER) {
                             GameBoosterScreen(
                                 preferences = preferences,
@@ -861,10 +813,10 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 onToggleGameWhitelistApp = viewModel::toggleGameWhitelistPackage,
                                 onMeasureLatency = viewModel::measureGamingPingAndJitter,
                                 onCleanRamNow = {
-                                    viewModel.cleanRamForGamingNow { freedMb, tabsCleaned ->
+                                    viewModel.cleanRamForGamingNow { freedMb ->
                                         scope.launch {
                                             snackbarHostState.showSnackbar(
-                                                String.format(strings.gameRamCleanedFormat, freedMb, tabsCleaned)
+                                                String.format(strings.gameRamCleanedFormat, freedMb)
                                             )
                                         }
                                     }
@@ -874,7 +826,6 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 onToggleFloatingHud = viewModel::setGameFloatingHudEnabled,
                                 onToggleNetworkFirewall = requestToggleGameNetworkFirewall,
                                 onBoostAndPlay = requestBoostAndPlayGameWithActivity,
-                                onRelaunchGame = launchGamePackage,
                                 onStopBooster = viewModel::deactivateGameBooster,
                                 onRefreshTelemetry = viewModel::refreshSystemTelemetry
                             )
@@ -1007,16 +958,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 onCheckForUpdates = viewModel::checkForAppUpdate,
                                 onDownloadAndInstallUpdate = viewModel::downloadAndInstallUpdate,
                                 onInstallDownloadedApk = viewModel::requestInstallCachedApk,
-                                onOpenRollbackPicker = viewModel::openRollbackVersionPicker,
-                                onToggleBrowserAdBlock = viewModel::setBrowserAdBlockEnabled,
-                                onToggleBrowserWebRtcBlock = viewModel::setBrowserWebRtcBlockEnabled,
-                                onToggleBrowserHttpsOnly = viewModel::setBrowserHttpsOnlyEnabled,
-                                onToggleBrowserThirdPartyCookies = viewModel::setBrowserBlockThirdPartyCookies,
-                                onSelectBrowserUserAgent = viewModel::setBrowserUserAgentMode,
-                                onClearBrowserData = {
-                                    viewModel.clearBrowserTrackingData()
-                                    scope.launch { snackbarHostState.showSnackbar(strings.browserClearDataSuccess) }
-                                }
+                                onOpenRollbackPicker = viewModel::openRollbackVersionPicker
                             )
                         }
                     }

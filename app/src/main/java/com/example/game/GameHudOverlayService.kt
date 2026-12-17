@@ -321,7 +321,7 @@ class GameHudOverlayService : Service() {
         }
         val btnRam = createActionChip(if (isVi) "Dọn RAM" else "Clean RAM", "#00E5A3") {
             val ctrl = app?.gameBoosterSystemController ?: return@createActionChip
-            val (freed, _) = ctrl.cleanRamAndBackgroundWebViews()
+            val freed = ctrl.cleanRam()
             updateHudLabels()
             Toast.makeText(
                 this,

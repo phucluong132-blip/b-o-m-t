@@ -401,7 +401,7 @@ class VpnEngineUnitTest {
             storedUserApps
         )
 
-        assertEquals(com.example.data.preferences.SplitTunnelMode.INCLUDE_ONLY_SELECTED, effectiveMode)
+        assertEquals(com.example.data.preferences.SplitTunnelMode.EXCLUDE_SELECTED, effectiveMode)
         assertTrue(effectivePkgs.contains("com.garena.game.kgvn"))
         assertTrue(effectivePkgs.contains("com.google.android.gms"))
         assertFalse(effectivePkgs.contains("com.android.chrome"))

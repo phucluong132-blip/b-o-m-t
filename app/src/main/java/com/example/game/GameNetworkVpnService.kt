@@ -258,9 +258,9 @@ class GameNetworkVpnService : VpnService() {
             )
 
             val title = if (gameLabel.isNotBlank()) {
-                if (isVi) "Đang tăng tốc mạng: $gameLabel" else "Network Boost Active: $gameLabel"
+                if (isVi) "Đang tối ưu mạng Game: $gameLabel" else "Game Network Boost Active: $gameLabel"
             } else {
-                if (isVi) "Tăng tốc mạng Game đang bật" else "Game Network Booster Active"
+                if (isVi) "Tối ưu mạng Game đang bật" else "Game Network Boost Active"
             }
             val wifiSuffix = if (isWifiLocked) {
                 if (isVi) " • Khóa Wi-Fi độ trễ thấp" else " • Wi-Fi Low-Latency Lock"
@@ -268,9 +268,9 @@ class GameNetworkVpnService : VpnService() {
                 ""
             }
             val body = if (isVi) {
-                "Chặn ứng dụng nền chiếm băng thông • DNS 1.1.1.1$wifiSuffix"
+                "Đã chặn mạng nền (Game đi mạng gốc) • Hãy mở game từ màn hình chính$wifiSuffix"
             } else {
-                "Blocking background app traffic • DNS 1.1.1.1$wifiSuffix"
+                "Background traffic blocked (Game bypasses VPN) • Open game from Home screen$wifiSuffix"
             }
             val stopLabel = if (isVi) "Tắt tăng tốc" else "Stop Booster"
 

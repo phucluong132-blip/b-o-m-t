@@ -17,7 +17,6 @@ import com.example.data.local.ThreatLogEntity
 import com.example.data.local.VpnServerProfile
 import com.example.data.preferences.AppLanguage
 import com.example.data.preferences.AppThemeMode
-import com.example.data.preferences.BrowserUserAgentMode
 import com.example.data.preferences.DnsProvider
 import com.example.data.preferences.PublicWifiProtectionMode
 import com.example.data.preferences.SplitTunnelMode
@@ -363,14 +362,6 @@ class SecurityDataRepository(
         prefsRepo.setGameNetworkFirewallEnabled(enabled)
     suspend fun setGameWhitelistPackage(packageName: String, allowed: Boolean) =
         prefsRepo.setGameWhitelistPackage(packageName, allowed)
-    suspend fun setBrowserAdBlockEnabled(enabled: Boolean) = prefsRepo.setBrowserAdBlockEnabled(enabled)
-    suspend fun setBrowserWebRtcBlockEnabled(enabled: Boolean) = prefsRepo.setBrowserWebRtcBlockEnabled(enabled)
-    suspend fun setBrowserHttpsOnlyEnabled(enabled: Boolean) = prefsRepo.setBrowserHttpsOnlyEnabled(enabled)
-    suspend fun setBrowserBlockThirdPartyCookies(enabled: Boolean) =
-        prefsRepo.setBrowserBlockThirdPartyCookies(enabled)
-    suspend fun setBrowserUserAgentMode(mode: BrowserUserAgentMode) = prefsRepo.setBrowserUserAgentMode(mode)
-    suspend fun setBrowserSiteAdBlockEnabled(host: String, blockAdsOnSite: Boolean) =
-        prefsRepo.setBrowserSiteAdBlockEnabled(host, blockAdsOnSite)
     suspend fun enableGameBooster(packageName: String, appName: String, fastestDnsProvider: DnsProvider) =
         prefsRepo.enableGameBooster(packageName, appName, fastestDnsProvider)
     suspend fun disableGameBoosterAndRestore() = prefsRepo.disableGameBoosterAndRestore()
@@ -421,7 +412,7 @@ class SecurityDataRepository(
 
         fun resolveEffectiveSplitMode(prefs: UserSecurityPreferences): SplitTunnelMode {
             return if (prefs.gameBoosterEnabled && prefs.gameBoosterPackage.isNotBlank()) {
-                SplitTunnelMode.INCLUDE_ONLY_SELECTED
+                SplitTunnelMode.EXCLUDE_SELECTED
             } else {
                 prefs.splitTunnelMode
             }

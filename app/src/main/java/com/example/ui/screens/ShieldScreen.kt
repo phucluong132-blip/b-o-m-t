@@ -165,7 +165,6 @@ fun ShieldScreen(
     onSelectGameApp: (InstalledAppItem) -> Unit,
     onMeasureGamingLatency: () -> Unit,
     onBoostAndPlayGame: (InstalledAppItem) -> Unit,
-    onRelaunchGame: (String) -> Unit,
     onStopGameBooster: () -> Unit,
     onOpenServers: () -> Unit,
     onQuickSwitchToWireGuard: () -> Unit,
@@ -727,7 +726,6 @@ fun ShieldScreen(
                         onSelectGame = onSelectGameApp,
                         onMeasureLatency = onMeasureGamingLatency,
                         onBoostAndPlay = onBoostAndPlayGame,
-                        onRelaunchGame = onRelaunchGame,
                         onStopBooster = onStopGameBooster
                     )
                 }

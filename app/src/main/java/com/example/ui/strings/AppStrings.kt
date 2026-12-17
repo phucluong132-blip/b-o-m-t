@@ -8,7 +8,6 @@ import com.example.data.preferences.AppLanguage
 interface AppStrings {
     val appTitle: String
     val navShield: String
-    val navBrowser: String
     val navGameBooster: String
     val navServers: String
     val navApps: String
@@ -232,7 +231,7 @@ interface AppStrings {
     val gameJitterHigh: String
     val gameBoostPlayButton: String
     val gameBoostingButton: String
-    val gameRelaunchButton: String
+    val gameManualLaunchGuideFormat: String
     val gameStopBoostButton: String
     val gameOptFocusRule: String
     val gameOptDnsLockedFormat: String
@@ -240,7 +239,6 @@ interface AppStrings {
     val gamePickerTitle: String
     val gamePickerSearchHint: String
     val gameTagBadge: String
-    val gameNoLaunchableError: String
     val gameAppsOverrideBannerFormat: String
     val rollbackOpenButton: String
     val rollbackDialogTitle: String
@@ -305,40 +303,6 @@ interface AppStrings {
     val presetBlocklistsToggleLabel: String
     val dnsDefaultLabel: String
     val dnsDefaultDesc: String
-    val browserTitle: String
-    val browserAddressHint: String
-    val browserHomeTitle: String
-    val browserHomeSubtitle: String
-    val browserBlockedOnPageFormat: String
-    val browserBlockedTotalFormat: String
-    val browserPrivacySettingsTitle: String
-    val browserAdBlockTitle: String
-    val browserAdBlockDesc: String
-    val browserWebRtcTitle: String
-    val browserWebRtcDesc: String
-    val browserHttpsOnlyTitle: String
-    val browserHttpsOnlyDesc: String
-    val browserCookies3pTitle: String
-    val browserCookies3pDesc: String
-    val browserUserAgentTitle: String
-    val browserUaAndroid: String
-    val browserUaDesktop: String
-    val browserUaPrivate: String
-    val browserClearDataButton: String
-    val browserClearDataSuccess: String
-    val browserSiteSecurityTitle: String
-    val browserSslVerifiedBadge: String
-    val browserHttpInsecureBadge: String
-    val browserSslErrorBadge: String
-    val browserSslIssuedToLabel: String
-    val browserSslIssuedByLabel: String
-    val browserSslValidUntilLabel: String
-    val browserSslNoneLabel: String
-    val browserSiteAdBlockSwitchTitle: String
-    val browserSiteAdBlockSwitchDesc: String
-    val browserTabsTitle: String
-    val browserNewTabButton: String
-    val browserActiveDnsLabel: String
     val gameTabSubtitle: String
     val gameTelemetryRamLabel: String
     val gameTelemetryTempLabel: String

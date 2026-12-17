@@ -26,7 +26,6 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.NetworkCheck
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Search
@@ -79,7 +78,6 @@ fun GameBoosterCard(
     onSelectGame: (InstalledAppItem) -> Unit,
     onMeasureLatency: () -> Unit,
     onBoostAndPlay: (InstalledAppItem) -> Unit,
-    onRelaunchGame: (String) -> Unit,
     onStopBooster: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -374,32 +372,33 @@ fun GameBoosterCard(
             }
 
             if (isBoostActive && selectedGame != null && selectedGame.packageName == preferences.gameBoosterPackage) {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Button(
-                        onClick = { onRelaunchGame(selectedGame.packageName) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = veloColors.emerald,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("game_relaunch_button")
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = veloColors.emeraldDim,
+                        border = BorderStroke(1.dp, veloColors.emerald.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.PlayArrow,
-                            contentDescription = strings.gameRelaunchButton,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = strings.gameRelaunchButton,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CheckCircle,
+                                contentDescription = null,
+                                tint = veloColors.emerald,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = String.format(strings.gameManualLaunchGuideFormat, selectedGame.appName),
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = veloColors.emerald
+                            )
+                        }
                     }
 
                     OutlinedButton(
@@ -407,6 +406,7 @@ fun GameBoosterCard(
                         border = BorderStroke(1.dp, veloColors.amber.copy(alpha = 0.7f)),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = veloColors.amber),
                         modifier = Modifier
+                            .fillMaxWidth()
                             .heightIn(min = 48.dp)
                             .testTag("game_stop_boost_button")
                     ) {

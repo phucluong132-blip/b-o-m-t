@@ -41,12 +41,6 @@ import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material.icons.filled.CleaningServices
-import androidx.compose.material.icons.filled.Cookie
-import androidx.compose.material.icons.filled.Https
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material3.Button
@@ -73,7 +67,6 @@ import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.data.preferences.AppLanguage
 import com.example.data.preferences.AppThemeMode
-import com.example.data.preferences.BrowserUserAgentMode
 import com.example.data.preferences.DnsProvider
 import com.example.data.preferences.PublicWifiProtectionMode
 import com.example.data.preferences.UserSecurityPreferences
@@ -111,12 +104,6 @@ fun SecurityAuditSettingsScreen(
     onDownloadAndInstallUpdate: (AppReleaseInfo) -> Unit,
     onInstallDownloadedApk: (String) -> Unit,
     onOpenRollbackPicker: () -> Unit,
-    onToggleBrowserAdBlock: (Boolean) -> Unit = {},
-    onToggleBrowserWebRtcBlock: (Boolean) -> Unit = {},
-    onToggleBrowserHttpsOnly: (Boolean) -> Unit = {},
-    onToggleBrowserThirdPartyCookies: (Boolean) -> Unit = {},
-    onSelectBrowserUserAgent: (BrowserUserAgentMode) -> Unit = {},
-    onClearBrowserData: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -462,128 +449,6 @@ fun SecurityAuditSettingsScreen(
                                         )
                                     }
                                 }
-                            }
-                        }
-                    }
-                }
-
-                // Browser Privacy & Anti-Leak Card
-                item {
-                    VeloGlassCard {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Filled.Public,
-                                    contentDescription = strings.browserPrivacySettingsTitle,
-                                    tint = veloColors.cyan
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = strings.browserPrivacySettingsTitle,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-
-                            BrowserSettingSwitchRow(
-                                icon = Icons.Filled.Security,
-                                title = strings.browserAdBlockTitle,
-                                subtitle = strings.browserAdBlockDesc,
-                                checked = preferences.browserAdBlockEnabled,
-                                accent = veloColors.emerald,
-                                onCheckedChange = onToggleBrowserAdBlock,
-                                testTag = "settings_browser_adblock"
-                            )
-                            HorizontalDivider(color = veloColors.glassBorder.copy(alpha = 0.5f))
-                            BrowserSettingSwitchRow(
-                                icon = Icons.Filled.VisibilityOff,
-                                title = strings.browserWebRtcTitle,
-                                subtitle = strings.browserWebRtcDesc,
-                                checked = preferences.browserWebRtcBlockEnabled,
-                                accent = veloColors.cyan,
-                                onCheckedChange = onToggleBrowserWebRtcBlock,
-                                testTag = "settings_browser_webrtc"
-                            )
-                            HorizontalDivider(color = veloColors.glassBorder.copy(alpha = 0.5f))
-                            BrowserSettingSwitchRow(
-                                icon = Icons.Filled.Https,
-                                title = strings.browserHttpsOnlyTitle,
-                                subtitle = strings.browserHttpsOnlyDesc,
-                                checked = preferences.browserHttpsOnlyEnabled,
-                                accent = veloColors.emerald,
-                                onCheckedChange = onToggleBrowserHttpsOnly,
-                                testTag = "settings_browser_https_only"
-                            )
-                            HorizontalDivider(color = veloColors.glassBorder.copy(alpha = 0.5f))
-                            BrowserSettingSwitchRow(
-                                icon = Icons.Filled.Cookie,
-                                title = strings.browserCookies3pTitle,
-                                subtitle = strings.browserCookies3pDesc,
-                                checked = preferences.browserBlockThirdPartyCookies,
-                                accent = veloColors.amber,
-                                onCheckedChange = onToggleBrowserThirdPartyCookies,
-                                testTag = "settings_browser_cookies"
-                            )
-
-                            HorizontalDivider(color = veloColors.glassBorder.copy(alpha = 0.5f))
-
-                            Text(
-                                text = strings.browserUserAgentTitle,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                BrowserUserAgentMode.entries.forEach { mode ->
-                                    val label = when (mode) {
-                                        BrowserUserAgentMode.ANDROID -> strings.browserUaAndroid
-                                        BrowserUserAgentMode.DESKTOP -> strings.browserUaDesktop
-                                        BrowserUserAgentMode.PRIVATE -> strings.browserUaPrivate
-                                    }
-                                    FilterChip(
-                                        selected = preferences.browserUserAgentMode == mode,
-                                        onClick = { onSelectBrowserUserAgent(mode) },
-                                        label = {
-                                            Text(
-                                                text = label,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .testTag("settings_ua_chip_${mode.name}")
-                                    )
-                                }
-                            }
-
-                            OutlinedButton(
-                                onClick = onClearBrowserData,
-                                border = BorderStroke(1.dp, veloColors.crimson.copy(alpha = 0.55f)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("settings_clear_browser_data_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.CleaningServices,
-                                    contentDescription = strings.browserClearDataButton,
-                                    tint = veloColors.crimson,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = strings.browserClearDataButton,
-                                    color = veloColors.crimson,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
                             }
                         }
                     }
@@ -1386,48 +1251,5 @@ private fun AuditCheckCard(item: AuditCheckItem) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-    }
-}
-
-@Composable
-private fun BrowserSettingSwitchRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    accent: androidx.compose.ui.graphics.Color,
-    onCheckedChange: (Boolean) -> Unit,
-    testTag: String
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) },
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = title,
-            tint = accent
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = Modifier.testTag(testTag),
-            colors = SwitchDefaults.colors(checkedTrackColor = accent)
-        )
     }
 }

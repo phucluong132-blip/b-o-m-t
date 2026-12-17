@@ -14,8 +14,6 @@ import android.net.VpnService
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
-import com.example.browser.BrowserSecurityEngine
-import com.example.browser.BrowserSessionManager
 import com.example.data.local.AegisDatabase
 import com.example.data.local.VpnProtocol
 import com.example.data.preferences.AppLanguage
@@ -91,10 +89,6 @@ class AegisApplication : Application() {
         private set
     lateinit var appUpdateManager: AppUpdateManager
         private set
-    lateinit var browserSecurityEngine: BrowserSecurityEngine
-        private set
-    lateinit var browserSessionManager: BrowserSessionManager
-        private set
     lateinit var gameBoosterSystemController: GameBoosterSystemController
         private set
 
@@ -129,22 +123,11 @@ class AegisApplication : Application() {
         openVpnTunnelManager = OpenVpnTunnelManager(this, vpnStateHolder)
         ikev2TunnelManager = Ikev2TunnelManager(this, vpnStateHolder)
         appUpdateManager = AppUpdateManager(this)
-        browserSecurityEngine = BrowserSecurityEngine()
-        browserSessionManager = BrowserSessionManager()
-        gameBoosterSystemController = GameBoosterSystemController(this, browserSessionManager)
+        gameBoosterSystemController = GameBoosterSystemController(this)
 
         appScope.launch {
             repository.preferencesFlow.collect { prefs ->
                 latestLanguage = prefs.language
-                browserSessionManager.applyPrivacySettingsToAllWebViews(prefs)
-            }
-        }
-        appScope.launch {
-            kotlinx.coroutines.flow.combine(
-                repository.filterRulesFlow,
-                repository.preferencesFlow
-            ) { rules, prefs -> rules to prefs }.collect { (rules, prefs) ->
-                browserSecurityEngine.updateRules(rules, prefs)
             }
         }
 
@@ -659,6 +642,20 @@ class AegisApplication : Application() {
         try {
             repository.ensureSeeded()
             val prefs = repository.preferencesFlow.first()
+            if (prefs.gameNetworkFirewallEnabled && prefs.gameBoosterPackage.isNotBlank()) {
+                if (!GameNetworkVpnService.isRunning) {
+                    val hasConsent = runCatching { VpnService.prepare(this) }.getOrNull() == null
+                    if (hasConsent) {
+                        startGameNetworkFirewallLocked(
+                            gamePackage = prefs.gameBoosterPackage,
+                            gameName = prefs.gameBoosterAppName.ifBlank { prefs.gameBoosterPackage }
+                        )
+                    } else {
+                        runCatching { repository.setGameNetworkFirewallEnabled(false) }
+                    }
+                }
+                return
+            }
             if (!prefs.vpnDesiredActive) {
                 VpnKeepAliveService.stop(this)
                 return
