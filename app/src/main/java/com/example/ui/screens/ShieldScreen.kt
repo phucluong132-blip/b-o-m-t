@@ -165,6 +165,7 @@ fun ShieldScreen(
     onSelectGameApp: (InstalledAppItem) -> Unit,
     onMeasureGamingLatency: () -> Unit,
     onBoostAndPlayGame: (InstalledAppItem) -> Unit,
+    onRelaunchGame: (InstalledAppItem) -> Unit = {},
     onStopGameBooster: () -> Unit,
     onOpenServers: () -> Unit,
     onQuickSwitchToWireGuard: () -> Unit,
@@ -615,7 +616,8 @@ fun ShieldScreen(
                                 icon = Icons.Filled.SportsEsports,
                                 title = strings.toolGameBoosterTitle,
                                 subtitle = if (preferences.gameBoosterEnabled && vpnState.isGameBoosterActive) {
-                                    "${preferences.gameBoosterAppName.ifBlank { strings.gameBoosterActiveBadge }} • ${vpnState.gamePingMs}ms"
+                                    val pingText = if (vpnState.gamePingMs > 0) "${vpnState.gamePingMs}ms" else "--ms"
+                                    "${preferences.gameBoosterAppName.ifBlank { strings.gameBoosterActiveBadge }} • $pingText"
                                 } else {
                                     selectedGameApp?.appName ?: strings.gameBoosterReadyBadge
                                 },
@@ -726,6 +728,7 @@ fun ShieldScreen(
                         onSelectGame = onSelectGameApp,
                         onMeasureLatency = onMeasureGamingLatency,
                         onBoostAndPlay = onBoostAndPlayGame,
+                        onRelaunchGame = onRelaunchGame,
                         onStopBooster = onStopGameBooster
                     )
                 }

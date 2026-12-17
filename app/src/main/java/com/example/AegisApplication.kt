@@ -71,6 +71,9 @@ class AegisApplication : Application() {
     @Volatile
     private var lastPublicWifiAlertMillis: Long = 0L
 
+    private val _networkChangeSignal = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+    val networkChangeSignal: kotlinx.coroutines.flow.SharedFlow<Unit> = _networkChangeSignal
+
     lateinit var database: AegisDatabase
         private set
     lateinit var preferencesRepository: UserPreferencesRepository
@@ -296,16 +299,40 @@ class AegisApplication : Application() {
         }
     }
 
-    suspend fun startGameNetworkFirewallLocked(gamePackage: String, gameName: String) {
-        if (VpnService.prepare(this) != null) return
+    fun onGameNetworkFirewallStartFailed() {
+        if (!::repository.isInitialized) return
+        appScope.launch {
+            runCatching { repository.setGameNetworkFirewallEnabled(false) }
+            if (::vpnStateHolder.isInitialized) {
+                vpnStateHolder.setGameNetworkFirewallState(active = false, wifiLocked = false)
+            }
+        }
+    }
+
+    suspend fun startGameNetworkFirewallLocked(gamePackage: String, gameName: String): Boolean {
+        if (VpnService.prepare(this) != null) {
+            runCatching { repository.setGameNetworkFirewallEnabled(false) }
+            vpnStateHolder.setGameNetworkFirewallState(active = false, wifiLocked = false)
+            return false
+        }
         cancelQuickPauseOnUserAction()
         disconnectAllNonGameVpnTunnelsLocked()
-        delay(180L)
+        delay(250L)
         syncKeepAliveForRemoteVpn(false)
-        runCatching { repository.setGameNetworkFirewallEnabled(true) }
         val prefs = runCatching { repository.preferencesFlow.first() }.getOrNull()
         val whitelist = prefs?.gameWhitelistPackages?.toList().orEmpty()
         GameNetworkVpnService.start(this, gamePackage, gameName, whitelist)
+        var waited = 0
+        while (!GameNetworkVpnService.isRunning && waited < 1500) {
+            delay(50L)
+            waited += 50
+        }
+        val running = GameNetworkVpnService.isRunning
+        runCatching { repository.setGameNetworkFirewallEnabled(running) }
+        if (!running) {
+            vpnStateHolder.setGameNetworkFirewallState(active = false, wifiLocked = false)
+        }
+        return running
     }
 
     suspend fun stopGameNetworkFirewallLocked(restoreDesiredShieldIfNeeded: Boolean = false) {
@@ -498,13 +525,19 @@ class AegisApplication : Application() {
         runCatching {
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
+                    _networkChangeSignal.tryEmit(Unit)
                     scheduleNetworkRestoreCheck()
+                }
+
+                override fun onLost(network: Network) {
+                    _networkChangeSignal.tryEmit(Unit)
                 }
 
                 override fun onCapabilitiesChanged(
                     network: Network,
                     networkCapabilities: NetworkCapabilities
                 ) {
+                    _networkChangeSignal.tryEmit(Unit)
                     if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
                         scheduleNetworkRestoreCheck()
                     }

@@ -100,4 +100,48 @@ class VeloFeaturesTest {
         )
         assertEquals("VNPT", report.isp)
     }
+
+    @Test
+    fun gameBoosterSystemController_enforcesRealPermissionGuardsAndReadsRamTelemetry() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val controller = com.example.game.GameBoosterSystemController(context)
+
+        // When WRITE_SETTINGS is granted in Robolectric, locking landscape writes system settings and restores cleanly
+        assertTrue(controller.hasWriteSettingsPermission())
+        assertTrue(controller.applyRotationLock(lockLandscape = true, activity = null))
+        assertEquals(
+            0,
+            android.provider.Settings.System.getInt(
+                context.contentResolver,
+                android.provider.Settings.System.ACCELEROMETER_ROTATION,
+                1
+            )
+        )
+        assertEquals(
+            android.view.Surface.ROTATION_90,
+            android.provider.Settings.System.getInt(
+                context.contentResolver,
+                android.provider.Settings.System.USER_ROTATION,
+                android.view.Surface.ROTATION_0
+            )
+        )
+        assertTrue(controller.applyRotationLock(lockLandscape = false, activity = null))
+        assertEquals(
+            1,
+            android.provider.Settings.System.getInt(
+                context.contentResolver,
+                android.provider.Settings.System.ACCELEROMETER_ROTATION,
+                0
+            )
+        )
+
+        // Without Notification Policy access, DND must return false (no fake toggle)
+        assertEquals(false, controller.hasDndPermission())
+        assertEquals(false, controller.setDndEnabled(enable = true))
+
+        val telemetry = controller.readSystemTelemetry()
+        assertTrue(telemetry.ramTotalMb >= 1L)
+        assertTrue(telemetry.ramUsagePercent in 0..100)
+        assertTrue(telemetry.ramAvailMb <= telemetry.ramTotalMb)
+    }
 }

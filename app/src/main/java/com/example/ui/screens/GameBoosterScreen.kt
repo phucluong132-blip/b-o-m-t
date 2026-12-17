@@ -115,6 +115,7 @@ fun GameBoosterScreen(
     onToggleFloatingHud: (Boolean) -> Unit,
     onToggleNetworkFirewall: (Boolean) -> Unit,
     onBoostAndPlay: (InstalledAppItem, Activity?) -> Unit,
+    onRelaunchGame: (InstalledAppItem) -> Unit = {},
     onStopBooster: (Activity?) -> Unit,
     onRefreshTelemetry: () -> Unit,
     modifier: Modifier = Modifier
@@ -126,24 +127,34 @@ fun GameBoosterScreen(
 
     var showManualAddDialog by remember { mutableStateOf(false) }
     var showWhitelistDialog by remember { mutableStateOf(false) }
-    var showDndPermissionDialog by remember { mutableStateOf(false) }
     var showOverlayPermissionDialog by remember { mutableStateOf(false) }
-    var showRotationPermissionDialog by remember { mutableStateOf(false) }
-    var liveFps by remember { mutableIntStateOf(60) }
+    var liveFps by remember { mutableIntStateOf(-1) }
 
     DisposableEffect(Unit) {
         onScreenActiveChanged(true)
         var active = true
         var frames = 0
         var windowStartNs = 0L
+        @Suppress("DEPRECATION")
+        val maxRefreshHz = runCatching {
+            val dm = context.getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager
+            val rate = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                activity?.display?.refreshRate ?: dm?.defaultDisplay?.refreshRate ?: 60f
+            } else {
+                dm?.defaultDisplay?.refreshRate ?: 60f
+            }
+            kotlin.math.round(rate).toInt().coerceIn(60, 240)
+        }.getOrDefault(60)
         val callback = object : Choreographer.FrameCallback {
             override fun doFrame(frameTimeNanos: Long) {
                 if (!active) return
                 if (windowStartNs == 0L) windowStartNs = frameTimeNanos
                 frames++
                 val elapsedNs = frameTimeNanos - windowStartNs
-                if (elapsedNs >= 1_000_000_000L) {
-                    liveFps = ((frames * 1_000_000_000L) / elapsedNs).toInt().coerceIn(1, 144)
+                val targetWindowNs = if (liveFps <= 0) 500_000_000L else 1_000_000_000L
+                if (elapsedNs >= targetWindowNs) {
+                    val fps = kotlin.math.round((frames * 1_000_000_000.0) / elapsedNs).toInt()
+                    liveFps = fps.coerceIn(1, maxRefreshHz)
                     frames = 0
                     windowStartNs = frameTimeNanos
                 }
@@ -173,7 +184,10 @@ fun GameBoosterScreen(
         systemTelemetry.batteryTempCelsius > 40f -> veloColors.amber
         else -> veloColors.emerald
     }
-    val pingMs = if (livePingMs > 0) livePingMs else (gamingLatency?.pingMs ?: -1)
+    val pingMs = when {
+        livePingMs == Int.MIN_VALUE -> gamingLatency?.pingMs ?: -1
+        else -> livePingMs
+    }
     val pingColor = when {
         pingMs <= 0 -> MaterialTheme.colorScheme.onSurfaceVariant
         pingMs < 60 -> veloColors.emerald
@@ -279,8 +293,8 @@ fun GameBoosterScreen(
                             TelemetryMetricTile(
                                 icon = Icons.Filled.GraphicEq,
                                 label = strings.gameTelemetryFpsLabel,
-                                value = "$liveFps FPS",
-                                detail = "${systemTelemetry.ramAvailMb} MB free",
+                                value = if (liveFps > 0) "~$liveFps FPS" else "-- FPS",
+                                detail = "${strings.gameFpsEstimatedHint} • ${systemTelemetry.ramAvailMb} MB free",
                                 accent = veloColors.emerald,
                                 modifier = Modifier.weight(1f)
                             )
@@ -288,10 +302,11 @@ fun GameBoosterScreen(
                                 icon = Icons.Filled.NetworkCheck,
                                 label = strings.gameTelemetryPingLabel,
                                 value = if (pingMs > 0) "$pingMs ms" else "-- ms",
-                                detail = if (gamingLatency != null && gamingLatency.jitterMs > 0) {
-                                    "8.8.8.8 • Jitter ±${gamingLatency.jitterMs} ms"
-                                } else {
-                                    "TCP 8.8.8.8:53"
+                                detail = when {
+                                    pingMs > 0 && gamingLatency != null && gamingLatency.jitterMs > 0 ->
+                                        "1.1.1.1 • Jitter ±${gamingLatency.jitterMs} ms"
+                                    pingMs > 0 -> "TCP 1.1.1.1:443"
+                                    else -> "Offline / Timeout (3s)"
                                 },
                                 accent = pingColor,
                                 onClick = onMeasureLatency,
@@ -488,7 +503,15 @@ fun GameBoosterScreen(
                                 testTag = "game_opt_dnd_switch",
                                 onCheckedChange = { wantEnable ->
                                     if (wantEnable && !systemTelemetry.hasDndPermission) {
-                                        showDndPermissionDialog = true
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            strings.gameDndPermissionRequiredHint,
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                        runCatching {
+                                            context.startActivity(GameBoosterSystemController.buildDndPermissionIntent())
+                                        }
+                                        onRefreshTelemetry()
                                     } else {
                                         onToggleDndOptimize(wantEnable)
                                     }
@@ -502,13 +525,22 @@ fun GameBoosterScreen(
                                 icon = Icons.Filled.ScreenLockLandscape,
                                 title = strings.gameOptRotationLockTitle,
                                 subtitle = strings.gameOptRotationLockDesc,
-                                checked = preferences.gameOptimizeRotationLockEnabled,
+                                checked = preferences.gameOptimizeRotationLockEnabled && systemTelemetry.hasWriteSettingsPermission,
                                 accent = veloColors.amber,
                                 testTag = "game_opt_rotation_switch",
                                 onCheckedChange = { wantEnable ->
-                                    onToggleRotationLock(wantEnable, activity)
                                     if (wantEnable && !systemTelemetry.hasWriteSettingsPermission) {
-                                        showRotationPermissionDialog = true
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            strings.gameRotationPermissionRequiredHint,
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                        runCatching {
+                                            context.startActivity(GameBoosterSystemController.buildWriteSettingsIntent(context))
+                                        }
+                                        onRefreshTelemetry()
+                                    } else {
+                                        onToggleRotationLock(wantEnable, activity)
                                     }
                                 }
                             )
@@ -580,6 +612,13 @@ fun GameBoosterScreen(
                                                 color = veloColors.cyan
                                             )
                                         }
+                                        Text(
+                                            text = "• TUN 10.0.0.2/32 (${vpnState.gameFirewallBlockedPackets} bg packets dropped)",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = JetBrainsMonoFontFamily
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
                             }
@@ -749,6 +788,22 @@ fun GameBoosterScreen(
                                     )
                                 }
                             }
+                            Button(
+                                onClick = { onRelaunchGame(selectedGameApp) },
+                                colors = ButtonDefaults.buttonColors(containerColor = veloColors.emerald),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 52.dp)
+                                    .testTag("game_booster_relaunch_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.RocketLaunch,
+                                    contentDescription = strings.gameRelaunchButton,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(strings.gameRelaunchButton, style = MaterialTheme.typography.titleSmall)
+                            }
                             OutlinedButton(
                                 onClick = { onStopBooster(activity) },
                                 border = BorderStroke(1.dp, veloColors.crimson.copy(alpha = 0.65f)),
@@ -822,24 +877,6 @@ fun GameBoosterScreen(
         )
     }
 
-    if (showDndPermissionDialog) {
-        PermissionExplanationDialog(
-            title = strings.gamePermissionDndTitle,
-            body = strings.gamePermissionDndBody,
-            grantLabel = strings.gamePermissionGrantButton,
-            cancelLabel = strings.cancelAction,
-            onDismiss = { showDndPermissionDialog = false },
-            onGrant = {
-                showDndPermissionDialog = false
-                onToggleDndOptimize(true)
-                runCatching {
-                    context.startActivity(GameBoosterSystemController.buildDndPermissionIntent())
-                }
-                onRefreshTelemetry()
-            }
-        )
-    }
-
     if (showOverlayPermissionDialog) {
         PermissionExplanationDialog(
             title = strings.gamePermissionOverlayTitle,
@@ -849,26 +886,8 @@ fun GameBoosterScreen(
             onDismiss = { showOverlayPermissionDialog = false },
             onGrant = {
                 showOverlayPermissionDialog = false
-                onToggleFloatingHud(true)
                 runCatching {
                     context.startActivity(GameBoosterSystemController.buildOverlayPermissionIntent(context))
-                }
-                onRefreshTelemetry()
-            }
-        )
-    }
-
-    if (showRotationPermissionDialog) {
-        PermissionExplanationDialog(
-            title = strings.gamePermissionRotationTitle,
-            body = strings.gamePermissionRotationBody,
-            grantLabel = strings.gamePermissionGrantButton,
-            cancelLabel = strings.closeAction,
-            onDismiss = { showRotationPermissionDialog = false },
-            onGrant = {
-                showRotationPermissionDialog = false
-                runCatching {
-                    context.startActivity(GameBoosterSystemController.buildWriteSettingsIntent(context))
                 }
                 onRefreshTelemetry()
             }

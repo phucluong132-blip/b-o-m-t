@@ -214,6 +214,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
     val systemTelemetry by viewModel.systemTelemetry.collectAsStateWithLifecycle()
     val livePingMs by viewModel.livePingMs.collectAsStateWithLifecycle()
     val lastBoostExecution by viewModel.lastBoostExecution.collectAsStateWithLifecycle()
+    val pendingLaunchGamePackage by viewModel.pendingLaunchGamePackage.collectAsStateWithLifecycle()
     val allInstalledAppsForGameAdd by viewModel.allInstalledAppsForGameAdd.collectAsStateWithLifecycle()
     var pendingGameBoostItem by remember { mutableStateOf<com.example.data.repository.InstalledAppItem?>(null) }
     var pendingGameBoostActivity by remember { mutableStateOf<Activity?>(null) }
@@ -347,6 +348,14 @@ fun AegisRootApp(viewModel: AegisViewModel) {
             is ApkInstallLaunchResult.Failed -> {
                 snackbarHostState.showSnackbar(result.reason)
             }
+        }
+    }
+
+    LaunchedEffect(pendingLaunchGamePackage) {
+        val gamePkg = pendingLaunchGamePackage ?: return@LaunchedEffect
+        viewModel.consumePendingLaunchGame()
+        if (!launchGamePackage(context, gamePkg)) {
+            snackbarHostState.showSnackbar(strings.gameLaunchFailedMessage)
         }
     }
 
@@ -741,6 +750,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 onSelectGameApp = viewModel::selectGameForBooster,
                                 onMeasureGamingLatency = viewModel::measureGamingPingAndJitter,
                                 onBoostAndPlayGame = requestBoostAndPlayGame,
+                                onRelaunchGame = { game -> viewModel.launchBoostedGame(game.packageName) },
                                 onStopGameBooster = viewModel::deactivateGameBooster,
                                 onOpenServers = { navigateTo(ROUTE_SERVERS) },
                                 onQuickSwitchToWireGuard = {
@@ -826,6 +836,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 onToggleFloatingHud = viewModel::setGameFloatingHudEnabled,
                                 onToggleNetworkFirewall = requestToggleGameNetworkFirewall,
                                 onBoostAndPlay = requestBoostAndPlayGameWithActivity,
+                                onRelaunchGame = { game -> viewModel.launchBoostedGame(game.packageName) },
                                 onStopBooster = viewModel::deactivateGameBooster,
                                 onRefreshTelemetry = viewModel::refreshSystemTelemetry
                             )
@@ -1193,4 +1204,16 @@ private fun openAppDetailsSettings(context: Context) {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     runCatching { context.startActivity(appDetails) }
+}
+
+private fun launchGamePackage(context: Context, packageName: String): Boolean {
+    if (packageName.isBlank()) return false
+    val launchIntent = runCatching {
+        context.packageManager.getLaunchIntentForPackage(packageName)
+    }.getOrNull() ?: return false
+    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+    return runCatching {
+        context.startActivity(launchIntent)
+        true
+    }.getOrDefault(false)
 }

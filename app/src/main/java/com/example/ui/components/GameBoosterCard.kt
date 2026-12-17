@@ -78,6 +78,7 @@ fun GameBoosterCard(
     onSelectGame: (InstalledAppItem) -> Unit,
     onMeasureLatency: () -> Unit,
     onBoostAndPlay: (InstalledAppItem) -> Unit,
+    onRelaunchGame: (InstalledAppItem) -> Unit = {},
     onStopBooster: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -399,6 +400,31 @@ fun GameBoosterCard(
                                 color = veloColors.emerald
                             )
                         }
+                    }
+
+                    Button(
+                        onClick = { onRelaunchGame(selectedGame) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = veloColors.emerald,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("game_relaunch_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.RocketLaunch,
+                            contentDescription = strings.gameRelaunchButton,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = strings.gameRelaunchButton,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
 
                     OutlinedButton(

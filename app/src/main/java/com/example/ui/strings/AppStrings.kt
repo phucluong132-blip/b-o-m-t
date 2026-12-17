@@ -355,6 +355,11 @@ interface AppStrings {
     val gameWhitelistSubtitle: String
     val gameWhitelistPickButton: String
     val gameWhitelistEmptyHint: String
+    val gameRelaunchButton: String
+    val gameLaunchFailedMessage: String
+    val gameFpsEstimatedHint: String
+    val gameDndPermissionRequiredHint: String
+    val gameRotationPermissionRequiredHint: String
 }
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

@@ -289,75 +289,153 @@ class NetworkAuditEngine(private val context: Context) {
         }.getOrDefault(countryCode)
     }
 
-    suspend fun measureTcpLatency(host: String, port: Int): Int = withContext(Dispatchers.IO) {
-        val start = System.currentTimeMillis()
+    @Suppress("DEPRECATION")
+    fun hasActiveInternetConnection(): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return false
+        val active = cm.activeNetwork
+        val activeCaps = active?.let { cm.getNetworkCapabilities(it) }
+        if (activeCaps != null && activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+            return true
+        }
+        return runCatching {
+            cm.allNetworks.any { net ->
+                val caps = cm.getNetworkCapabilities(net) ?: return@any false
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            }
+        }.getOrDefault(false)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun findUnderlyingPhysicalNetwork(): Network? {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return null
+        val active = cm.activeNetwork
+        val activeCaps = active?.let { cm.getNetworkCapabilities(it) }
+        if (active != null && activeCaps != null &&
+            activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        ) {
+            return active
+        }
+        return runCatching {
+            cm.allNetworks.firstOrNull { net ->
+                val caps = cm.getNetworkCapabilities(net) ?: return@firstOrNull false
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            }
+        }.getOrNull()
+    }
+
+    suspend fun measureTcpLatency(host: String, port: Int, timeoutMs: Int = 3000): Int = withContext(Dispatchers.IO) {
+        if (!hasActiveInternetConnection()) return@withContext -1
+        val startNs = System.nanoTime()
         val tcpOk = runCatching {
             Socket().use { socket ->
-                socket.connect(InetSocketAddress(host, port), 1800)
+                socket.soTimeout = timeoutMs
+                socket.connect(InetSocketAddress(host, port), timeoutMs)
             }
             true
         }.getOrDefault(false)
         if (tcpOk) {
-            return@withContext (System.currentTimeMillis() - start).toInt().coerceAtLeast(5)
+            return@withContext ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
         }
-        // WireGuard endpoints listen on UDP; probe host reachability if TCP port is closed
-        val icmpStart = System.currentTimeMillis()
+        // Fallback reachability probe (ICMP / TCP echo)
+        val icmpStartNs = System.nanoTime()
         val reachable = runCatching {
-            InetAddress.getByName(host).isReachable(1800)
+            InetAddress.getByName(host).isReachable(timeoutMs)
         }.getOrDefault(false)
-        if (reachable) (System.currentTimeMillis() - icmpStart).toInt().coerceAtLeast(5) else -1
+        if (reachable) ((System.nanoTime() - icmpStartNs) / 1_000_000L).toInt().coerceAtLeast(1) else -1
     }
 
-    suspend fun measureDirectTcpPing8888(): Int = withContext(Dispatchers.IO) {
-        val startNs = System.nanoTime()
-        val ok = runCatching {
-            Socket().use { socket ->
-                socket.connect(InetSocketAddress("8.8.8.8", 53), 2000)
+    /**
+     * Measures real network round-trip latency with a clear 3-second timeout.
+     * Returns -1 immediately when offline or unreachable so UI displays "-- ms".
+     */
+    suspend fun measureRealNetworkLatencyMs(timeoutMs: Int = 3000): Int = withContext(Dispatchers.IO) {
+        if (!hasActiveInternetConnection()) return@withContext -1
+        val physicalNet = findUnderlyingPhysicalNetwork()
+        val targets = listOf(
+            "1.1.1.1" to 443,
+            "8.8.8.8" to 443
+        )
+        for ((host, port) in targets) {
+            val startNs = System.nanoTime()
+            val ok = runCatching {
+                val socket = physicalNet?.socketFactory?.createSocket() ?: Socket()
+                socket.use { s ->
+                    s.soTimeout = timeoutMs
+                    s.connect(InetSocketAddress(host, port), timeoutMs)
+                }
+                true
+            }.getOrDefault(false)
+            if (ok) {
+                return@withContext ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
             }
-            true
+        }
+        // ICMP / InetAddress reachability fallback before returning -1
+        val icmpStartNs = System.nanoTime()
+        val reachable = runCatching {
+            InetAddress.getByName("1.1.1.1").isReachable(timeoutMs)
         }.getOrDefault(false)
-        if (ok) {
-            ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
+        if (reachable) {
+            ((System.nanoTime() - icmpStartNs) / 1_000_000L).toInt().coerceAtLeast(1)
         } else {
             -1
         }
     }
 
+    suspend fun measureDirectTcpPing8888(): Int = measureRealNetworkLatencyMs(timeoutMs = 3000)
+
     suspend fun pingDnsProvider(provider: DnsProvider): Int = withContext(Dispatchers.IO) {
-        val start = System.currentTimeMillis()
+        if (!hasActiveInternetConnection()) return@withContext -1
+        val startNs = System.nanoTime()
         val tcpHttps = runCatching {
             Socket().use { socket ->
-                socket.connect(InetSocketAddress(provider.ipAddress, 443), 1800)
+                socket.soTimeout = 3000
+                socket.connect(InetSocketAddress(provider.ipAddress, 443), 3000)
             }
             true
         }.getOrDefault(false)
         if (tcpHttps) {
-            return@withContext (System.currentTimeMillis() - start).toInt().coerceAtLeast(3)
+            return@withContext ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
         }
-        measureTcpLatency(provider.ipAddress, 53)
+        measureTcpLatency(provider.ipAddress, 53, timeoutMs = 3000)
     }
 
     suspend fun measureGamingLatencyAndDns(
         currentProvider: DnsProvider,
         preferVpnNetwork: Boolean = false
     ): GamingLatencyMeasurement = withContext(Dispatchers.IO) {
-        val vpnNet = if (preferVpnNetwork) findActiveVpnNetwork() else null
+        if (!hasActiveInternetConnection()) {
+            return@withContext GamingLatencyMeasurement(
+                pingMs = -1,
+                jitterMs = -1,
+                fastestProvider = currentProvider,
+                cloudflarePingMs = -1,
+                googlePingMs = -1,
+                pingReductionMs = 0
+            )
+        }
+        val vpnNet = if (preferVpnNetwork) findActiveVpnNetwork() else findUnderlyingPhysicalNetwork()
 
         suspend fun probeProviderSamples(provider: DnsProvider, count: Int = 3): List<Int> {
             val samples = mutableListOf<Int>()
             repeat(count) {
-                val start = System.currentTimeMillis()
+                val startNs = System.nanoTime()
                 val ok = runCatching {
                     val socket = vpnNet?.socketFactory?.createSocket() ?: Socket()
                     socket.use { s ->
-                        s.connect(InetSocketAddress(provider.ipAddress, 443), 1500)
+                        s.soTimeout = 3000
+                        s.connect(InetSocketAddress(provider.ipAddress, 443), 3000)
                     }
                     true
                 }.getOrDefault(false)
                 val ms = if (ok) {
-                    (System.currentTimeMillis() - start).toInt().coerceAtLeast(3)
+                    ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
                 } else {
-                    measureTcpLatency(provider.ipAddress, 53)
+                    measureTcpLatency(provider.ipAddress, 53, timeoutMs = 3000)
                 }
                 if (ms > 0) {
                     samples += ms

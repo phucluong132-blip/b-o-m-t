@@ -49,6 +49,9 @@ class GameBoosterSystemController(
     private var previousAccelerometerRotation: Int? = null
 
     @Volatile
+    private var previousUserRotation: Int? = null
+
+    @Volatile
     private var cachedBatteryLevel: Int = -1
 
     @Volatile
@@ -145,7 +148,7 @@ class GameBoosterSystemController(
         val usedMb = (totalMb - availMb).coerceAtLeast(0L)
         val totalGb = totalBytes.toFloat() / (1024f * 1024f * 1024f)
         val usedGb = usedBytes.toFloat() / (1024f * 1024f * 1024f)
-        val ramPct = ((usedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
+        val ramPct = kotlin.math.round((usedBytes * 100.0) / totalBytes).toInt().coerceIn(0, 100)
 
         if (!batteryReceiverRegistered || cachedBatteryLevel < 0 || cachedBatteryTempC <= 0f) {
             runCatching {
@@ -210,42 +213,65 @@ class GameBoosterSystemController(
     }
 
     fun applyRotationLock(lockLandscape: Boolean, activity: Activity?): Boolean {
-        var applied = false
-        if (activity != null) {
+        if (!hasWriteSettingsPermission()) {
+            return false
+        }
+        val sysWritten = runCatching {
+            if (lockLandscape) {
+                if (previousAccelerometerRotation == null) {
+                    previousAccelerometerRotation = Settings.System.getInt(
+                        appContext.contentResolver,
+                        Settings.System.ACCELEROMETER_ROTATION,
+                        1
+                    )
+                }
+                if (previousUserRotation == null) {
+                    previousUserRotation = Settings.System.getInt(
+                        appContext.contentResolver,
+                        Settings.System.USER_ROTATION,
+                        Surface.ROTATION_0
+                    )
+                }
+                val accOk = Settings.System.putInt(
+                    appContext.contentResolver,
+                    Settings.System.ACCELEROMETER_ROTATION,
+                    0
+                )
+                val rotOk = Settings.System.putInt(
+                    appContext.contentResolver,
+                    Settings.System.USER_ROTATION,
+                    Surface.ROTATION_90
+                )
+                accOk && rotOk
+            } else {
+                val prevAcc = previousAccelerometerRotation ?: 1
+                val prevUserRot = previousUserRotation ?: Surface.ROTATION_0
+                Settings.System.putInt(
+                    appContext.contentResolver,
+                    Settings.System.USER_ROTATION,
+                    prevUserRot
+                )
+                val accOk = Settings.System.putInt(
+                    appContext.contentResolver,
+                    Settings.System.ACCELEROMETER_ROTATION,
+                    prevAcc
+                )
+                previousAccelerometerRotation = null
+                previousUserRotation = null
+                accOk
+            }
+        }.getOrDefault(false)
+
+        if (sysWritten && activity != null) {
             runCatching {
                 activity.requestedOrientation = if (lockLandscape) {
                     ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 } else {
                     ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 }
-                applied = true
             }
         }
-        if (hasWriteSettingsPermission()) {
-            runCatching {
-                if (lockLandscape) {
-                    if (previousAccelerometerRotation == null) {
-                        previousAccelerometerRotation = Settings.System.getInt(
-                            appContext.contentResolver,
-                            Settings.System.ACCELEROMETER_ROTATION,
-                            1
-                        )
-                    }
-                    Settings.System.putInt(appContext.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0)
-                    Settings.System.putInt(
-                        appContext.contentResolver,
-                        Settings.System.USER_ROTATION,
-                        Surface.ROTATION_90
-                    )
-                } else {
-                    val prev = previousAccelerometerRotation ?: 1
-                    Settings.System.putInt(appContext.contentResolver, Settings.System.ACCELEROMETER_ROTATION, prev)
-                    previousAccelerometerRotation = null
-                }
-                applied = true
-            }
-        }
-        return applied
+        return sysWritten
     }
 
     fun performSystemBoost(
@@ -269,8 +295,10 @@ class GameBoosterSystemController(
         if (previousInterruptionFilter != null && hasDndPermission()) {
             setDndEnabled(false)
         }
-        if (previousAccelerometerRotation != null || activity != null) {
+        if ((previousAccelerometerRotation != null || previousUserRotation != null) && hasWriteSettingsPermission()) {
             applyRotationLock(false, activity)
+        } else if (activity != null) {
+            runCatching { activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
         }
     }
 

@@ -268,9 +268,9 @@ class GameNetworkVpnService : VpnService() {
                 ""
             }
             val body = if (isVi) {
-                "Đã chặn mạng nền (Game đi mạng gốc) • Hãy mở game từ màn hình chính$wifiSuffix"
+                "Game & Play Services đi mạng gốc • Đã chặn app nền tại 10.0.0.2$wifiSuffix"
             } else {
-                "Background traffic blocked (Game bypasses VPN) • Open game from Home screen$wifiSuffix"
+                "Game bypasses VPN directly • Background traffic blocked at 10.0.0.2$wifiSuffix"
             }
             val stopLabel = if (isVi) "Tắt tăng tốc" else "Stop Booster"
 
@@ -317,6 +317,8 @@ class GameNetworkVpnService : VpnService() {
         updateStateHolder(active = false, wifiLocked = false, blockedPackets = 0L)
         if (notifyBoosterStopped) {
             (application as? AegisApplication)?.onGameNetworkFirewallStoppedByUser()
+        } else {
+            (application as? AegisApplication)?.onGameNetworkFirewallStartFailed()
         }
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf()

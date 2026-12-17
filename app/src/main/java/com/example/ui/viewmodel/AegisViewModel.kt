@@ -193,11 +193,14 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     private val _systemTelemetry = MutableStateFlow(GameSystemTelemetry())
     val systemTelemetry: StateFlow<GameSystemTelemetry> = _systemTelemetry.asStateFlow()
 
-    private val _livePingMs = MutableStateFlow(-1)
+    private val _livePingMs = MutableStateFlow(Int.MIN_VALUE)
     val livePingMs: StateFlow<Int> = _livePingMs.asStateFlow()
 
     private val _lastBoostExecution = MutableStateFlow<GameBoostExecutionResult?>(null)
     val lastBoostExecution: StateFlow<GameBoostExecutionResult?> = _lastBoostExecution.asStateFlow()
+
+    private val _pendingLaunchGamePackage = MutableStateFlow<String?>(null)
+    val pendingLaunchGamePackage: StateFlow<String?> = _pendingLaunchGamePackage.asStateFlow()
 
     val allInstalledAppsForGameAdd: StateFlow<List<InstalledAppItem>> = _allApps
         .map { apps -> apps.sortedBy { it.appName.lowercase() } }
@@ -296,6 +299,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     private var isGameBoosterScreenVisible: Boolean = false
     private var telemetryLoopJob: Job? = null
     private var pingLoopJob: Job? = null
+    private var pingNetworkChangeJob: Job? = null
 
     private val isAnyRemoteTunnelRunning: Boolean
         get() = wgManager.isTunnelRunning || openVpnManager.isTunnelRunning || ikev2Manager.isTunnelRunning
@@ -347,9 +351,23 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             if (pingLoopJob?.isActive != true) {
                 pingLoopJob = viewModelScope.launch {
                     while (isActive) {
-                        val ms = runCatching { auditEngine.measureDirectTcpPing8888() }.getOrDefault(-1)
+                        val ms = runCatching { auditEngine.measureRealNetworkLatencyMs() }.getOrDefault(-1)
                         _livePingMs.value = ms
-                        delay(2000L)
+                        if (ms <= 0) {
+                            _gamingLatency.value = null
+                        }
+                        delay(2500L)
+                    }
+                }
+            }
+            if (pingNetworkChangeJob?.isActive != true) {
+                pingNetworkChangeJob = viewModelScope.launch {
+                    app.networkChangeSignal.collect {
+                        val ms = runCatching { auditEngine.measureRealNetworkLatencyMs() }.getOrDefault(-1)
+                        _livePingMs.value = ms
+                        if (ms <= 0) {
+                            _gamingLatency.value = null
+                        }
                     }
                 }
             }
@@ -358,6 +376,8 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             telemetryLoopJob = null
             pingLoopJob?.cancel()
             pingLoopJob = null
+            pingNetworkChangeJob?.cancel()
+            pingNetworkChangeJob = null
             gameBoosterSystemController.unregisterBatteryReceiver()
         }
     }
@@ -369,6 +389,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         telemetryLoopJob?.cancel()
         pingLoopJob?.cancel()
+        pingNetworkChangeJob?.cancel()
         gameBoosterSystemController.unregisterBatteryReceiver()
         super.onCleared()
     }
@@ -747,7 +768,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                     app.startGameNetworkFirewallLocked(appItem.packageName, appItem.appName)
                 }
             } else if (preferences.value.gameBoosterEnabled) {
-                activateGameNetworkBoost(appItem)
+                activateGameNetworkBoost(appItem, launchAfter = false)
             }
         }
     }
@@ -762,10 +783,11 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                     preferVpnNetwork = isAnyRemoteTunnelRunning
                 )
                 _gamingLatency.value = result
+                _livePingMs.value = result.pingMs
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Throwable) {
-                // Keep UI responsive offline
+                _livePingMs.value = -1
             } finally {
                 _isMeasuringGamingLatency.value = false
             }
@@ -774,15 +796,16 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     fun activateGameNetworkBoost(
         game: InstalledAppItem,
-        activity: Activity? = null
+        activity: Activity? = null,
+        launchAfter: Boolean = true
     ) {
         viewModelScope.launch {
             _isActivatingGameBooster.value = true
             try {
                 val latestPrefs = preferences.value
                 val boostExec = gameBoosterSystemController.performSystemBoost(
-                    enableDnd = latestPrefs.gameOptimizeDndEnabled,
-                    lockLandscape = latestPrefs.gameOptimizeRotationLockEnabled,
+                    enableDnd = latestPrefs.gameOptimizeDndEnabled && gameBoosterSystemController.hasDndPermission(),
+                    lockLandscape = latestPrefs.gameOptimizeRotationLockEnabled && gameBoosterSystemController.hasWriteSettingsPermission(),
                     activity = activity
                 )
                 _lastBoostExecution.value = boostExec
@@ -800,6 +823,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                         preferVpnNetwork = false
                     )
                     _gamingLatency.value = measurement
+                    _livePingMs.value = measurement.pingMs
 
                     val fastestDns = measurement.fastestProvider
                     repository.enableGameBooster(
@@ -823,6 +847,10 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                         gameName = game.appName
                     )
                 }
+                if (launchAfter) {
+                    delay(300L)
+                    _pendingLaunchGamePackage.value = game.packageName
+                }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
@@ -831,6 +859,16 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                 _isActivatingGameBooster.value = false
             }
         }
+    }
+
+    fun launchBoostedGame(packageName: String) {
+        if (packageName.isNotBlank()) {
+            _pendingLaunchGamePackage.value = packageName
+        }
+    }
+
+    fun consumePendingLaunchGame() {
+        _pendingLaunchGamePackage.value = null
     }
 
     fun deactivateGameBooster(activity: Activity? = null) {
@@ -884,10 +922,13 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setGameOptimizeDndEnabled(enabled: Boolean) {
         viewModelScope.launch {
-            runCatching { repository.setGameOptimizeDndEnabled(enabled) }
-            if (!enabled) {
-                gameBoosterSystemController.setDndEnabled(false)
+            if (enabled && !gameBoosterSystemController.hasDndPermission()) {
+                runCatching { repository.setGameOptimizeDndEnabled(false) }
+                refreshSystemTelemetry()
+                return@launch
             }
+            runCatching { repository.setGameOptimizeDndEnabled(enabled) }
+            gameBoosterSystemController.setDndEnabled(enabled)
             refreshSystemTelemetry()
         }
     }
@@ -900,8 +941,16 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setGameOptimizeRotationLockEnabled(enabled: Boolean, activity: Activity? = null) {
         viewModelScope.launch {
-            runCatching { repository.setGameOptimizeRotationLockEnabled(enabled) }
-            if (!enabled) {
+            if (enabled && !gameBoosterSystemController.hasWriteSettingsPermission()) {
+                runCatching { repository.setGameOptimizeRotationLockEnabled(false) }
+                refreshSystemTelemetry()
+                return@launch
+            }
+            if (enabled) {
+                val applied = gameBoosterSystemController.applyRotationLock(true, activity)
+                runCatching { repository.setGameOptimizeRotationLockEnabled(applied) }
+            } else {
+                runCatching { repository.setGameOptimizeRotationLockEnabled(false) }
                 gameBoosterSystemController.applyRotationLock(false, activity)
             }
             refreshSystemTelemetry()
@@ -910,10 +959,15 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setGameFloatingHudEnabled(enabled: Boolean) {
         viewModelScope.launch {
+            if (enabled && !gameBoosterSystemController.hasOverlayPermission()) {
+                runCatching { repository.setGameFloatingHudEnabled(false) }
+                refreshSystemTelemetry()
+                return@launch
+            }
             runCatching { repository.setGameFloatingHudEnabled(enabled) }
-            if (enabled && gameBoosterSystemController.hasOverlayPermission()) {
+            if (enabled) {
                 GameHudOverlayService.start(app)
-            } else if (!enabled) {
+            } else {
                 GameHudOverlayService.stop(app)
             }
             refreshSystemTelemetry()
@@ -925,11 +979,15 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             vpnControlMutex.withLock {
                 if (enabled) {
                     val pkg = selectedGame?.packageName
-                        ?: preferences.value.gameBoosterPackage
+                        ?: preferences.value.gameBoosterPackage.ifBlank {
+                            gamePickerApps.value.firstOrNull { it.isGame }?.packageName.orEmpty()
+                        }
                     val name = selectedGame?.appName
                         ?: preferences.value.gameBoosterAppName.ifBlank { pkg }
-                    app.startGameNetworkFirewallLocked(pkg, name)
-                    measureGamingPingAndJitter()
+                    val started = app.startGameNetworkFirewallLocked(pkg, name)
+                    if (started) {
+                        measureGamingPingAndJitter()
+                    }
                 } else {
                     app.stopGameNetworkFirewallLocked(restoreDesiredShieldIfNeeded = false)
                 }
