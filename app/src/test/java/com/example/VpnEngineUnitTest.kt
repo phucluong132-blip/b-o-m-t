@@ -471,4 +471,160 @@ class VpnEngineUnitTest {
         assertFalse(holder.state.value.isGameBoosterActive)
         assertEquals("", holder.state.value.boostedGamePackage)
     }
+
+    @Test
+    fun dnsPacketProcessor_stripsTrailingEdns0OptRecordOnNxDomain() {
+        val queryWithEdns0 = byteArrayOf(
+            0x43, 0x21, // Transaction ID
+            0x01, 0x00, // Standard query, RD=1
+            0x00, 0x01, // QDCOUNT=1
+            0x00, 0x00, // ANCOUNT=0
+            0x00, 0x00, // NSCOUNT=0
+            0x00, 0x01, // ARCOUNT=1 (EDNS0 OPT)
+            // QNAME: admicro.vn (7 + 1 + 2 + 1 + 1 = 12 bytes)
+            7, 'a'.code.toByte(), 'd'.code.toByte(), 'm'.code.toByte(), 'i'.code.toByte(),
+            'c'.code.toByte(), 'r'.code.toByte(), 'o'.code.toByte(),
+            2, 'v'.code.toByte(), 'n'.code.toByte(),
+            0x00,
+            0x00, 0x01, // QTYPE A
+            0x00, 0x01, // QCLASS IN
+            // EDNS0 OPT pseudo-record (11 bytes)
+            0x00, 0x00, 0x29, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+        )
+
+        val nx = DnsPacketProcessor.buildNxDomainDnsPayload(queryWithEdns0)
+        // Header (12) + QNAME "admicro.vn" (12) + QTYPE/QCLASS (4) = 28 bytes (OPT record stripped)
+        assertEquals(28, nx.size)
+        assertEquals(0x43.toByte(), nx[0])
+        assertEquals(0x21.toByte(), nx[1])
+        assertEquals(0x83.toByte(), nx[3]) // RA=1, RCODE=3 (NXDOMAIN)
+        assertEquals(0.toByte(), nx[10]) // ARCOUNT high = 0
+        assertEquals(0.toByte(), nx[11]) // ARCOUNT low = 0
+        assertEquals("admicro.vn", DnsPacketProcessor.extractQueryDomain(nx))
+    }
+
+    @Test
+    fun dnsPacketProcessor_parsesIpv6UdpDnsAndBuildsChecksummedResponse() {
+        val dnsQuery = byteArrayOf(
+            0x55, 0x66, // Transaction ID
+            0x01, 0x00, // RD=1
+            0x00, 0x01, // QDCOUNT=1
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            6, 'k'.code.toByte(), 'u'.code.toByte(), 'b'.code.toByte(), 'e'.code.toByte(), 't'.code.toByte(), '7'.code.toByte(),
+            3, 'c'.code.toByte(), 'o'.code.toByte(), 'm'.code.toByte(),
+            0x00,
+            0x00, 0x1C, // QTYPE AAAA
+            0x00, 0x01  // QCLASS IN
+        )
+        val srcIpv6 = byteArrayOf(
+            0xFD.toByte(), 0x00, 0x00, 0x88.toByte(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02
+        )
+        val dstIpv6 = byteArrayOf(
+            0xFD.toByte(), 0x00, 0x00, 0x88.toByte(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01
+        )
+        val udpLen = 8 + dnsQuery.size
+        val packet = ByteArray(40 + udpLen)
+        val buf = ByteBuffer.wrap(packet)
+        buf.put(0x60.toByte())
+        buf.put(0x00.toByte())
+        buf.putShort(0)
+        buf.putShort(udpLen.toShort())
+        buf.put(17.toByte()) // UDP
+        buf.put(64.toByte())
+        buf.put(srcIpv6)
+        buf.put(dstIpv6)
+        buf.putShort(44321.toShort())
+        buf.putShort(53.toShort())
+        buf.putShort(udpLen.toShort())
+        buf.putShort(0)
+        buf.put(dnsQuery)
+
+        val parsed = DnsPacketProcessor.parseDnsUdpPacket(packet, packet.size)
+        assertNotNull(parsed)
+        assertTrue(parsed!!.isIpv6)
+        assertEquals("kubet7.com", parsed.queryDomain)
+
+        val nx = DnsPacketProcessor.buildNxDomainDnsPayload(parsed.dnsPayload)
+        val replyPacket = DnsPacketProcessor.buildDnsUdpResponse(parsed, nx)
+        assertEquals(40 + 8 + nx.size, replyPacket.size)
+        assertEquals(6, (replyPacket[0].toInt() ushr 4) and 0x0F)
+        assertEquals(17, replyPacket[6].toInt() and 0xFF)
+        // Destination IP in response equals source IP of query (fd00:88::2)
+        assertEquals(0x02.toByte(), replyPacket[39])
+        // Source IP in response equals destination IP of query (fd00:88::1)
+        assertEquals(0x01.toByte(), replyPacket[23])
+        // IPv6 UDP checksum must never be 0
+        val checksum = ((replyPacket[46].toInt() and 0xFF) shl 8) or (replyPacket[47].toInt() and 0xFF)
+        assertTrue(checksum != 0)
+    }
+
+    @Test
+    fun domainFilterEngine_allFiveShieldCategoriesLiveToggleAndSubdomainMatching() {
+        val rules = com.example.data.local.DefaultSecuritySeed.defaultFilterRules()
+        for (cat in listOf(
+            RuleCategory.AD,
+            RuleCategory.TRACKER,
+            RuleCategory.MALWARE,
+            RuleCategory.SOCIAL_TRACKER,
+            RuleCategory.GAMBLING
+        )) {
+            assertTrue("Category $cat must have seeded domains", rules.any { it.category == cat.name })
+        }
+
+        val engine = DomainFilterEngine()
+        val testTargets = mapOf(
+            RuleCategory.AD to "sub.doubleclick.net",
+            RuleCategory.TRACKER to "events.app-measurement.com",
+            RuleCategory.MALWARE to "sub.malware-test.velovpn.local",
+            RuleCategory.SOCIAL_TRACKER to "trk.analytics.tiktok.com",
+            RuleCategory.GAMBLING to "m.bet365.com"
+        )
+
+        // All 5 OFF -> none blocked
+        engine.updateRules(
+            rules,
+            UserSecurityPreferences(
+                adBlockEnabled = false,
+                trackerBlockEnabled = false,
+                malwareBlockEnabled = false,
+                socialBlockEnabled = false,
+                gamblingBlockEnabled = false
+            )
+        )
+        testTargets.values.forEach { domain ->
+            assertFalse("$domain must not be blocked when all switches off", engine.evaluate(domain).isBlocked)
+        }
+
+        // Turn ON each switch independently -> blocks ONLY its category + subdomains
+        for ((activeCat, activeDomain) in testTargets) {
+            val prefs = UserSecurityPreferences(
+                adBlockEnabled = activeCat == RuleCategory.AD,
+                trackerBlockEnabled = activeCat == RuleCategory.TRACKER,
+                malwareBlockEnabled = activeCat == RuleCategory.MALWARE,
+                socialBlockEnabled = activeCat == RuleCategory.SOCIAL_TRACKER,
+                gamblingBlockEnabled = activeCat == RuleCategory.GAMBLING
+            )
+            engine.updateRules(rules, prefs)
+            val activeDecision = engine.evaluate(activeDomain)
+            assertTrue("Expected $activeDomain to be blocked for $activeCat", activeDecision.isBlocked)
+            assertEquals(activeCat, activeDecision.matchedCategory)
+            for ((otherCat, otherDomain) in testTargets) {
+                if (otherCat != activeCat) {
+                    assertFalse("Expected $otherDomain not blocked when only $activeCat is on", engine.evaluate(otherDomain).isBlocked)
+                }
+            }
+        }
+
+        // Social or Gambling alone activates filtering DNS on WireGuard/OpenVPN too
+        assertNotNull(
+            com.example.vpn.WireGuardTunnelManager.resolveAdBlockDns(
+                adBlockEnabled = false,
+                trackerBlockEnabled = false,
+                malwareBlockEnabled = false,
+                preferredDnsProvider = com.example.data.preferences.DnsProvider.ADGUARD,
+                socialBlockEnabled = true,
+                gamblingBlockEnabled = false
+            )
+        )
+    }
 }

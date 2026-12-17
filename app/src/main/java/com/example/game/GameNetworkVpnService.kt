@@ -143,6 +143,7 @@ class GameNetworkVpnService : VpnService() {
         vpnInterface = established
         isRunning = true
         currentGamePackage = gamePackage
+        configGeneration++
         acquireLowLatencyWifiLock()
         promoteForegroundNotification(gameLabel)
         updateStateHolder(active = true, wifiLocked = isWifiLocked, blockedPackets = 0L)
@@ -372,6 +373,10 @@ class GameNetworkVpnService : VpnService() {
 
         @Volatile
         var currentGamePackage: String = ""
+            private set
+
+        @Volatile
+        var configGeneration: Long = 0L
             private set
 
         fun start(

@@ -23,9 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
@@ -34,7 +32,6 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PublicOff
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tonality
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -49,7 +46,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -64,7 +60,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.BuildConfig
 import com.example.data.preferences.AppLanguage
 import com.example.data.preferences.AppThemeMode
 import com.example.data.preferences.DnsProvider
@@ -75,19 +70,15 @@ import com.example.ui.components.VeloGlassCard
 import com.example.ui.strings.LocalAppStrings
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.VeloTheme
-import com.example.update.AppReleaseInfo
-import com.example.update.AppUpdateStatus
 import com.example.vpn.AuditCheckItem
 import com.example.vpn.AuditSeverity
 import com.example.vpn.NetworkAuditReport
-import java.util.Locale
 
 @Composable
 fun SecurityAuditSettingsScreen(
     preferences: UserSecurityPreferences,
     auditReport: NetworkAuditReport?,
     isAuditing: Boolean,
-    appUpdateStatus: AppUpdateStatus,
     isIgnoringBatteryOptimizations: Boolean,
     onRunAudit: () -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
@@ -100,10 +91,6 @@ fun SecurityAuditSettingsScreen(
     onRequestIgnoreBatteryOptimization: () -> Unit,
     onOpenAlwaysOnVpnSettings: () -> Unit,
     onOpenAutoStartSettings: () -> Unit,
-    onCheckForUpdates: () -> Unit,
-    onDownloadAndInstallUpdate: (AppReleaseInfo) -> Unit,
-    onInstallDownloadedApk: (String) -> Unit,
-    onOpenRollbackPicker: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -263,6 +250,7 @@ fun SecurityAuditSettingsScreen(
                                         label = {
                                             Text(
                                                 text = label,
+                                                style = MaterialTheme.typography.labelSmall,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -321,6 +309,7 @@ fun SecurityAuditSettingsScreen(
                                         label = {
                                             Text(
                                                 text = label,
+                                                style = MaterialTheme.typography.labelSmall,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -464,6 +453,7 @@ fun SecurityAuditSettingsScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
                                     .clickable { onToggleKillSwitchAlert(!preferences.killSwitchAlertEnabled) },
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -496,6 +486,7 @@ fun SecurityAuditSettingsScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
                                     .clickable { onToggleIpv6Protection(!preferences.ipv6LeakProtection) },
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -537,17 +528,6 @@ fun SecurityAuditSettingsScreen(
                         onRequestIgnoreBatteryOptimization = onRequestIgnoreBatteryOptimization,
                         onOpenAlwaysOnVpnSettings = onOpenAlwaysOnVpnSettings,
                         onOpenAutoStartSettings = onOpenAutoStartSettings
-                    )
-                }
-
-                // In-App Official Self-Updater (hidden repository slug)
-                item {
-                    AppUpdateSectionCard(
-                        updateStatus = appUpdateStatus,
-                        onCheckForUpdates = onCheckForUpdates,
-                        onUpdateNow = onDownloadAndInstallUpdate,
-                        onInstallNow = onInstallDownloadedApk,
-                        onOpenRollbackPicker = onOpenRollbackPicker
                     )
                 }
 
@@ -780,353 +760,6 @@ private fun BatteryOptimizationCard(
                     text = strings.hyperOsRecentsLockTip,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun AppUpdateSectionCard(
-    updateStatus: AppUpdateStatus,
-    onCheckForUpdates: () -> Unit,
-    onUpdateNow: (AppReleaseInfo) -> Unit,
-    onInstallNow: (String) -> Unit,
-    onOpenRollbackPicker: () -> Unit
-) {
-    val strings = LocalAppStrings.current
-    val veloColors = VeloTheme.colors
-    val isChecking = updateStatus is AppUpdateStatus.Checking
-    val isDownloading = updateStatus is AppUpdateStatus.Downloading
-
-    VeloGlassCard(
-        borderColor = if (updateStatus is AppUpdateStatus.UpdateAvailable || updateStatus is AppUpdateStatus.ReadyToInstall) {
-            veloColors.emerald.copy(alpha = 0.55f)
-        } else {
-            veloColors.glassBorder
-        },
-        modifier = Modifier.testTag("app_update_card")
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.SystemUpdate,
-                        contentDescription = strings.appUpdateTitle,
-                        tint = veloColors.cyan
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column {
-                        Text(
-                            text = strings.appUpdateTitle,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "${strings.appUpdateCurrentVersionLabel}: v${BuildConfig.VERSION_NAME}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = veloColors.cyanDim
-                ) {
-                    Text(
-                        text = "v${BuildConfig.VERSION_NAME}",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = veloColors.cyan,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .testTag("official_update_channel_badge"),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.VerifiedUser,
-                    contentDescription = strings.appUpdateOfficialBadge,
-                    tint = veloColors.emerald,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = strings.appUpdateOfficialChannelDesc,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = veloColors.emeraldDim
-                ) {
-                    Text(
-                        text = strings.appUpdateOfficialBadge,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = veloColors.emerald,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            when (updateStatus) {
-                AppUpdateStatus.Idle -> Unit
-                AppUpdateStatus.Checking -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = veloColors.cyan
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = strings.appUpdateCheckingProgress,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                is AppUpdateStatus.UpToDate -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(veloColors.emeraldDim)
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.CheckCircle,
-                            contentDescription = null,
-                            tint = veloColors.emerald,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "${strings.appUpdateUpToDate} (v${updateStatus.currentVersion})",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = veloColors.emerald
-                        )
-                    }
-                }
-                is AppUpdateStatus.UpdateAvailable -> {
-                    val release = updateStatus.release
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(veloColors.emeraldDim)
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "${strings.appUpdateAvailableTitle}: ${release.tagName}",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = veloColors.emerald,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (release.apkSizeBytes > 0L) {
-                                Text(
-                                    text = String.format(
-                                        Locale.US,
-                                        "%.1f MB",
-                                        release.apkSizeBytes / (1024.0 * 1024.0)
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        if (release.releaseNotes.isNotBlank()) {
-                            Text(
-                                text = release.releaseNotes,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 4,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Button(
-                            onClick = { onUpdateNow(release) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = veloColors.emerald,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("update_now_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.CloudDownload,
-                                contentDescription = strings.appUpdateNowButton,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(strings.appUpdateNowButton)
-                        }
-                    }
-                }
-                is AppUpdateStatus.Downloading -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = String.format(
-                                Locale.getDefault(),
-                                strings.appUpdateDownloadingFormat,
-                                updateStatus.progressPercent
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = veloColors.cyan
-                        )
-                        LinearProgressIndicator(
-                            progress = { (updateStatus.progressPercent / 100f).coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth(),
-                            color = veloColors.cyan
-                        )
-                    }
-                }
-                is AppUpdateStatus.ReadyToInstall -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(veloColors.emeraldDim)
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "${strings.appUpdateReadyToInstall}: ${updateStatus.release.apkName}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = veloColors.emerald
-                        )
-                        Button(
-                            onClick = { onInstallNow(updateStatus.apkFilePath) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = veloColors.emerald,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("install_apk_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.SystemUpdate,
-                                contentDescription = strings.appUpdateInstallNowButton,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(strings.appUpdateInstallNowButton)
-                        }
-                    }
-                }
-                is AppUpdateStatus.Error -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(veloColors.amberDim)
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.WarningAmber,
-                            contentDescription = null,
-                            tint = veloColors.amber,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = updateStatus.message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = veloColors.amber
-                        )
-                    }
-                }
-            }
-
-            OutlinedButton(
-                onClick = onCheckForUpdates,
-                enabled = !isChecking && !isDownloading,
-                border = BorderStroke(1.dp, veloColors.glassBorder),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("check_update_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Refresh,
-                    contentDescription = strings.appUpdateCheckButton,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(strings.appUpdateCheckButton)
-            }
-
-            OutlinedButton(
-                onClick = onOpenRollbackPicker,
-                enabled = !isChecking && !isDownloading,
-                border = BorderStroke(1.dp, veloColors.amber.copy(alpha = 0.5f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("rollback_version_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.History,
-                    contentDescription = strings.rollbackOpenButton,
-                    tint = veloColors.amber,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = strings.rollbackOpenButton,
-                    color = veloColors.amber,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

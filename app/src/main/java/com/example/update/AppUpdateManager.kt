@@ -359,8 +359,8 @@ class AppUpdateManager(private val context: Context) {
             }
         }
 
-        if (candidateTag != null) {
-            val tag = candidateTag!!
+        val tag = candidateTag
+        if (tag != null) {
             val resolved = resolveWebReleaseForTag(
                 repoSlug = repoSlug,
                 tagName = tag,

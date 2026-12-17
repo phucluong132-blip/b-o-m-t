@@ -9,18 +9,24 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
+import android.text.TextUtils
 import android.util.Log
 import android.util.TypedValue
 import android.view.Choreographer
+import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.TouchDelegate
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
@@ -28,7 +34,6 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.AegisApplication
@@ -51,11 +56,13 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Compact, high-contrast floating Game HUD overlay displayed via WindowManager (TYPE_APPLICATION_OVERLAY).
+ * Ultra-compact horizontal pill floating Game HUD overlay via WindowManager (TYPE_APPLICATION_OVERLAY).
  *
  * Anti-Cheat safe: uses only standard Android WindowManager overlay views without AccessibilityService,
- * process injection, or game touch hooking. Supports collapsing to a small edge-snapped floating dot
- * with smooth drag-and-drop and auto-snap to screen edges.
+ * process injection, or game touch hooking.
+ * - Collapsed mode: small circular edge-snapped floating dot.
+ * - Expanded mode: slim single-line horizontal pill showing 5 live metrics (FPS, Temp, RAM, Ping, Battery %)
+ *   plus a one-tap collapse button back into the edge-snapped dot.
  */
 class GameHudOverlayService : Service() {
 
@@ -71,15 +78,16 @@ class GameHudOverlayService : Service() {
     private var dotIcon: ImageView? = null
     private var dotStatusIndicator: View? = null
 
-    private var expandedCard: LinearLayout? = null
-    private var headerDragArea: LinearLayout? = null
-    private var titleNetBadge: TextView? = null
-    private var fpsPingMetricsText: TextView? = null
-    private var ramBatteryText: TextView? = null
-    private var dndButton: TextView? = null
-    private var ramButton: TextView? = null
-    private var netButton: TextView? = null
-    private var stopBoostButton: TextView? = null
+    private var expandedPillContainer: LinearLayout? = null
+    private var pillBackground: GradientDrawable? = null
+    private var metricsStrip: LinearLayout? = null
+    private var fpsValueText: TextView? = null
+    private var tempValueText: TextView? = null
+    private var ramValueText: TextView? = null
+    private var pingValueText: TextView? = null
+    private var batteryValueText: TextView? = null
+    private var collapsePillButton: TextView? = null
+
     private var layoutParams: WindowManager.LayoutParams? = null
     private var snapAnimator: ValueAnimator? = null
     private var isExpanded = false
@@ -143,17 +151,24 @@ class GameHudOverlayService : Service() {
         return START_STICKY
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        rootContainer?.post {
+            if (isExpanded) {
+                clampWindowInsideScreen()
+            } else {
+                clampWindowInsideScreen()
+                snapToNearestEdge(animate = false)
+            }
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun resolveDisplayMaxRefreshHz(): Int {
         val rate = runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                (getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
-                    ?.currentWindowMetrics
-                    ?.let { display?.refreshRate }
-                    ?: windowManager?.defaultDisplay?.refreshRate
-            } else {
-                windowManager?.defaultDisplay?.refreshRate
-            }
+            val dm = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+            dm?.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate
+                ?: windowManager?.defaultDisplay?.refreshRate
         }.getOrNull() ?: 60f
         return rate.roundToInt().coerceIn(60, 240)
     }
@@ -189,8 +204,8 @@ class GameHudOverlayService : Service() {
                 .setSmallIcon(R.drawable.ic_shield_notification)
                 .setContentTitle(if (isVi) "Velo Game HUD đang bật" else "Velo Game HUD Active")
                 .setContentText(
-                    if (isVi) "Chạm chấm tròn nổi ở cạnh màn hình để mở rộng bảng thông số"
-                    else "Tap the floating edge dot to expand telemetry & quick controls"
+                    if (isVi) "Chạm chấm tròn nổi để mở thanh thông số FPS • °C • RAM • Ping • Pin"
+                    else "Tap floating dot to open FPS • Temp • RAM • Ping • Battery pill"
                 )
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -235,24 +250,25 @@ class GameHudOverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dp(4)
-            y = dp(180)
+            x = dp(6)
+            y = dp(120)
         }
         layoutParams = params
 
         val container = FrameLayout(this)
 
-        // 1. Collapsed Circular Floating Dot (docked cleanly on screen edge)
+        // 1. Collapsed Circular Floating Dot (docked smoothly to screen edge)
         val dotSize = dp(44)
         val dotBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(Color.parseColor("#EB09101D"))
+            setColor(Color.parseColor("#EB080E1A"))
             setStroke(dp(1.5f), Color.parseColor("#CC38BDF8"))
         }
         val dotView = FrameLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(dotSize, dotSize)
             background = dotBg
             elevation = dp(6).toFloat()
+            contentDescription = "Expand Game HUD"
         }
         val dotCenterIcon = ImageView(this).apply {
             setImageResource(R.drawable.ic_shield_notification)
@@ -263,7 +279,7 @@ class GameHudOverlayService : Service() {
         val statusDotBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(Color.parseColor("#94A3B8"))
-            setStroke(dp(1), Color.parseColor("#09101D"))
+            setStroke(dp(1), Color.parseColor("#080E1A"))
         }
         val statusDot = View(this).apply {
             val s = dp(9)
@@ -276,202 +292,103 @@ class GameHudOverlayService : Service() {
         dotView.addView(dotCenterIcon)
         dotView.addView(statusDot)
 
-        // 2. Expanded High-Contrast Compact HUD Card
-        val cardBg = GradientDrawable().apply {
+        // 2. Expanded Ultra-Compact Horizontal Pill Bar (FPS • Temp • RAM • Ping • Battery % + Collapse)
+        val pillBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(14).toFloat()
-            setColor(Color.parseColor("#EB09101D"))
-            setStroke(dp(1.2f), Color.parseColor("#AA38BDF8"))
+            cornerRadius = dp(999).toFloat()
+            setColor(Color.parseColor("#E8070C17"))
+            setStroke(dp(1.2f), Color.parseColor("#9938BDF8"))
         }
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = cardBg
-            setPadding(dp(11), dp(9), dp(11), dp(10))
+        val pill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = pillBg
             elevation = dp(8).toFloat()
+            setPadding(dp(8), dp(4), dp(5), dp(4))
             visibility = View.GONE
         }
 
-        val app = application as? AegisApplication
-        val isVi = app?.currentLanguageSnapshot() == AppLanguage.VI
-
-        // Header Row (Draggable + Minimize-to-dot + Close)
-        val headerRow = LinearLayout(this).apply {
+        val strip = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(6))
         }
-        val titleText = TextView(this).apply {
-            text = "VELO HUD"
-            setTextColor(Color.parseColor("#38BDF8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+
+        val fpsText = createMetricTextView("-- FPS", "#34D399")
+        val tempText = createMetricTextView("--°C", "#38BDF8")
+        val ramText = createMetricTextView("RAM --%", "#A78BFA")
+        val pingText = createMetricTextView("--ms", "#34D399")
+        val batteryText = createMetricTextView("--%", "#34D399")
+
+        strip.addView(fpsText)
+        strip.addView(createMetricDivider())
+        strip.addView(tempText)
+        strip.addView(createMetricDivider())
+        strip.addView(ramText)
+        strip.addView(createMetricDivider())
+        strip.addView(pingText)
+        strip.addView(createMetricDivider())
+        strip.addView(batteryText)
+
+        val collapseBg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#24324A"))
+            setStroke(dp(1), Color.parseColor("#64748B"))
+        }
+        val btnCollapse = TextView(this).apply {
+            text = "●"
+            setTextColor(Color.parseColor("#E2E8F0"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
             typeface = Typeface.DEFAULT_BOLD
-            letterSpacing = 0.06f
-        }
-        val netStatusBadge = TextView(this).apply {
-            text = if (isVi) " • Đang đo" else " • Live"
-            setTextColor(Color.parseColor("#94A3B8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-            typeface = Typeface.DEFAULT_BOLD
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val btnMinimize = createHeaderIconButton("─", "#E2E8F0", "#223047", "#64748B") {
-            setExpanded(false)
-            container.post { snapToNearestEdge(animate = true) }
-        }
-        val btnClose = createHeaderIconButton("✕", "#FCA5A5", "#2B1924", "#EF4444") {
-            stopHudAndSelf()
-        }
-        headerRow.addView(titleText)
-        headerRow.addView(netStatusBadge)
-        headerRow.addView(btnMinimize, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            marginEnd = dp(5)
-        })
-        headerRow.addView(btnClose)
-
-        // High-contrast Telemetry Panel inside Card
-        val metricsBoxBg = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(10).toFloat()
-            setColor(Color.parseColor("#CC111C2F"))
-            setStroke(dp(1), Color.parseColor("#334155"))
-        }
-        val metricsBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = metricsBoxBg
-            setPadding(dp(10), dp(7), dp(10), dp(7))
-        }
-        val metricsView = TextView(this).apply {
-            text = if (isVi) "-- FPS (Ước tính)  •  Ping -- ms" else "-- FPS (Est)  •  Ping -- ms"
-            setTextColor(Color.parseColor("#FFFFFF"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-        }
-        val sysView = TextView(this).apply {
-            text = if (isVi) "RAM --% (-- GB trống)  •  --°C" else "RAM --% (-- GB free)  •  --°C"
-            setTextColor(Color.parseColor("#CBD5E1"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-            typeface = Typeface.MONOSPACE
-            setPadding(0, dp(3), 0, 0)
-        }
-        metricsBox.addView(metricsView)
-        metricsBox.addView(sysView)
-
-        // Compact Quick Actions Row
-        val actionsRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(7), 0, 0)
-        }
-
-        val btnNet = createActionChip(if (isVi) "Mạng: TẮT" else "Net: OFF", "#38BDF8") {
-            val aegisApp = app ?: return@createActionChip
-            aegisApp.toggleGameNetworkFirewallFromHud(
-                onToggled = { active ->
-                    updateHudLabels()
-                    Toast.makeText(
-                        this,
-                        if (active) {
-                            if (isVi) "Đã bật Tăng tốc mạng & Khóa Wi-Fi" else "Network Booster & Wi-Fi Lock ON"
-                        } else {
-                            if (isVi) "Đã tắt Tăng tốc mạng — khôi phục app nền" else "Network Booster OFF — apps restored"
-                        },
-                        Toast.LENGTH_SHORT
-                    ).show()
-                },
-                onNeedsVpnConsent = {
-                    Toast.makeText(
-                        this,
-                        if (isVi) "Cần cấp quyền VPN lần đầu trong Game Booster" else "Grant VPN permission in Game Booster first",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    runCatching {
-                        startActivity(
-                            Intent(this, MainActivity::class.java).apply {
-                                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                            }
-                        )
-                    }
-                }
-            )
-        }
-        val btnDnd = createActionChip("DND", "#C084FC") {
-            val ctrl = app?.gameBoosterSystemController ?: return@createActionChip
-            if (!ctrl.hasDndPermission()) {
-                Toast.makeText(
-                    this,
-                    if (isVi) "Hãy cấp quyền Không làm phiền cho Velo VPN" else "Grant Do Not Disturb permission for Velo VPN",
-                    Toast.LENGTH_SHORT
-                ).show()
-                runCatching {
-                    startActivity(
-                        GameBoosterSystemController.buildDndPermissionIntent().apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                    )
-                }
-            } else {
-                val active = ctrl.toggleDndQuick()
-                updateHudLabels()
-                Toast.makeText(
-                    this,
-                    if (active) {
-                        if (isVi) "Đã bật Không làm phiền" else "Do Not Disturb ON"
-                    } else {
-                        if (isVi) "Đã tắt Không làm phiền" else "Do Not Disturb OFF"
-                    },
-                    Toast.LENGTH_SHORT
-                ).show()
+            gravity = Gravity.CENTER
+            background = collapseBg
+            contentDescription = "Collapse Game HUD"
+            setOnClickListener {
+                setExpanded(false)
+                container.post { snapToNearestEdge(animate = true) }
             }
         }
-        val btnRam = createActionChip(if (isVi) "Dọn RAM" else "RAM", "#34D399") {
-            val ctrl = app?.gameBoosterSystemController ?: return@createActionChip
-            val freed = ctrl.cleanRam()
-            updateHudLabels()
-            Toast.makeText(
-                this,
-                if (isVi) "Đã giải phóng ${freed} MB RAM" else "Freed ${freed} MB RAM",
-                Toast.LENGTH_SHORT
-            ).show()
-        }
-        val btnStopBoost = createActionChip(if (isVi) "Tắt" else "Stop", "#F87171") {
-            app?.stopGameBoosterAsync()
-            stopHudAndSelf()
-        }
-
-        val chipMargin = dp(4)
-        actionsRow.addView(btnNet, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            marginEnd = chipMargin
-        })
-        actionsRow.addView(btnDnd, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            marginEnd = chipMargin
-        })
-        actionsRow.addView(btnRam, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            marginEnd = chipMargin
-        })
-        actionsRow.addView(btnStopBoost)
-
-        card.addView(headerRow)
-        card.addView(metricsBox)
-        card.addView(actionsRow)
-
-        container.addView(dotView)
-        container.addView(card)
-
-        // Smooth drag & edge snap on the circular dot
-        attachDragTouchListener(
-            target = dotView,
-            onTap = {
-                setExpanded(true)
-            },
-            onDragEnd = {
-                snapToNearestEdge(animate = true)
+        val collapseSize = dp(24)
+        pill.addView(
+            strip,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+        pill.addView(
+            btnCollapse,
+            LinearLayout.LayoutParams(collapseSize, collapseSize).apply {
+                marginStart = dp(5)
             }
         )
 
-        // Also allow smooth dragging from the expanded card header
+        // Expand TouchDelegate around collapse button so touch target reaches ~48dp without bloating the slim pill
+        pill.post {
+            val hitRect = Rect()
+            btnCollapse.getHitRect(hitRect)
+            val pad = dp(12)
+            hitRect.top -= pad
+            hitRect.bottom += pad
+            hitRect.left -= dp(6)
+            hitRect.right += pad
+            pill.touchDelegate = TouchDelegate(hitRect, btnCollapse)
+        }
+
+        container.addView(dotView)
+        container.addView(pill)
+
+        // Smooth drag & tap on circular edge dot
         attachDragTouchListener(
-            target = headerRow,
+            target = dotView,
+            onTap = { setExpanded(true) },
+            onDragEnd = { snapToNearestEdge(animate = true) }
+        )
+
+        // Smooth drag anywhere along the horizontal pill metrics strip
+        attachDragTouchListener(
+            target = strip,
             onTap = {},
-            onDragEnd = {}
+            onDragEnd = { clampWindowInsideScreen() }
         )
 
         rootContainer = container
@@ -479,24 +396,46 @@ class GameHudOverlayService : Service() {
         dotBackground = dotBg
         dotIcon = dotCenterIcon
         dotStatusIndicator = statusDot
-        expandedCard = card
-        headerDragArea = headerRow
-        titleNetBadge = netStatusBadge
-        fpsPingMetricsText = metricsView
-        ramBatteryText = sysView
-        dndButton = btnDnd
-        ramButton = btnRam
-        netButton = btnNet
-        stopBoostButton = btnStopBoost
+        expandedPillContainer = pill
+        pillBackground = pillBg
+        metricsStrip = strip
+        fpsValueText = fpsText
+        tempValueText = tempText
+        ramValueText = ramText
+        pingValueText = pingText
+        batteryValueText = batteryText
+        collapsePillButton = btnCollapse
 
         runCatching {
             wm.addView(container, params)
-            // Start cleanly in collapsed edge-dot mode snapped to edge
             setExpanded(false)
             container.post { snapToNearestEdge(animate = false) }
         }.onFailure { err ->
             Log.w(TAG, "Unable to attach Game HUD overlay", err)
             stopHudAndSelf()
+        }
+    }
+
+    private fun createMetricTextView(initialText: String, colorHex: String): TextView {
+        return TextView(this).apply {
+            text = initialText
+            setTextColor(Color.parseColor(colorHex))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            maxLines = 1
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            includeFontPadding = false
+        }
+    }
+
+    private fun createMetricDivider(): View {
+        return View(this).apply {
+            setBackgroundColor(Color.parseColor("#4D64748B"))
+            layoutParams = LinearLayout.LayoutParams(dp(1), dp(10)).apply {
+                marginStart = dp(4)
+                marginEnd = dp(4)
+            }
         }
     }
 
@@ -520,8 +459,8 @@ class GameHudOverlayService : Service() {
             val viewWidth = container.width.takeIf { it > 0 } ?: dp(44)
             val viewHeight = container.height.takeIf { it > 0 } ?: dp(44)
             val maxX = (dm.widthPixels - viewWidth).coerceAtLeast(0)
-            val minY = dp(24)
-            val maxY = (dm.heightPixels - viewHeight - dp(24)).coerceAtLeast(minY)
+            val minY = dp(20)
+            val maxY = (dm.heightPixels - viewHeight - dp(20)).coerceAtLeast(minY)
 
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -605,9 +544,9 @@ class GameHudOverlayService : Service() {
         val w = container.width.takeIf { it > 0 } ?: return
         val h = container.height.takeIf { it > 0 } ?: return
         val maxX = (dm.widthPixels - w - dp(4)).coerceAtLeast(0)
-        val minY = dp(24)
-        val maxY = (dm.heightPixels - h - dp(24)).coerceAtLeast(minY)
-        val clampedX = params.x.coerceIn(0, maxX)
+        val minY = dp(20)
+        val maxY = (dm.heightPixels - h - dp(20)).coerceAtLeast(minY)
+        val clampedX = params.x.coerceIn(dp(4).coerceAtMost(maxX), maxX)
         val clampedY = params.y.coerceIn(minY, maxY)
         if (clampedX != params.x || clampedY != params.y) {
             params.x = clampedX
@@ -616,56 +555,11 @@ class GameHudOverlayService : Service() {
         }
     }
 
-    private fun createHeaderIconButton(
-        label: String,
-        textColorHex: String,
-        bgColorHex: String,
-        strokeColorHex: String,
-        onClick: () -> Unit
-    ): TextView {
-        val bg = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(8).toFloat()
-            setColor(Color.parseColor(bgColorHex))
-            setStroke(dp(1), Color.parseColor(strokeColorHex))
-        }
-        return TextView(this).apply {
-            text = label
-            setTextColor(Color.parseColor(textColorHex))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            background = bg
-            minWidth = dp(28)
-            minHeight = dp(26)
-            setPadding(dp(8), dp(3), dp(8), dp(3))
-            setOnClickListener { onClick() }
-        }
-    }
-
-    private fun createActionChip(label: String, colorHex: String, onClick: () -> Unit): TextView {
-        val bg = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(9).toFloat()
-            setColor(Color.parseColor("#172338"))
-            setStroke(dp(1), Color.parseColor(colorHex))
-        }
-        return TextView(this).apply {
-            text = label
-            setTextColor(Color.parseColor(colorHex))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = Typeface.DEFAULT_BOLD
-            background = bg
-            setPadding(dp(9), dp(6), dp(9), dp(6))
-            setOnClickListener { onClick() }
-        }
-    }
-
     private fun setExpanded(expand: Boolean) {
         isExpanded = expand
         snapAnimator?.cancel()
         minimizedDotContainer?.visibility = if (expand) View.GONE else View.VISIBLE
-        expandedCard?.visibility = if (expand) View.VISIBLE else View.GONE
+        expandedPillContainer?.visibility = if (expand) View.VISIBLE else View.GONE
         updateHudLabels()
         if (expand) {
             rootContainer?.post { clampWindowInsideScreen() }
@@ -701,11 +595,16 @@ class GameHudOverlayService : Service() {
             var tick = 0
             while (isActive && isRunning) {
                 if (tick % 3 == 0 && app != null) {
-                    launch(Dispatchers.IO) {
-                        val ms = runCatching {
-                            app.networkAuditEngine.measureRealNetworkLatencyMs()
-                        }.getOrDefault(-1)
+                    launch {
+                        val ms = withContext(Dispatchers.IO) {
+                            runCatching {
+                                app.networkAuditEngine.measureRealNetworkLatencyMs()
+                            }.getOrDefault(-1)
+                        }
                         currentPingMs = ms
+                        if (isRunning) {
+                            updateHudLabels()
+                        }
                     }
                 }
                 updateHudLabels()
@@ -718,79 +617,83 @@ class GameHudOverlayService : Service() {
     private fun updateHudLabels() {
         val app = application as? AegisApplication ?: return
         val telemetry = app.gameBoosterSystemController.readSystemTelemetry()
-        val isVi = app.currentLanguageSnapshot() == AppLanguage.VI
         val netActive = GameNetworkVpnService.isRunning || app.vpnStateHolder.state.value.isGameNetworkFirewallActive
 
         // Update Floating Dot accent & live status dot color
-        val dotStrokeColor = when {
-            netActive -> "#CC34D399"
-            else -> "#CC38BDF8"
-        }
+        val strokeColorHex = if (netActive) "#CC34D399" else "#CC38BDF8"
         val dotIconColor = if (netActive) "#34D399" else "#38BDF8"
-        dotBackground?.setStroke(dp(1.5f), Color.parseColor(dotStrokeColor))
+        dotBackground?.setStroke(dp(1.5f), Color.parseColor(strokeColorHex))
         dotIcon?.setColorFilter(Color.parseColor(dotIconColor))
 
-        val indicatorColor = when {
-            currentPingMs <= 0 -> "#EF4444"
+        val pingColorHex = when {
+            currentPingMs <= 0 -> "#FF4D6D"
             currentPingMs < 80 -> "#34D399"
             currentPingMs < 150 -> "#FBBF24"
-            else -> "#EF4444"
+            else -> "#FF4D6D"
         }
-        (dotStatusIndicator?.background as? GradientDrawable)?.setColor(Color.parseColor(indicatorColor))
+        (dotStatusIndicator?.background as? GradientDrawable)?.setColor(Color.parseColor(pingColorHex))
 
         if (!isExpanded) return
 
-        val fpsStr = if (currentFps > 0) {
-            if (isVi) "~$currentFps FPS (Ước tính)" else "~$currentFps FPS (Est)"
-        } else {
-            "-- FPS"
+        pillBackground?.setStroke(
+            dp(1.2f),
+            Color.parseColor(if (netActive) "#B334D399" else "#9938BDF8")
+        )
+
+        // 1. FPS
+        val fpsColor = when {
+            currentFps <= 0 -> "#CBD5E1"
+            currentFps >= 50 -> "#34D399"
+            currentFps >= 30 -> "#FBBF24"
+            else -> "#FF4D6D"
         }
-        val pingStr = if (currentPingMs > 0) "${currentPingMs} ms" else "-- ms"
-        val tempStr = if (telemetry.batteryTempCelsius > 0f) {
-            String.format(Locale.US, "%.1f°C", telemetry.batteryTempCelsius)
+        fpsValueText?.text = if (currentFps > 0) "${currentFps} FPS" else "-- FPS"
+        fpsValueText?.setTextColor(Color.parseColor(fpsColor))
+
+        // 2. Temperature (°C)
+        val tempC = telemetry.batteryTempCelsius
+        val tempColor = when {
+            tempC <= 0f -> "#CBD5E1"
+            tempC < 38f -> "#22D3EE"
+            tempC < 42.5f -> "#FBBF24"
+            else -> "#FF4D6D"
+        }
+        tempValueText?.text = if (tempC > 0f) {
+            String.format(Locale.US, "%.1f°C", tempC)
         } else {
             "--°C"
         }
-        val availGb = telemetry.ramAvailMb / 1024f
-        val freeRamLabel = if (availGb >= 1f) {
-            if (isVi) String.format(Locale.US, "%.1f GB trống", availGb)
-            else String.format(Locale.US, "%.1f GB free", availGb)
-        } else {
-            if (isVi) "${telemetry.ramAvailMb} MB trống" else "${telemetry.ramAvailMb} MB free"
-        }
+        tempValueText?.setTextColor(Color.parseColor(tempColor))
 
-        titleNetBadge?.text = if (netActive) {
-            if (isVi) " • Tường lửa BẬT" else " • Net Boost ON"
-        } else {
-            if (isVi) " • Chế độ xem" else " • Monitor"
+        // 3. RAM (%)
+        val ramPct = telemetry.ramUsagePercent
+        val ramColor = when {
+            ramPct < 75 -> "#A78BFA"
+            ramPct < 88 -> "#FBBF24"
+            else -> "#FF4D6D"
         }
-        titleNetBadge?.setTextColor(Color.parseColor(if (netActive) "#34D399" else "#94A3B8"))
+        ramValueText?.text = "RAM ${ramPct}%"
+        ramValueText?.setTextColor(Color.parseColor(ramColor))
 
-        fpsPingMetricsText?.text = "$fpsStr  •  Ping $pingStr"
-        ramBatteryText?.text = "RAM ${telemetry.ramUsagePercent}% ($freeRamLabel)  •  $tempStr"
+        // 4. Ping (ms)
+        pingValueText?.text = if (currentPingMs > 0) "${currentPingMs}ms" else "--ms"
+        pingValueText?.setTextColor(Color.parseColor(pingColorHex))
 
-        dndButton?.let { btn ->
-            val dndOn = telemetry.isDndActive
-            btn.text = if (dndOn) {
-                if (isVi) "DND: BẬT" else "DND: ON"
-            } else {
-                if (isVi) "DND: TẮT" else "DND: OFF"
-            }
-            val colorHex = if (dndOn) "#C084FC" else "#94A3B8"
-            btn.setTextColor(Color.parseColor(colorHex))
-            (btn.background as? GradientDrawable)?.setStroke(dp(1), Color.parseColor(colorHex))
+        // 5. Battery (%)
+        val isVi = app.currentLanguageSnapshot() == AppLanguage.VI
+        val batPct = telemetry.batteryLevel
+        val batColor = when {
+            batPct <= 15 -> "#FF4D6D"
+            batPct <= 30 -> "#FBBF24"
+            else -> "#34D399"
         }
-
-        netButton?.let { btn ->
-            btn.text = if (netActive) {
-                if (isVi) "Mạng: BẬT" else "Net: ON"
-            } else {
-                if (isVi) "Mạng: TẮT" else "Net: OFF"
-            }
-            val colorHex = if (netActive) "#34D399" else "#94A3B8"
-            btn.setTextColor(Color.parseColor(colorHex))
-            (btn.background as? GradientDrawable)?.setStroke(dp(1), Color.parseColor(colorHex))
+        val chargePrefix = when {
+            telemetry.isCharging -> "⚡"
+            isVi -> "Pin "
+            else -> "Bat "
         }
+        batteryValueText?.text = "$chargePrefix${batPct}%"
+        batteryValueText?.setTextColor(Color.parseColor(batColor))
     }
 
     private fun detachAndClearOverlayViews() {
@@ -806,15 +709,15 @@ class GameHudOverlayService : Service() {
         dotBackground = null
         dotIcon = null
         dotStatusIndicator = null
-        expandedCard = null
-        headerDragArea = null
-        titleNetBadge = null
-        fpsPingMetricsText = null
-        ramBatteryText = null
-        dndButton = null
-        ramButton = null
-        netButton = null
-        stopBoostButton = null
+        expandedPillContainer = null
+        pillBackground = null
+        metricsStrip = null
+        fpsValueText = null
+        tempValueText = null
+        ramValueText = null
+        pingValueText = null
+        batteryValueText = null
+        collapsePillButton = null
         layoutParams = null
         windowManager = null
     }

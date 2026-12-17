@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Rule
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Block
@@ -52,7 +53,6 @@ import androidx.compose.material.icons.filled.PauseCircleOutline
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Rule
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
@@ -391,48 +391,60 @@ fun ShieldScreen(
                             shape = MaterialTheme.shapes.medium,
                             modifier = Modifier.testTag("public_wifi_warning_banner")
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .background(veloColors.crimsonDim.copy(alpha = 0.55f))
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Wifi,
-                                    contentDescription = strings.publicWifiBannerTitle,
-                                    tint = veloColors.crimson,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = strings.publicWifiBannerTitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                TextButton(
-                                    onClick = {
-                                        onDismissPublicWifiWarning()
-                                        onToggleVpn()
-                                    },
-                                    modifier = Modifier.testTag("public_wifi_protect_button")
-                                ) {
-                                    Text(
-                                        text = strings.publicWifiBannerAction,
-                                        color = veloColors.crimson,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                IconButton(
-                                    onClick = onDismissPublicWifiWarning
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = strings.closeAction,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
+                                        imageVector = Icons.Filled.Wifi,
+                                        contentDescription = strings.publicWifiBannerTitle,
+                                        tint = veloColors.crimson,
+                                        modifier = Modifier.size(20.dp)
                                     )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = strings.publicWifiBannerTitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = onDismissPublicWifiWarning
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = strings.closeAction,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    TextButton(
+                                        onClick = {
+                                            onDismissPublicWifiWarning()
+                                            onToggleVpn()
+                                        },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("public_wifi_protect_button")
+                                    ) {
+                                        Text(
+                                            text = strings.publicWifiBannerAction,
+                                            color = veloColors.crimson,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -653,7 +665,7 @@ fun ShieldScreen(
                                     .fillMaxHeight()
                             )
                             QuickToolTile(
-                                icon = Icons.Filled.Rule,
+                                icon = Icons.AutoMirrored.Filled.Rule,
                                 title = strings.toolCustomRulesTitle,
                                 subtitle = String.format(strings.toolRulesCountFormat, userRulesCount),
                                 accent = veloColors.amber,

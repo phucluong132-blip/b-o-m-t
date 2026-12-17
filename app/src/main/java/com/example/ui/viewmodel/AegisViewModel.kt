@@ -26,6 +26,8 @@ import com.example.data.preferences.SplitTunnelMode
 import com.example.data.preferences.UserSecurityPreferences
 import com.example.data.repository.InstalledAppItem
 import com.example.data.repository.SecurityDataRepository
+import com.example.game.DeviceTelemetryReader
+import com.example.game.DeviceTelemetrySnapshot
 import com.example.game.GameBoostExecutionResult
 import com.example.game.GameBoosterSystemController
 import com.example.game.GameHudOverlayService
@@ -57,9 +59,12 @@ import com.wireguard.android.backend.GoBackend
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -70,6 +75,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+
+sealed interface ShieldToggleFeedback {
+    data object AutoStartShieldNeeded : ShieldToggleFeedback
+    data object GameBoosterConflict : ShieldToggleFeedback
+}
 
 data class AppTrackerInsight(
     val packageName: String,
@@ -95,6 +105,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     private val ikev2Manager = app.ikev2TunnelManager
     private val updateManager = app.appUpdateManager
     val gameBoosterSystemController: GameBoosterSystemController = app.gameBoosterSystemController
+    private val deviceTelemetryReader = DeviceTelemetryReader(app)
 
     val vpnState: StateFlow<VpnRuntimeState> = stateHolder.state
 
@@ -193,6 +204,9 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     private val _systemTelemetry = MutableStateFlow(GameSystemTelemetry())
     val systemTelemetry: StateFlow<GameSystemTelemetry> = _systemTelemetry.asStateFlow()
 
+    private val _deviceTelemetry = MutableStateFlow(DeviceTelemetrySnapshot())
+    val deviceTelemetry: StateFlow<DeviceTelemetrySnapshot> = _deviceTelemetry.asStateFlow()
+
     private val _livePingMs = MutableStateFlow(Int.MIN_VALUE)
     val livePingMs: StateFlow<Int> = _livePingMs.asStateFlow()
 
@@ -243,6 +257,9 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _quickDnsCheckResult = MutableStateFlow<QuickDnsLatencyResult?>(null)
     val quickDnsCheckResult: StateFlow<QuickDnsLatencyResult?> = _quickDnsCheckResult.asStateFlow()
+
+    private val _shieldToggleFeedback = MutableSharedFlow<ShieldToggleFeedback>(extraBufferCapacity = 4)
+    val shieldToggleFeedback: SharedFlow<ShieldToggleFeedback> = _shieldToggleFeedback.asSharedFlow()
 
     private val _isCheckingQuickDns = MutableStateFlow(false)
     val isCheckingQuickDns: StateFlow<Boolean> = _isCheckingQuickDns.asStateFlow()
@@ -297,7 +314,9 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     private var cachedRollbackReleases: List<AppReleaseInfo> = emptyList()
     private var ipRefreshJob: Job? = null
     private var isGameBoosterScreenVisible: Boolean = false
+    private var isAboutScreenVisible: Boolean = false
     private var telemetryLoopJob: Job? = null
+    private var aboutTelemetryLoopJob: Job? = null
     private var pingLoopJob: Job? = null
     private var pingNetworkChangeJob: Job? = null
 
@@ -311,6 +330,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             loadInstalledApps()
             refreshBatteryOptimizationStatus()
             refreshSystemTelemetry()
+            refreshDeviceTelemetry()
             runCatching { app.evaluatePublicWifiWatchdog() }
             checkForAppUpdateInternal(isAutoCheck = true)
         }
@@ -386,8 +406,63 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         _systemTelemetry.value = gameBoosterSystemController.readSystemTelemetry()
     }
 
+    fun syncGameBoosterPermissionsOnResume() {
+        viewModelScope.launch {
+            val prefs = preferences.value
+            if (!gameBoosterSystemController.hasOverlayPermission()) {
+                if (GameHudOverlayService.isRunning) {
+                    GameHudOverlayService.stop(app)
+                }
+                if (prefs.gameFloatingHudEnabled) {
+                    runCatching { repository.setGameFloatingHudEnabled(false) }
+                }
+            }
+            if (!gameBoosterSystemController.hasDndPermission() && prefs.gameOptimizeDndEnabled) {
+                runCatching { repository.setGameOptimizeDndEnabled(false) }
+            }
+            if (!gameBoosterSystemController.hasWriteSettingsPermission() && prefs.gameOptimizeRotationLockEnabled) {
+                runCatching { repository.setGameOptimizeRotationLockEnabled(false) }
+            }
+            refreshSystemTelemetry()
+        }
+    }
+
+    fun setAboutScreenVisible(visible: Boolean) {
+        if (isAboutScreenVisible == visible) return
+        isAboutScreenVisible = visible
+        if (visible) {
+            refreshDeviceTelemetry()
+            if (aboutTelemetryLoopJob?.isActive != true) {
+                aboutTelemetryLoopJob = viewModelScope.launch {
+                    while (isActive) {
+                        refreshDeviceTelemetry()
+                        delay(3000L)
+                    }
+                }
+            }
+        } else {
+            aboutTelemetryLoopJob?.cancel()
+            aboutTelemetryLoopJob = null
+        }
+    }
+
+    fun refreshDeviceTelemetry() {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+            val snap = runCatching {
+                deviceTelemetryReader.readSnapshot(
+                    vpnState = vpnState.value,
+                    dnsProvider = preferences.value.dnsProvider
+                )
+            }.getOrNull()
+            if (snap != null) {
+                _deviceTelemetry.value = snap
+            }
+        }
+    }
+
     override fun onCleared() {
         telemetryLoopJob?.cancel()
+        aboutTelemetryLoopJob?.cancel()
         pingLoopJob?.cancel()
         pingNetworkChangeJob?.cancel()
         gameBoosterSystemController.unregisterBatteryReceiver()
@@ -493,25 +568,35 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun startVpnServiceLocked(isRotation: Boolean = false) {
         try {
             app.cancelQuickPauseOnUserAction()
+            val initialPrefs = repository.preferencesFlow.first()
+            if (initialPrefs.gameBoosterEnabled || initialPrefs.gameNetworkFirewallEnabled ||
+                GameNetworkVpnService.isRunning || GameNetworkVpnService.isWifiLocked
+            ) {
+                runCatching { repository.disableGameBoosterAndRestore() }
+                runCatching { repository.setGameNetworkFirewallEnabled(false) }
+                stateHolder.clearGameBoosterState()
+                GameHudOverlayService.stop(app)
+                app.stopGameNetworkFirewallLocked(restoreDesiredShieldIfNeeded = false)
+                runCatching { gameBoosterSystemController.restoreSystemOptimizations(null) }
+            }
             val profile = repository.getSelectedServer()
             val prefs = repository.preferencesFlow.first()
             val storedSplitPackages = repository.getSplitTunnelPackages()
-            val isGameFocus = prefs.gameBoosterEnabled && prefs.gameBoosterPackage.isNotBlank()
             val effectiveSplitMode = SecurityDataRepository.resolveEffectiveSplitMode(prefs)
             val splitPackages = SecurityDataRepository.resolveEffectiveSplitPackages(prefs, storedSplitPackages)
 
             runCatching { repository.setVpnDesiredActive(true) }
 
-            if (profile != null && !profile.isLocalDnsOnly && profile.rawConfig.isNotBlank() &&
-                !(isGameFocus && profile.protocol == VpnProtocol.IKEV2.name)
-            ) {
+            if (profile != null && !profile.isLocalDnsOnly && profile.rawConfig.isNotBlank()) {
                 val preVpnIp = _publicIpInfo.value.ip
                 val adDns = WireGuardTunnelManager.resolveAdBlockDns(
                     adBlockEnabled = prefs.adBlockEnabled,
                     trackerBlockEnabled = prefs.trackerBlockEnabled,
                     malwareBlockEnabled = prefs.malwareBlockEnabled,
                     preferredDnsProvider = prefs.dnsProvider,
-                    gameBoosterEnabled = isGameFocus
+                    gameBoosterEnabled = false,
+                    socialBlockEnabled = prefs.socialBlockEnabled,
+                    gamblingBlockEnabled = prefs.gamblingBlockEnabled
                 )
 
                 when (profile.protocol) {
@@ -915,7 +1000,16 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeManualGamePackage(packageName: String) {
         viewModelScope.launch {
+            val wasSelected = preferences.value.gameBoosterPackage == packageName
+            val wasActive = vpnState.value.boostedGamePackage == packageName &&
+                (vpnState.value.isGameBoosterActive || vpnState.value.isGameNetworkFirewallActive)
             runCatching { repository.removeCustomGamePackage(packageName) }
+            if (wasActive) {
+                deactivateGameBooster()
+            }
+            if (wasSelected) {
+                runCatching { repository.setSelectedGameApp("", "") }
+            }
             loadInstalledApps()
         }
     }
@@ -1433,7 +1527,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             val prevAny = hasAnyFilterActive(prev)
             runCatching { repository.setAdBlockEnabled(enabled) }
             val nextAny = hasAnyFilterActive(prev.copy(adBlockEnabled = enabled))
-            handleFilterShieldToggleChanged(prevAny != nextAny)
+            handleFilterShieldToggleChanged(enabled = enabled, tunnelDnsModeChanged = prevAny != nextAny)
         }
     }
 
@@ -1443,7 +1537,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             val prevAny = hasAnyFilterActive(prev)
             runCatching { repository.setTrackerBlockEnabled(enabled) }
             val nextAny = hasAnyFilterActive(prev.copy(trackerBlockEnabled = enabled))
-            handleFilterShieldToggleChanged(prevAny != nextAny)
+            handleFilterShieldToggleChanged(enabled = enabled, tunnelDnsModeChanged = prevAny != nextAny)
         }
     }
 
@@ -1453,7 +1547,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             val prevAny = hasAnyFilterActive(prev)
             runCatching { repository.setMalwareBlockEnabled(enabled) }
             val nextAny = hasAnyFilterActive(prev.copy(malwareBlockEnabled = enabled))
-            handleFilterShieldToggleChanged(prevAny != nextAny)
+            handleFilterShieldToggleChanged(enabled = enabled, tunnelDnsModeChanged = prevAny != nextAny)
         }
     }
 
@@ -1463,7 +1557,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             val prevAny = hasAnyFilterActive(prev)
             runCatching { repository.setSocialBlockEnabled(enabled) }
             val nextAny = hasAnyFilterActive(prev.copy(socialBlockEnabled = enabled))
-            handleFilterShieldToggleChanged(prevAny != nextAny)
+            handleFilterShieldToggleChanged(enabled = enabled, tunnelDnsModeChanged = prevAny != nextAny)
         }
     }
 
@@ -1473,7 +1567,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             val prevAny = hasAnyFilterActive(prev)
             runCatching { repository.setGamblingBlockEnabled(enabled) }
             val nextAny = hasAnyFilterActive(prev.copy(gamblingBlockEnabled = enabled))
-            handleFilterShieldToggleChanged(prevAny != nextAny)
+            handleFilterShieldToggleChanged(enabled = enabled, tunnelDnsModeChanged = prevAny != nextAny)
         }
     }
 
@@ -1481,12 +1575,20 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         return p.adBlockEnabled || p.trackerBlockEnabled || p.malwareBlockEnabled || p.socialBlockEnabled || p.gamblingBlockEnabled
     }
 
-    private suspend fun handleFilterShieldToggleChanged(tunnelDnsModeChanged: Boolean) {
+    private suspend fun handleFilterShieldToggleChanged(enabled: Boolean, tunnelDnsModeChanged: Boolean) {
         notifyServiceReloadRules()
         val tunnelSupportsDnsOverride = wgManager.isTunnelRunning || openVpnManager.isTunnelRunning
         if (tunnelDnsModeChanged && tunnelSupportsDnsOverride && vpnState.value.connectionState == VpnConnectionState.CONNECTED) {
             vpnControlMutex.withLock {
                 startVpnServiceLocked()
+            }
+            return
+        }
+        if (enabled && !AegisVpnService.isRunning && !isAnyRemoteTunnelRunning) {
+            if (GameNetworkVpnService.isRunning || vpnState.value.isGameNetworkFirewallActive) {
+                _shieldToggleFeedback.tryEmit(ShieldToggleFeedback.GameBoosterConflict)
+            } else {
+                _shieldToggleFeedback.tryEmit(ShieldToggleFeedback.AutoStartShieldNeeded)
             }
         }
     }
@@ -1513,38 +1615,25 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun verifyFilterWithSampleDomain() {
+    fun verifyFilterWithSampleDomain(onResult: (Int, Int) -> Unit = { _, _ -> }) {
         viewModelScope.launch {
             runCatching {
+                repository.ensureSeeded()
                 val rules = repository.getEnabledRules()
                 val prefs = preferences.value
                 val engine = DomainFilterEngine()
                 engine.updateRules(rules, prefs)
                 val sampleDomains = listOf(
                     "doubleclick.net",
+                    "app-measurement.com",
+                    "malware-test.velovpn.local",
                     "analytics.tiktok.com",
-                    "malware-test.velovpn.local"
+                    "bet365.com"
                 )
-                for (domain in sampleDomains) {
-                    val decision = engine.evaluate(domain)
-                    if (decision.isBlocked) {
-                        val cat = decision.matchedCategory ?: RuleCategory.MALWARE
-                        val attribution = AppAttributionHelper.inferFromInstalledAppByDomain(app, domain)
-                        val pkg = attribution?.packageName.orEmpty()
-                        val label = attribution?.appLabel.orEmpty()
-                        stateHolder.recordBlocked(
-                            isAd = (cat == RuleCategory.AD || cat == RuleCategory.SOCIAL_TRACKER),
-                            appPackageName = pkg
-                        )
-                        repository.recordThreatLog(
-                            domain = domain,
-                            category = cat,
-                            actionTaken = "BLOCKED",
-                            appPackageName = pkg,
-                            appLabel = label
-                        )
-                    }
-                }
+                val matchedCount = sampleDomains.count { engine.evaluate(it).isBlocked }
+                onResult(matchedCount, rules.size)
+            }.onFailure {
+                onResult(0, 0)
             }
         }
     }
@@ -1882,10 +1971,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun notifyServiceReloadRules() {
-        if (AegisVpnService.isRunning &&
-            vpnState.value.connectionState == VpnConnectionState.CONNECTED &&
-            !isAnyRemoteTunnelRunning
-        ) {
+        if (AegisVpnService.isRunning && !isAnyRemoteTunnelRunning) {
             runCatching {
                 val intent = Intent(app, AegisVpnService::class.java).apply {
                     action = AegisVpnService.ACTION_RELOAD_RULES

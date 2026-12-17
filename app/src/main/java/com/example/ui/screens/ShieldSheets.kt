@@ -736,7 +736,7 @@ fun CustomRulesSheetContent(
                         color = if (isAllow) veloColors.emeraldDim else veloColors.crimsonDim
                     ) {
                         Text(
-                            text = if (isAllow) "ALLOW" else "BLOCK",
+                            text = if (isAllow) strings.ruleAllowBadge else strings.ruleBlockBadge,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = if (isAllow) veloColors.emerald else veloColors.crimson,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)

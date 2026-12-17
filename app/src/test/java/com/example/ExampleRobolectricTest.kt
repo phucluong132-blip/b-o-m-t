@@ -65,4 +65,19 @@ class ExampleRobolectricTest {
         )
         assertTrue(quickBootReceivers.any { it.activityInfo.name == BootRestoreReceiver::class.java.name })
     }
+
+    @Test
+    fun deviceTelemetryReader_readsDeviceSpecsAndAboutStringsWithoutErrors() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val snapshot = com.example.game.DeviceTelemetryReader(context).readSnapshot()
+        assertTrue(snapshot.deviceDisplayName.isNotBlank())
+        assertTrue(snapshot.sdkInt >= 28)
+        assertTrue(snapshot.cpuCores >= 1)
+        assertTrue(snapshot.screenResolution.contains("×"))
+
+        assertTrue(com.example.ui.strings.ViStrings.navAbout.isNotBlank())
+        assertTrue(com.example.ui.strings.EnStrings.navAbout.isNotBlank())
+        assertTrue(com.example.ui.strings.ViStrings.aboutDeviceSectionTitle.isNotBlank())
+        assertTrue(com.example.ui.strings.EnStrings.aboutDeviceSectionTitle.isNotBlank())
+    }
 }

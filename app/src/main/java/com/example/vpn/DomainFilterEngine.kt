@@ -10,17 +10,16 @@ data class FilterDecision(
 )
 
 class DomainFilterEngine {
-    @Volatile
-    private var allowlist: Set<String> = emptySet()
+    private data class FilterSnapshot(
+        val allowlist: Set<String> = emptySet(),
+        val blockMap: Map<String, RuleCategory> = emptyMap(),
+        val prefs: UserSecurityPreferences = UserSecurityPreferences()
+    )
 
     @Volatile
-    private var blockMap: Map<String, RuleCategory> = emptyMap()
-
-    @Volatile
-    private var prefs: UserSecurityPreferences = UserSecurityPreferences()
+    private var snapshot: FilterSnapshot = FilterSnapshot()
 
     fun updateRules(rules: List<FilterRuleEntity>, preferences: UserSecurityPreferences) {
-        prefs = preferences
         val allows = HashSet<String>()
         val blocks = HashMap<String, RuleCategory>()
         for (rule in rules) {
@@ -34,25 +33,29 @@ class DomainFilterEngine {
                 blocks[clean] = cat
             }
         }
-        allowlist = allows
-        blockMap = blocks
+        snapshot = FilterSnapshot(
+            allowlist = allows,
+            blockMap = blocks,
+            prefs = preferences
+        )
     }
 
     fun evaluate(domain: String): FilterDecision {
         val normalized = domain.trim().lowercase().trimEnd('.')
         if (normalized.isEmpty()) return FilterDecision(false)
 
-        if (matchesSet(normalized, allowlist)) {
+        val current = snapshot
+        if (matchesSet(normalized, current.allowlist)) {
             return FilterDecision(isBlocked = false)
         }
 
-        val matchedCategory = findCategory(normalized, blockMap) ?: return FilterDecision(false)
+        val matchedCategory = findCategory(normalized, current.blockMap) ?: return FilterDecision(false)
         val shouldBlock = when (matchedCategory) {
-            RuleCategory.AD -> prefs.adBlockEnabled
-            RuleCategory.TRACKER -> prefs.trackerBlockEnabled
-            RuleCategory.MALWARE -> prefs.malwareBlockEnabled
-            RuleCategory.SOCIAL_TRACKER -> prefs.socialBlockEnabled
-            RuleCategory.GAMBLING -> prefs.gamblingBlockEnabled
+            RuleCategory.AD -> current.prefs.adBlockEnabled
+            RuleCategory.TRACKER -> current.prefs.trackerBlockEnabled
+            RuleCategory.MALWARE -> current.prefs.malwareBlockEnabled
+            RuleCategory.SOCIAL_TRACKER -> current.prefs.socialBlockEnabled
+            RuleCategory.GAMBLING -> current.prefs.gamblingBlockEnabled
             RuleCategory.CUSTOM_BLOCK -> true
             RuleCategory.ALLOWLIST -> false
         }

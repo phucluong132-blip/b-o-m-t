@@ -360,6 +360,64 @@ interface AppStrings {
     val gameFpsEstimatedHint: String
     val gameDndPermissionRequiredHint: String
     val gameRotationPermissionRequiredHint: String
+    val navAbout: String
+    val aboutScreenTitle: String
+    val aboutScreenSubtitle: String
+    val aboutAppSectionTitle: String
+    val aboutAppDescription: String
+    val aboutVersionBuildFormat: String
+    val aboutFeatureShieldTitle: String
+    val aboutFeatureShieldDesc: String
+    val aboutFeatureTunnelTitle: String
+    val aboutFeatureTunnelDesc: String
+    val aboutFeatureFirewallTitle: String
+    val aboutFeatureFirewallDesc: String
+    val aboutFeatureGameTitle: String
+    val aboutFeatureGameDesc: String
+    val aboutDeviceSectionTitle: String
+    val aboutDeviceRefreshButton: String
+    val aboutGroupHardwareOs: String
+    val aboutGroupChipMemory: String
+    val aboutGroupBatteryDisplay: String
+    val aboutGroupNetworkLive: String
+    val aboutSpecDeviceModel: String
+    val aboutSpecAndroidOs: String
+    val aboutSpecSecurityPatch: String
+    val aboutSpecChipset: String
+    val aboutSpecCpuAbi: String
+    val aboutSpecRam: String
+    val aboutSpecStorage: String
+    val aboutSpecBattery: String
+    val aboutSpecDisplay: String
+    val aboutSpecNetworkType: String
+    val aboutSpecVpnShield: String
+    val aboutSpecDnsInterface: String
+    val aboutChargeCharging: String
+    val aboutChargeFull: String
+    val aboutChargeDischarging: String
+    val aboutNetWifi: String
+    val aboutNetCellular: String
+    val aboutNetEthernet: String
+    val aboutNetOffline: String
+    val aboutNetOther: String
+    val aboutNetValidated: String
+    val aboutNetUnvalidated: String
+    val aboutNetVpnActiveBadge: String
+    val aboutUpdateSectionSubtitle: String
+    val gameRamFreeMbFormat: String
+    val gamePingOfflineTimeout: String
+    val gameTunBlockedPacketsFormat: String
+    val aboutCpuCoresFormat: String
+    val aboutShieldStatusGameFirewall: String
+    val aboutShieldStatusActive: String
+    val aboutShieldStatusConnecting: String
+    val aboutShieldStatusOff: String
+    val ruleAllowBadge: String
+    val ruleBlockBadge: String
+    val appUpdateShowMore: String
+    val appUpdateShowLess: String
+    val appUpdateFullChangelogLabel: String
+    val appUpdateOpenLinkLabel: String
 }
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

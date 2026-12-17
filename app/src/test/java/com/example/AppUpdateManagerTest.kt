@@ -251,4 +251,30 @@ class AppUpdateManagerTest {
         )!!
         assertEquals("VeloVPN-v1.0.8.apk", AppUpdateManager.buildVersionedApkName(release))
     }
+
+    @Test
+    fun releaseNotesFormatter_stripsMarkdownAndExtractsClickableLinks() {
+        val raw = """
+            ### What's Changed
+            - **Game HUD**: Compact pill bar with `FPS`, Temp, RAM, Ping, Battery
+            * See [Release Notes](https://github.com/phucluong132-blip/b-o-m-t/releases/tag/v1.0.10)
+            **Full Changelog**: https://github.com/phucluong132-blip/b-o-m-t/compare/v1.0.9...v1.0.10
+        """.trimIndent()
+
+        val formatted = com.example.update.ReleaseNotesFormatter.format(raw)
+        assertFalse(formatted.cleanText.contains("###"))
+        assertFalse(formatted.cleanText.contains("**"))
+        assertFalse(formatted.cleanText.contains("`"))
+        assertFalse(formatted.cleanText.contains("https://"))
+        assertTrue(formatted.cleanText.contains("• Game HUD: Compact pill bar with FPS, Temp, RAM, Ping, Battery"))
+        assertTrue(formatted.cleanText.contains("What's Changed"))
+
+        assertEquals(2, formatted.links.size)
+        val compareLink = formatted.links.first { it.isFullChangelog }
+        assertEquals("v1.0.9 → v1.0.10", compareLink.label)
+        assertEquals(
+            "https://github.com/phucluong132-blip/b-o-m-t/compare/v1.0.9...v1.0.10",
+            compareLink.url
+        )
+    }
 }

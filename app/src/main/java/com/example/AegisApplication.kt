@@ -321,9 +321,12 @@ class AegisApplication : Application() {
         syncKeepAliveForRemoteVpn(false)
         val prefs = runCatching { repository.preferencesFlow.first() }.getOrNull()
         val whitelist = prefs?.gameWhitelistPackages?.toList().orEmpty()
+        val prevGeneration = GameNetworkVpnService.configGeneration
         GameNetworkVpnService.start(this, gamePackage, gameName, whitelist)
         var waited = 0
-        while (!GameNetworkVpnService.isRunning && waited < 1500) {
+        while ((!GameNetworkVpnService.isRunning || GameNetworkVpnService.configGeneration <= prevGeneration) &&
+            waited < 1500
+        ) {
             delay(50L)
             waited += 50
         }
@@ -715,7 +718,9 @@ class AegisApplication : Application() {
                     trackerBlockEnabled = prefs.trackerBlockEnabled,
                     malwareBlockEnabled = prefs.malwareBlockEnabled,
                     preferredDnsProvider = prefs.dnsProvider,
-                    gameBoosterEnabled = isGameFocus
+                    gameBoosterEnabled = isGameFocus,
+                    socialBlockEnabled = prefs.socialBlockEnabled,
+                    gamblingBlockEnabled = prefs.gamblingBlockEnabled
                 )
                 when (profile.protocol) {
                     VpnProtocol.OPENVPN.name -> {

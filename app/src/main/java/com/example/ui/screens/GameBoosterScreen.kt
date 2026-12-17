@@ -175,9 +175,6 @@ fun GameBoosterScreen(
     val whitelistedAppItems = remember(allInstalledApps, preferences.gameWhitelistPackages) {
         allInstalledApps.filter { preferences.gameWhitelistPackages.contains(it.packageName) }
     }
-    val isCurrentGameBoostActive = vpnState.isGameBoosterActive &&
-        selectedGameApp != null &&
-        vpnState.boostedGamePackage == selectedGameApp.packageName
 
     val tempColor = when {
         systemTelemetry.batteryTempCelsius > 43f -> veloColors.crimson
@@ -294,7 +291,7 @@ fun GameBoosterScreen(
                                 icon = Icons.Filled.GraphicEq,
                                 label = strings.gameTelemetryFpsLabel,
                                 value = if (liveFps > 0) "~$liveFps FPS" else "-- FPS",
-                                detail = "${strings.gameFpsEstimatedHint} • ${systemTelemetry.ramAvailMb} MB free",
+                                detail = "${strings.gameFpsEstimatedHint} • ${String.format(Locale.getDefault(), strings.gameRamFreeMbFormat, systemTelemetry.ramAvailMb)}",
                                 accent = veloColors.emerald,
                                 modifier = Modifier.weight(1f)
                             )
@@ -306,7 +303,7 @@ fun GameBoosterScreen(
                                     pingMs > 0 && gamingLatency != null && gamingLatency.jitterMs > 0 ->
                                         "1.1.1.1 • Jitter ±${gamingLatency.jitterMs} ms"
                                     pingMs > 0 -> "TCP 1.1.1.1:443"
-                                    else -> "Offline / Timeout (3s)"
+                                    else -> strings.gamePingOfflineTimeout
                                 },
                                 accent = pingColor,
                                 onClick = onMeasureLatency,
@@ -613,7 +610,11 @@ fun GameBoosterScreen(
                                             )
                                         }
                                         Text(
-                                            text = "• TUN 10.0.0.2/32 (${vpnState.gameFirewallBlockedPackets} bg packets dropped)",
+                                            text = String.format(
+                                                Locale.getDefault(),
+                                                strings.gameTunBlockedPacketsFormat,
+                                                vpnState.gameFirewallBlockedPackets
+                                            ),
                                             style = MaterialTheme.typography.labelSmall.copy(
                                                 fontFamily = JetBrainsMonoFontFamily
                                             ),
@@ -759,8 +760,12 @@ fun GameBoosterScreen(
 
                 // Primary CTA: Activate Game Network Boost / Stop Booster
                 item {
+                    val activeGame = selectedGameApp
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (isCurrentGameBoostActive && selectedGameApp != null) {
+                        if (activeGame != null &&
+                            vpnState.isGameBoosterActive &&
+                            vpnState.boostedGamePackage == activeGame.packageName
+                        ) {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = veloColors.emeraldDim,
@@ -781,7 +786,7 @@ fun GameBoosterScreen(
                                     Text(
                                         text = String.format(
                                             strings.gameManualLaunchGuideFormat,
-                                            selectedGameApp.appName
+                                            activeGame.appName
                                         ),
                                         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                                         color = veloColors.emerald
@@ -789,7 +794,7 @@ fun GameBoosterScreen(
                                 }
                             }
                             Button(
-                                onClick = { onRelaunchGame(selectedGameApp) },
+                                onClick = { onRelaunchGame(activeGame) },
                                 colors = ButtonDefaults.buttonColors(containerColor = veloColors.emerald),
                                 modifier = Modifier
                                     .fillMaxWidth()

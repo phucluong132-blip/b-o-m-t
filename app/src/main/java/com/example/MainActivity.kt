@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SportsEsports
@@ -97,6 +99,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.data.local.VpnProtocol
 import com.example.ui.components.QuickStartOnboardingDialog
 import com.example.ui.components.RollbackVersionDialog
+import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.AppsScreen
 import com.example.ui.screens.GameBoosterScreen
 import com.example.ui.screens.OpenVpnCredentialsDialog
@@ -121,6 +124,7 @@ private const val ROUTE_GAME_BOOSTER = "game_booster"
 private const val ROUTE_SERVERS = "servers"
 private const val ROUTE_APPS = "apps"
 private const val ROUTE_SECURITY = "security"
+private const val ROUTE_ABOUT = "about"
 
 private data class NavDestinationItem(
     val route: String,
@@ -212,6 +216,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
     val pendingIkev2ConsentIntent by viewModel.pendingIkev2ConsentIntent.collectAsStateWithLifecycle()
     val pendingOpenVpnAuthProfile by viewModel.pendingOpenVpnAuthProfile.collectAsStateWithLifecycle()
     val systemTelemetry by viewModel.systemTelemetry.collectAsStateWithLifecycle()
+    val deviceTelemetry by viewModel.deviceTelemetry.collectAsStateWithLifecycle()
     val livePingMs by viewModel.livePingMs.collectAsStateWithLifecycle()
     val lastBoostExecution by viewModel.lastBoostExecution.collectAsStateWithLifecycle()
     val pendingLaunchGamePackage by viewModel.pendingLaunchGamePackage.collectAsStateWithLifecycle()
@@ -232,7 +237,8 @@ fun AegisRootApp(viewModel: AegisViewModel) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshBatteryOptimizationStatus()
-                viewModel.refreshSystemTelemetry()
+                viewModel.syncGameBoosterPermissionsOnResume()
+                viewModel.refreshDeviceTelemetry()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -494,6 +500,50 @@ fun AegisRootApp(viewModel: AegisViewModel) {
         }
     }
 
+    LaunchedEffect(Unit) {
+        viewModel.shieldToggleFeedback.collect { feedback ->
+            when (feedback) {
+                com.example.ui.viewmodel.ShieldToggleFeedback.AutoStartShieldNeeded -> {
+                    val isIkev2Selected = selectedServer?.protocol == VpnProtocol.IKEV2.name
+                    val prepareIntent = if (isIkev2Selected) {
+                        null
+                    } else {
+                        runCatching {
+                            com.wireguard.android.backend.GoBackend.VpnService.prepare(context)
+                        }.getOrNull() ?: runCatching { VpnService.prepare(context) }.getOrNull()
+                    }
+                    val needsNotif = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS
+                        ) != PackageManager.PERMISSION_GRANTED
+                    when {
+                        !preferences.hasAcceptedDisclosure -> showDisclosureDialog = true
+                        prepareIntent != null -> runCatching { vpnPermissionLauncher.launch(prepareIntent) }
+                        needsNotif -> launchSystemPermissionChain()
+                        else -> viewModel.startVpnService()
+                    }
+                }
+                com.example.ui.viewmodel.ShieldToggleFeedback.GameBoosterConflict -> {
+                    val isVi = preferences.language == com.example.data.preferences.AppLanguage.VI
+                    val msg = if (isVi) {
+                        "Đã lưu quy tắc chặn. Game Booster đang giữ VPN — nhấn để chuyển sang Lá chắn."
+                    } else {
+                        "Block rule saved. Game Booster holds VPN — tap to switch to Shield."
+                    }
+                    val actionLabel = if (isVi) "Bật Lá chắn" else "Start Shield"
+                    val res = snackbarHostState.showSnackbar(
+                        message = msg,
+                        actionLabel = actionLabel
+                    )
+                    if (res == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                        requestToggleVpn()
+                    }
+                }
+            }
+        }
+    }
+
     val requestRotateIpNow: () -> Unit = {
         val nextIsIkev2 = nextRotationServer?.protocol == VpnProtocol.IKEV2.name
         val needsVpnPrepare = !nextIsIkev2 && (runCatching {
@@ -548,11 +598,13 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                     context,
                     Manifest.permission.POST_NOTIFICATIONS
                 ) != PackageManager.PERMISSION_GRANTED
-            if (prepareIntent != null || needsNotifPermission) {
+            if (!preferences.hasAcceptedDisclosure || prepareIntent != null || needsNotifPermission) {
                 pendingGameBoostItem = null
                 pendingGameBoostActivity = null
                 pendingNetworkFirewallToggle = true
-                if (prepareIntent != null) {
+                if (!preferences.hasAcceptedDisclosure) {
+                    showDisclosureDialog = true
+                } else if (prepareIntent != null) {
                     runCatching { vpnPermissionLauncher.launch(prepareIntent) }
                 } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -572,7 +624,8 @@ fun AegisRootApp(viewModel: AegisViewModel) {
             NavDestinationItem(ROUTE_SHIELD, strings.navShield, Icons.Filled.Shield, Icons.Outlined.Shield, "nav_shield"),
             NavDestinationItem(ROUTE_GAME_BOOSTER, strings.navGameBooster, Icons.Filled.SportsEsports, Icons.Outlined.SportsEsports, "nav_game_booster"),
             NavDestinationItem(ROUTE_SERVERS, strings.navServers, Icons.Filled.Dns, Icons.Outlined.Dns, "nav_servers"),
-            NavDestinationItem(ROUTE_SECURITY, strings.navSecurity, Icons.Filled.Security, Icons.Outlined.Security, "nav_security")
+            NavDestinationItem(ROUTE_SECURITY, strings.navSecurity, Icons.Filled.Security, Icons.Outlined.Security, "nav_security"),
+            NavDestinationItem(ROUTE_ABOUT, strings.navAbout, Icons.Filled.Info, Icons.Outlined.Info, "nav_about")
         )
 
         val navigateTo: (String) -> Unit = { route ->
@@ -590,15 +643,15 @@ fun AegisRootApp(viewModel: AegisViewModel) {
         var notifiedTag by remember { mutableStateOf<String?>(null) }
         LaunchedEffect(appUpdateStatus) {
             val available = appUpdateStatus as? AppUpdateStatus.UpdateAvailable ?: return@LaunchedEffect
-            if (notifiedTag != available.release.tagName && currentRoute != ROUTE_SECURITY) {
+            if (notifiedTag != available.release.tagName && currentRoute != ROUTE_ABOUT) {
                 notifiedTag = available.release.tagName
                 val res = snackbarHostState.showSnackbar(
                     message = "${strings.appUpdateAvailableTitle}: ${available.release.tagName}",
-                    actionLabel = strings.navSecurity,
+                    actionLabel = strings.navAbout,
                     duration = SnackbarDuration.Long
                 )
                 if (res == SnackbarResult.ActionPerformed) {
-                    navigateTo(ROUTE_SECURITY)
+                    navigateTo(ROUTE_ABOUT)
                 }
             }
         }
@@ -624,7 +677,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                     selected = selected,
                                     onClick = { navigateTo(item.route) },
                                     icon = {
-                                        if (item.route == ROUTE_SECURITY && hasPendingUpdate) {
+                                        if (item.route == ROUTE_ABOUT && hasPendingUpdate) {
                                             BadgedBox(badge = { Badge() }) {
                                                 Icon(
                                                     imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
@@ -641,7 +694,9 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                     label = {
                                         Text(
                                             text = item.label,
+                                            style = MaterialTheme.typography.labelSmall,
                                             maxLines = 1,
+                                            softWrap = false,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     },
@@ -676,7 +731,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                     selected = selected,
                                     onClick = { navigateTo(item.route) },
                                     icon = {
-                                        if (item.route == ROUTE_SECURITY && hasPendingUpdate) {
+                                        if (item.route == ROUTE_ABOUT && hasPendingUpdate) {
                                             BadgedBox(badge = { Badge() }) {
                                                 Icon(
                                                     imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
@@ -693,7 +748,9 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                     label = {
                                         Text(
                                             text = item.label,
+                                            style = MaterialTheme.typography.labelSmall,
                                             maxLines = 1,
+                                            softWrap = false,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     },
@@ -776,7 +833,17 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 onAddRule = viewModel::addCustomRule,
                                 onWhitelistDomain = viewModel::whitelistThreatLogDomain,
                                 onDeleteRule = viewModel::deleteRule,
-                                onTestFilter = viewModel::verifyFilterWithSampleDomain,
+                                onTestFilter = {
+                                    viewModel.verifyFilterWithSampleDomain { matched, total ->
+                                        val isVi = preferences.language == com.example.data.preferences.AppLanguage.VI
+                                        val statusText = if (isVi) {
+                                            "Bộ lọc sẵn sàng: $matched/5 nhóm đang bật • $total quy tắc đang nạp"
+                                        } else {
+                                            "Filter engine ready: $matched/5 categories active • $total rules loaded"
+                                        }
+                                        scope.launch { snackbarHostState.showSnackbar(statusText) }
+                                    }
+                                },
                                 onClearLogs = viewModel::clearThreatLogs,
                                 onExportRulePack = {
                                     viewModel.exportRulePackJson { json ->
@@ -883,6 +950,17 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                     )
                                 },
                                 appsContent = {
+                                    val isGameNetHolding = (preferences.gameBoosterEnabled && vpnState.isGameBoosterActive) ||
+                                        vpnState.isGameNetworkFirewallActive
+                                    val activeBoostedLabel = if (isGameNetHolding) {
+                                        vpnState.boostedGameName
+                                            .ifBlank { selectedGameApp?.appName.orEmpty() }
+                                            .ifBlank { preferences.gameBoosterAppName }
+                                            .ifBlank { preferences.gameBoosterPackage }
+                                            .ifBlank { strings.gameOptNetworkFirewallTitle }
+                                    } else {
+                                        ""
+                                    }
                                     AppsScreen(
                                         apps = filteredApps,
                                         searchQuery = appSearchQuery,
@@ -892,11 +970,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                         selectedDnsProvider = preferences.dnsProvider,
                                         topTrackingApps = topTrackingApps,
                                         isIkev2Selected = selectedServer?.protocol == VpnProtocol.IKEV2.name,
-                                        activeBoostedGameName = if (preferences.gameBoosterEnabled) {
-                                            preferences.gameBoosterAppName.ifBlank { preferences.gameBoosterPackage }
-                                        } else {
-                                            ""
-                                        },
+                                        activeBoostedGameName = activeBoostedLabel,
                                         onStopGameBooster = viewModel::deactivateGameBooster,
                                         onSearchChange = viewModel::updateAppSearchQuery,
                                         onModeChange = viewModel::setSplitTunnelMode,
@@ -917,6 +991,17 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                         }
 
                         composable(ROUTE_APPS) {
+                            val isGameNetHolding = (preferences.gameBoosterEnabled && vpnState.isGameBoosterActive) ||
+                                vpnState.isGameNetworkFirewallActive
+                            val activeBoostedLabel = if (isGameNetHolding) {
+                                vpnState.boostedGameName
+                                    .ifBlank { selectedGameApp?.appName.orEmpty() }
+                                    .ifBlank { preferences.gameBoosterAppName }
+                                    .ifBlank { preferences.gameBoosterPackage }
+                                    .ifBlank { strings.gameOptNetworkFirewallTitle }
+                            } else {
+                                ""
+                            }
                             AppsScreen(
                                 apps = filteredApps,
                                 searchQuery = appSearchQuery,
@@ -926,11 +1011,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 selectedDnsProvider = preferences.dnsProvider,
                                 topTrackingApps = topTrackingApps,
                                 isIkev2Selected = selectedServer?.protocol == VpnProtocol.IKEV2.name,
-                                activeBoostedGameName = if (preferences.gameBoosterEnabled) {
-                                    preferences.gameBoosterAppName.ifBlank { preferences.gameBoosterPackage }
-                                } else {
-                                    ""
-                                },
+                                activeBoostedGameName = activeBoostedLabel,
                                 onStopGameBooster = viewModel::deactivateGameBooster,
                                 onSearchChange = viewModel::updateAppSearchQuery,
                                 onModeChange = viewModel::setSplitTunnelMode,
@@ -953,7 +1034,6 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 preferences = preferences,
                                 auditReport = auditReport,
                                 isAuditing = isAuditing,
-                                appUpdateStatus = appUpdateStatus,
                                 isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
                                 onRunAudit = viewModel::runNetworkAudit,
                                 onSelectLanguage = viewModel::setLanguage,
@@ -965,7 +1045,16 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 onToggleIpv6Protection = viewModel::setIpv6Protection,
                                 onRequestIgnoreBatteryOptimization = requestIgnoreBatteryOptimization,
                                 onOpenAlwaysOnVpnSettings = { openAlwaysOnVpnSettings(context) },
-                                onOpenAutoStartSettings = { openOemAutoStartOrAppSettings(context) },
+                                onOpenAutoStartSettings = { openOemAutoStartOrAppSettings(context) }
+                            )
+                        }
+
+                        composable(ROUTE_ABOUT) {
+                            AboutScreen(
+                                deviceTelemetry = deviceTelemetry,
+                                appUpdateStatus = appUpdateStatus,
+                                onScreenActiveChanged = viewModel::setAboutScreenVisible,
+                                onRefreshDeviceTelemetry = viewModel::refreshDeviceTelemetry,
                                 onCheckForUpdates = viewModel::checkForAppUpdate,
                                 onDownloadAndInstallUpdate = viewModel::downloadAndInstallUpdate,
                                 onInstallDownloadedApk = viewModel::requestInstallCachedApk,

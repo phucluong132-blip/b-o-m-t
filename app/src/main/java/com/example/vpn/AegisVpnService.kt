@@ -6,6 +6,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -19,7 +21,6 @@ import com.example.data.local.VpnProtocol
 import com.example.data.preferences.AppLanguage
 import com.example.data.preferences.DnsProvider
 import com.example.data.preferences.SplitTunnelMode
-import com.example.data.repository.SecurityDataRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
+import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -39,6 +41,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.Socket
 import java.util.concurrent.TimeUnit
@@ -58,6 +61,8 @@ class AegisVpnService : VpnService() {
         private const val NOTIFICATION_ID = 1001
         private const val ALERT_NOTIFICATION_ID = 1002
         private const val VIRTUAL_DNS_V4 = "10.88.0.1"
+        private const val VIRTUAL_CLIENT_V6 = "fd00:88::2"
+        private const val VIRTUAL_DNS_V6 = "fd00:88::1"
 
         @Volatile
         var isRunning: Boolean = false
@@ -72,15 +77,39 @@ class AegisVpnService : VpnService() {
 
     @Volatile
     private var vpnInterface: ParcelFileDescriptor? = null
+    @Volatile
+    private var activeDnsProvider: DnsProvider = DnsProvider.ADGUARD
+    @Volatile
+    private var systemDnsServers: List<String> = emptyList()
     private var tunnelJob: Job? = null
     private var rulesObserverJob: Job? = null
     private var stateObserverJob: Job? = null
+
+    private val bootstrapDnsHosts = mapOf(
+        "cloudflare-dns.com" to listOf("1.1.1.1", "1.0.0.1"),
+        "dns.adguard-dns.com" to listOf("94.140.14.14", "94.140.15.15"),
+        "dns.google" to listOf("8.8.8.8", "8.8.4.4"),
+        "dns.quad9.net" to listOf("9.9.9.9", "149.112.112.112"),
+        "adblock.dns.mullvad.net" to listOf("194.242.2.4", "194.242.2.2")
+    )
 
     private val dohClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(4, TimeUnit.SECONDS)
             .readTimeout(4, TimeUnit.SECONDS)
             .writeTimeout(4, TimeUnit.SECONDS)
+            .dns(object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> {
+                    val bootstrap = bootstrapDnsHosts[hostname.lowercase()]
+                    if (!bootstrap.isNullOrEmpty()) {
+                        val resolved = bootstrap.mapNotNull { ip ->
+                            runCatching { InetAddress.getByName(ip) }.getOrNull()
+                        }
+                        if (resolved.isNotEmpty()) return resolved
+                    }
+                    return Dns.SYSTEM.lookup(hostname)
+                }
+            })
             .socketFactory(object : SocketFactory() {
                 private val defaultFactory = getDefault()
                 override fun createSocket(): Socket = defaultFactory.createSocket().also { protect(it) }
@@ -202,10 +231,11 @@ class AegisVpnService : VpnService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val pauseLabel = if (isVi) "Tạm dừng 5p" else "Pause 5m"
+        val shieldTag = if (isVi) "Lá chắn DoH & Mối đe dọa" else "DoH & Threat Shield"
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_shield_notification)
             .setContentTitle("Velo VPN")
-            .setContentText("${state.activeProfileName} • DoH & Threat Shield")
+            .setContentText("${state.activeProfileName} • $shieldTag")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openAppIntent)
@@ -270,18 +300,16 @@ class AegisVpnService : VpnService() {
                     return@launch
                 }
                 val storedSplitApps = repo.getSplitTunnelPackages()
-                val isGameFocusMode = prefs.gameBoosterEnabled && prefs.gameBoosterPackage.isNotBlank()
-                val effectiveSplitMode = SecurityDataRepository.resolveEffectiveSplitMode(prefs)
-                val isPerAppFirewallMode = !isGameFocusMode && effectiveSplitMode == SplitTunnelMode.FIREWALL_BLOCK_SELECTED
-                val splitApps = SecurityDataRepository.resolveEffectiveSplitPackages(prefs, storedSplitApps)
+                val splitApps = storedSplitApps.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+                val effectiveSplitMode = prefs.splitTunnelMode
+                val isPerAppFirewallMode =
+                    effectiveSplitMode == SplitTunnelMode.FIREWALL_BLOCK_SELECTED && splitApps.isNotEmpty()
 
                 val profileName = when {
-                    isGameFocusMode -> "Game Focus: ${prefs.gameBoosterAppName.ifBlank { prefs.gameBoosterPackage }}"
                     isPerAppFirewallMode -> "Velo Per-App Firewall"
                     else -> profile?.name ?: "Velo Local Privacy Shield"
                 }
                 val regionLabel = when {
-                    isGameFocusMode -> "Chỉ cho phép Game + Whitelist • DNS ${prefs.dnsProvider.ipAddress}"
                     isPerAppFirewallMode -> "10.0.0.2/32 • Chặn ${splitApps.size} app • DNS ${prefs.dnsProvider.label}"
                     else -> profile?.regionLabel ?: "Giữ nguyên IP gốc • Lọc DNS DoH nội bộ"
                 }
@@ -289,12 +317,12 @@ class AegisVpnService : VpnService() {
                     runCatching { VpnProtocol.valueOf(it).displayName }.getOrNull()
                 } ?: VpnProtocol.LOCAL_SHIELD.displayName
                 val isLocalDnsOnly = profile?.isLocalDnsOnly ?: true
-                val virtualIp = if (isPerAppFirewallMode || isGameFocusMode) {
+                val virtualIp = if (isPerAppFirewallMode) {
                     "10.0.0.2"
                 } else {
                     profile?.virtualIp?.ifBlank { "10.88.0.2" } ?: "10.88.0.2"
                 }
-                val virtualPrefix = if (isPerAppFirewallMode || isGameFocusMode) 32 else 24
+                val virtualPrefix = if (isPerAppFirewallMode) 32 else 24
                 val mtu = profile?.mtu?.coerceIn(1280, 1500) ?: 1500
 
                 stateHolder.setConnecting(
@@ -319,21 +347,7 @@ class AegisVpnService : VpnService() {
                     builder.setMetered(false)
                 }
 
-                if (isGameFocusMode) {
-                    // Game Focus Tunnel: capture all non-game background apps into 0.0.0.0/0 sinkhole TUN
-                    // while allowing only the selected game, Google Play Services, user whitelist, and Velo VPN direct network access.
-                    builder.addDnsServer(prefs.dnsProvider.ipAddress)
-                    builder.addDnsServer(prefs.dnsProvider.secondaryIp)
-                    builder.addRoute("0.0.0.0", 0)
-                    runCatching {
-                        builder.addAddress("fd00:10::2", 128)
-                        builder.addRoute("::", 0)
-                    }
-                    val bypassPackages = (splitApps + packageName).distinct()
-                    for (pkg in bypassPackages) {
-                        runCatching { builder.addDisallowedApplication(pkg) }
-                    }
-                } else if (isPerAppFirewallMode) {
+                if (isPerAppFirewallMode) {
                     // Per-App Local Firewall (10.0.0.2/32):
                     // Allowed apps bypass the local TUN via addDisallowedApplication() to keep native speed,
                     // while blocked apps stay inside 0.0.0.0/0 + ::/0 local TUN where packets are dropped on-device.
@@ -348,7 +362,7 @@ class AegisVpnService : VpnService() {
                             builder.addRoute("::", 0)
                         }
                     }
-                    val blockedSet = splitApps.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+                    val blockedSet = splitApps.toSet()
                     val installedApps = runCatching {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             packageManager.getInstalledApplications(android.content.pm.PackageManager.ApplicationInfoFlags.of(0L))
@@ -365,14 +379,20 @@ class AegisVpnService : VpnService() {
                         }
                     }
                 } else {
-                    // Normal Local Privacy Shield: route ONLY DNS virtual IP (10.88.0.1/32, port 53) into TUN
-                    // so browsing, gaming, and streaming never drop connectivity on Android 9-16.
-                    if (prefs.dnsProvider != DnsProvider.DEFAULT) {
-                        builder.addDnsServer(prefs.dnsProvider.ipAddress)
-                        builder.addDnsServer(prefs.dnsProvider.secondaryIp)
-                    }
+                    // Normal Local Privacy Shield: route ONLY local virtual DNS (10.88.0.1/32 & fd00:88::1/128)
+                    // into tun0 so ALL DNS queries are intercepted locally without leaking to ISP/public DNS.
                     builder.addDnsServer(VIRTUAL_DNS_V4)
                     builder.addRoute(VIRTUAL_DNS_V4, 32)
+                    val ipv6Ready = runCatching {
+                        builder.addAddress(VIRTUAL_CLIENT_V6, 128)
+                        true
+                    }.getOrDefault(false)
+                    if (ipv6Ready) {
+                        runCatching {
+                            builder.addDnsServer(VIRTUAL_DNS_V6)
+                            builder.addRoute(VIRTUAL_DNS_V6, 128)
+                        }
+                    }
 
                     val externalAllowedApps = splitApps.filter { it != packageName }
                     if (effectiveSplitMode == SplitTunnelMode.INCLUDE_ONLY_SELECTED &&
@@ -400,21 +420,19 @@ class AegisVpnService : VpnService() {
                 }
                 vpnInterface = pfd
                 isRunning = true
-                val activeDnsBadge = if (isGameFocusMode || isPerAppFirewallMode) {
+                val activeDnsBadge = if (isPerAppFirewallMode) {
                     if (prefs.dnsProvider == DnsProvider.DEFAULT) "System DNS" else prefs.dnsProvider.ipAddress
                 } else {
                     VIRTUAL_DNS_V4
                 }
                 stateHolder.setConnected(activeDnsBadge)
 
-                val primaryDohUrl = prefs.dnsProvider.dohUrl
-                val fallbackDnsIp = profile?.dnsServer?.takeIf { it.contains('.') } ?: prefs.dnsProvider.ipAddress
+                val fallbackDnsIp = prefs.dnsProvider.ipAddress.takeIf { it.contains('.') } ?: "1.1.1.1"
 
                 runPacketLoop(
                     pfd = pfd,
-                    primaryDohUrl = primaryDohUrl,
                     fallbackDnsIp = fallbackDnsIp,
-                    dropAllTunTraffic = isGameFocusMode || isPerAppFirewallMode
+                    dropAllTunTraffic = isPerAppFirewallMode
                 )
             } catch (ce: CancellationException) {
                 throw ce
@@ -436,6 +454,10 @@ class AegisVpnService : VpnService() {
                     app.repository.preferencesFlow
                 ) { rules, prefs -> rules to prefs }
                     .collect { (rules, prefs) ->
+                        activeDnsProvider = prefs.dnsProvider
+                        if (prefs.dnsProvider == DnsProvider.DEFAULT) {
+                            systemDnsServers = resolveUnderlyingSystemDnsServers()
+                        }
                         filterEngine.updateRules(rules, prefs)
                     }
             }
@@ -444,14 +466,38 @@ class AegisVpnService : VpnService() {
 
     private suspend fun reloadRulesSnapshot() {
         val app = application as AegisApplication
+        app.repository.ensureSeeded()
         val rules = app.repository.getEnabledRules()
         val prefs = app.repository.preferencesFlow.first()
+        activeDnsProvider = prefs.dnsProvider
+        systemDnsServers = resolveUnderlyingSystemDnsServers()
         filterEngine.updateRules(rules, prefs)
+    }
+
+    private fun resolveUnderlyingSystemDnsServers(): List<String> {
+        return runCatching {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return emptyList()
+            val candidates = mutableListOf<InetAddress>()
+            @Suppress("DEPRECATION")
+            val networks = cm.allNetworks
+            for (network in networks) {
+                val caps = cm.getNetworkCapabilities(network) ?: continue
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
+                val lp = cm.getLinkProperties(network) ?: continue
+                candidates.addAll(lp.dnsServers)
+            }
+            candidates
+                .sortedByDescending { it is Inet4Address }
+                .mapNotNull { it.hostAddress?.substringBefore('%') }
+                .filter { it.isNotBlank() && it != VIRTUAL_DNS_V4 && it != VIRTUAL_DNS_V6 }
+                .distinct()
+        }.getOrDefault(emptyList())
     }
 
     private fun runPacketLoop(
         pfd: ParcelFileDescriptor,
-        primaryDohUrl: String,
         fallbackDnsIp: String,
         dropAllTunTraffic: Boolean
     ) {
@@ -459,79 +505,86 @@ class AegisVpnService : VpnService() {
         val app = application as AegisApplication
         val writeLock = Any()
         val dnsSemaphore = Semaphore(permits = 32)
+        val workersJob = SupervisorJob()
+        val workersScope = CoroutineScope(workersJob + Dispatchers.IO + scopeExceptionHandler)
 
-        FileInputStream(pfd.fileDescriptor).use { input ->
-            FileOutputStream(pfd.fileDescriptor).use { output ->
-                while (!Thread.currentThread().isInterrupted && vpnInterface != null) {
-                    val length = try {
-                        input.read(buffer)
-                    } catch (_: Throwable) {
-                        break
-                    }
-                    if (length <= 0) continue
-                    // In Game Focus or Per-App Firewall mode, blocked apps' traffic hits 0.0.0.0/0 TUN and is silently dropped.
-                    if (dropAllTunTraffic) continue
+        try {
+            FileInputStream(pfd.fileDescriptor).use { input ->
+                FileOutputStream(pfd.fileDescriptor).use { output ->
+                    while (!Thread.currentThread().isInterrupted && vpnInterface != null) {
+                        val length = try {
+                            input.read(buffer)
+                        } catch (_: Throwable) {
+                            break
+                        }
+                        if (length <= 0) continue
+                        // In Per-App Firewall mode, blocked apps' traffic hits 0.0.0.0/0 TUN and is silently dropped.
+                        if (dropAllTunTraffic) continue
 
-                    val parsed = DnsPacketProcessor.parseIpv4UdpDns(buffer, length) ?: continue
-                    if (!dnsSemaphore.tryAcquire()) {
-                        // Drop excess burst packet cleanly so UDP retries gracefully instead of OOMing workers
-                        continue
-                    }
-                    serviceScope.launch {
-                        try {
-                            val decision = filterEngine.evaluate(parsed.queryDomain)
-                            val dnsReplyBytes: ByteArray? = if (decision.isBlocked) {
-                                val cat = decision.matchedCategory ?: RuleCategory.CUSTOM_BLOCK
-                                val attribution = AppAttributionHelper.resolveForDnsPacket(
-                                    this@AegisVpnService,
-                                    parsed
-                                )
-                                app.vpnStateHolder.recordBlocked(
-                                    isAd = (cat == RuleCategory.AD || cat == RuleCategory.SOCIAL_TRACKER),
-                                    appPackageName = attribution.packageName
-                                )
-                                runCatching {
-                                    app.repository.recordThreatLog(
-                                        domain = parsed.queryDomain,
-                                        category = cat,
-                                        actionTaken = "BLOCKED",
-                                        appPackageName = attribution.packageName,
-                                        appLabel = attribution.appLabel
+                        val parsed = DnsPacketProcessor.parseDnsUdpPacket(buffer, length) ?: continue
+                        if (!dnsSemaphore.tryAcquire()) {
+                            // Drop excess burst packet cleanly so UDP retries gracefully instead of OOMing workers
+                            continue
+                        }
+                        workersScope.launch {
+                            try {
+                                val decision = filterEngine.evaluate(parsed.queryDomain)
+                                val dnsReplyBytes: ByteArray? = if (decision.isBlocked) {
+                                    val cat = decision.matchedCategory ?: RuleCategory.CUSTOM_BLOCK
+                                    val attribution = AppAttributionHelper.resolveForDnsPacket(
+                                        this@AegisVpnService,
+                                        parsed
                                     )
-                                }
-                                DnsPacketProcessor.buildNxDomainDnsPayload(parsed.dnsPayload)
-                            } else {
-                                app.vpnStateHolder.recordQueryAllowed()
-                                forwardDnsWithFallback(primaryDohUrl, fallbackDnsIp, parsed.dnsPayload)
-                            }
-
-                            if (dnsReplyBytes != null && vpnInterface != null) {
-                                val ipPacket = DnsPacketProcessor.buildIpv4UdpResponse(parsed, dnsReplyBytes)
-                                synchronized(writeLock) {
+                                    app.vpnStateHolder.recordBlocked(
+                                        isAd = (cat == RuleCategory.AD || cat == RuleCategory.SOCIAL_TRACKER),
+                                        appPackageName = attribution.packageName
+                                    )
                                     runCatching {
-                                        output.write(ipPacket)
-                                        output.flush()
+                                        app.repository.recordThreatLog(
+                                            domain = parsed.queryDomain,
+                                            category = cat,
+                                            actionTaken = "BLOCKED",
+                                            appPackageName = attribution.packageName,
+                                            appLabel = attribution.appLabel
+                                        )
+                                    }
+                                    DnsPacketProcessor.buildNxDomainDnsPayload(parsed.dnsPayload)
+                                } else {
+                                    app.vpnStateHolder.recordQueryAllowed()
+                                    forwardDnsWithFallback(activeDnsProvider, fallbackDnsIp, parsed.dnsPayload)
+                                }
+
+                                if (dnsReplyBytes != null && vpnInterface != null) {
+                                    val ipPacket = DnsPacketProcessor.buildDnsUdpResponse(parsed, dnsReplyBytes)
+                                    synchronized(writeLock) {
+                                        runCatching {
+                                            output.write(ipPacket)
+                                            output.flush()
+                                        }
                                     }
                                 }
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (_: Throwable) {
+                                // Never let an individual DNS packet failure kill the tunnel
+                            } finally {
+                                dnsSemaphore.release()
                             }
-                        } catch (ce: CancellationException) {
-                            throw ce
-                        } catch (_: Throwable) {
-                            // Never let an individual DNS packet failure kill the tunnel
-                        } finally {
-                            dnsSemaphore.release()
                         }
                     }
                 }
             }
+        } finally {
+            workersJob.cancel()
         }
     }
 
     private fun forwardDnsWithFallback(
-        primaryDohUrl: String,
+        provider: DnsProvider,
         fallbackDnsIp: String,
         queryPayload: ByteArray
     ): ByteArray? {
+        val primaryDohUrl = provider.dohUrl
         if (primaryDohUrl.isNotBlank()) {
             // 1. Primary encrypted DoH (Cloudflare / Quad9 / AdGuard / Google / Mullvad)
             forwardDnsOverHttps(primaryDohUrl, queryPayload)?.let { return it }
@@ -543,11 +596,21 @@ class AegisVpnService : VpnService() {
                 DnsProvider.CLOUDFLARE.dohUrl
             }
             forwardDnsOverHttps(secondaryUrl, queryPayload)?.let { return it }
+
+            // 3. Protected UDP port 53 fallback to chosen provider IPs
+            forwardProtectedUdpDns(provider.ipAddress, queryPayload)?.let { return it }
+            forwardProtectedUdpDns(provider.secondaryIp, queryPayload)?.let { return it }
+        } else {
+            // System Default DNS chosen: query underlying physical network's DNS via protect()ed socket
+            for (sysIp in systemDnsServers) {
+                forwardProtectedUdpDns(sysIp, queryPayload)?.let { return it }
+            }
         }
 
-        // 3. Protected UDP port 53 fallback (also used when System Default DNS is chosen)
+        // 4. Final resilient protected UDP port 53 fallbacks
         return forwardProtectedUdpDns(fallbackDnsIp, queryPayload)
             ?: forwardProtectedUdpDns("1.1.1.1", queryPayload)
+            ?: forwardProtectedUdpDns("8.8.8.8", queryPayload)
     }
 
     private fun forwardDnsOverHttps(dohUrl: String, queryPayload: ByteArray): ByteArray? {

@@ -83,7 +83,7 @@ class SecurityDataRepository(
                     }
                 }
                 val prefs = prefsRepo.preferencesFlow.first()
-                val currentFilterVersion = 3
+                val currentFilterVersion = 4
                 if (ruleDao.countRules() == 0) {
                     ruleDao.insertAll(DefaultSecuritySeed.defaultFilterRules())
                     prefsRepo.setFilterSeedVersion(currentFilterVersion)
