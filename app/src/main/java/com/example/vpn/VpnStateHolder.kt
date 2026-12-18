@@ -52,9 +52,55 @@ data class VpnRuntimeState(
         get() = adsBlockedSession * 55_000L + threatsBlockedSession * 28_000L
 }
 
+data class RecentDnsQueryLog(
+    val domain: String,
+    val categoryName: String,
+    val blocked: Boolean,
+    val appPackageName: String,
+    val timestampMillis: Long
+)
+
 class VpnStateHolder {
     private val _state = MutableStateFlow(VpnRuntimeState())
     val state: StateFlow<VpnRuntimeState> = _state.asStateFlow()
+
+    private val dnsLogLock = Any()
+    private val recentDnsRingBuffer = ArrayDeque<RecentDnsQueryLog>(MAX_DNS_LOG_ENTRIES)
+
+    fun recordDnsLogInMemory(
+        domain: String,
+        categoryName: String,
+        blocked: Boolean,
+        appPackageName: String = "",
+        timestampMillis: Long = System.currentTimeMillis()
+    ) {
+        synchronized(dnsLogLock) {
+            if (recentDnsRingBuffer.size >= MAX_DNS_LOG_ENTRIES) {
+                recentDnsRingBuffer.removeFirst()
+            }
+            recentDnsRingBuffer.addLast(
+                RecentDnsQueryLog(
+                    domain = domain,
+                    categoryName = categoryName,
+                    blocked = blocked,
+                    appPackageName = appPackageName,
+                    timestampMillis = timestampMillis
+                )
+            )
+        }
+    }
+
+    fun recentDnsLogsSnapshot(): List<RecentDnsQueryLog> {
+        synchronized(dnsLogLock) {
+            return recentDnsRingBuffer.toList()
+        }
+    }
+
+    fun clearRecentDnsLogs() {
+        synchronized(dnsLogLock) {
+            recentDnsRingBuffer.clear()
+        }
+    }
 
     fun setConnecting(
         profileName: String,
@@ -94,6 +140,7 @@ class VpnStateHolder {
                 adsBlockedSession = if (keepSessionStart) it.adsBlockedSession else 0,
                 threatsBlockedSession = if (keepSessionStart) it.threatsBlockedSession else 0,
                 queriesInspectedSession = if (keepSessionStart) it.queriesInspectedSession else 0,
+                sessionAppTrackerCounts = if (keepSessionStart) it.sessionAppTrackerCounts else emptyMap(),
                 rxBytes = 0L,
                 txBytes = 0L,
                 rxSpeedBytesPerSec = 0L,
@@ -177,6 +224,12 @@ class VpnStateHolder {
             val updatedAppCounts = if (appPackageName.isNotBlank()) {
                 val mutable = current.sessionAppTrackerCounts.toMutableMap()
                 mutable[appPackageName] = (mutable[appPackageName] ?: 0) + 1
+                if (mutable.size > MAX_TRACKED_APP_COUNTS) {
+                    val lowestKey = mutable.minByOrNull { it.value }?.key
+                    if (lowestKey != null && lowestKey != appPackageName) {
+                        mutable.remove(lowestKey)
+                    }
+                }
                 mutable.toMap()
             } else {
                 current.sessionAppTrackerCounts
@@ -191,15 +244,18 @@ class VpnStateHolder {
     }
 
     fun updateTrafficStats(rxBytes: Long, txBytes: Long) {
-        _state.update { it.copy(rxBytes = rxBytes, txBytes = txBytes) }
+        _state.update {
+            if (it.rxBytes == rxBytes && it.txBytes == txBytes) it
+            else it.copy(rxBytes = rxBytes, txBytes = txBytes)
+        }
     }
 
     fun updateSpeedStats(rxBytesPerSec: Long, txBytesPerSec: Long) {
+        val cleanRx = rxBytesPerSec.coerceAtLeast(0L)
+        val cleanTx = txBytesPerSec.coerceAtLeast(0L)
         _state.update {
-            it.copy(
-                rxSpeedBytesPerSec = rxBytesPerSec.coerceAtLeast(0L),
-                txSpeedBytesPerSec = txBytesPerSec.coerceAtLeast(0L)
-            )
+            if (it.rxSpeedBytesPerSec == cleanRx && it.txSpeedBytesPerSec == cleanTx) it
+            else it.copy(rxSpeedBytesPerSec = cleanRx, txSpeedBytesPerSec = cleanTx)
         }
     }
 
@@ -268,5 +324,10 @@ class VpnStateHolder {
             if (it.publicWifiWarningOpen == isOpenWifi) it
             else it.copy(publicWifiWarningOpen = isOpenWifi)
         }
+    }
+
+    companion object {
+        const val MAX_DNS_LOG_ENTRIES = 80
+        const val MAX_TRACKED_APP_COUNTS = 80
     }
 }

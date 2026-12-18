@@ -23,6 +23,8 @@ data class GameSystemTelemetry(
     val ramUsagePercent: Int = 0,
     val batteryLevel: Int = 0,
     val batteryTempCelsius: Float = 0f,
+    val temperatureSource: ThermalSource = ThermalSource.UNAVAILABLE,
+    val screenRefreshHz: Int = -1,
     val isCharging: Boolean = false,
     val isDndActive: Boolean = false,
     val hasDndPermission: Boolean = false,
@@ -40,7 +42,24 @@ data class GameBoostExecutionResult(
 class GameBoosterSystemController(
     context: Context
 ) {
+    class FastHudMetrics(
+        @JvmField var ramValid: Boolean = false,
+        @JvmField var ramUsagePercent: Int = 0,
+        @JvmField var ramUsedTenthsGb: Int = 0,
+        @JvmField var ramTotalTenthsGb: Int = 0,
+        @JvmField var batteryLevel: Int = 0,
+        @JvmField var batteryTempTenths: Int = -1,
+        @JvmField var tempSourceCode: Int = TelemetryMetricsHelper.TEMP_SOURCE_NONE,
+        @JvmField var isCharging: Boolean = false
+    )
+
     private val appContext: Context = context.applicationContext
+    private val activityManager: ActivityManager? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+    }
+    private val memInfoLock = Any()
+    private val reusableMemInfo = ActivityManager.MemoryInfo()
+    private val batteryChangedFilter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
 
     @Volatile
     private var previousInterruptionFilter: Int? = null
@@ -55,7 +74,7 @@ class GameBoosterSystemController(
     private var cachedBatteryLevel: Int = -1
 
     @Volatile
-    private var cachedBatteryTempC: Float = -1f
+    private var cachedBatteryTempTenths: Int = -1
 
     @Volatile
     private var cachedIsCharging: Boolean = false
@@ -77,13 +96,18 @@ class GameBoosterSystemController(
         if (level >= 0 && scale > 0) {
             cachedBatteryLevel = ((level * 100f) / scale).toInt().coerceIn(0, 100)
         }
-        val tempTenths = batteryIntent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)
-        if (tempTenths > 0) {
-            cachedBatteryTempC = tempTenths / 10f
-        }
+        val rawTempTenths = batteryIntent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+        cachedBatteryTempTenths = TelemetryMetricsHelper.parseBatteryTempTenths(rawTempTenths)
         val status = batteryIntent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
         cachedIsCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
             status == BatteryManager.BATTERY_STATUS_FULL
+    }
+
+    private fun refreshBatteryFromStickyIntent() {
+        runCatching {
+            val sticky = appContext.registerReceiver(null, batteryChangedFilter)
+            if (sticky != null) parseBatteryIntent(sticky)
+        }
     }
 
     fun registerBatteryReceiver() {
@@ -92,7 +116,7 @@ class GameBoosterSystemController(
             val sticky = ContextCompat.registerReceiver(
                 appContext,
                 batteryReceiver,
-                IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+                batteryChangedFilter,
                 ContextCompat.RECEIVER_NOT_EXPORTED
             )
             if (sticky != null) parseBatteryIntent(sticky)
@@ -127,49 +151,67 @@ class GameBoosterSystemController(
     }
 
     private fun readAvailMemoryBytes(): Long {
-        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return 0L
-        val memInfo = ActivityManager.MemoryInfo()
-        runCatching { am.getMemoryInfo(memInfo) }
-        return memInfo.availMem.coerceAtLeast(0L)
+        val am = activityManager ?: return 0L
+        synchronized(memInfoLock) {
+            runCatching { am.getMemoryInfo(reusableMemInfo) }
+            return reusableMemInfo.availMem.coerceAtLeast(0L)
+        }
+    }
+
+    /** Zero-allocation telemetry read for Game HUD overlay ticks. */
+    fun readFastHudMetrics(out: FastHudMetrics) {
+        synchronized(memInfoLock) {
+            val (pct, usedTenths, totalTenths) = TelemetryMetricsHelper.readFreshRamPercent(
+                activityManager,
+                reusableMemInfo
+            )
+            out.ramValid = pct >= 0 && totalTenths > 0
+            out.ramUsagePercent = pct.coerceAtLeast(0)
+            out.ramUsedTenthsGb = usedTenths
+            out.ramTotalTenthsGb = totalTenths
+        }
+
+        // Always re-read sticky ACTION_BATTERY_CHANGED so EXTRA_TEMPERATURE and level stay current
+        refreshBatteryFromStickyIntent()
+        val tempReading = TelemetryMetricsHelper.resolveBestTemperature(cachedBatteryTempTenths)
+
+        out.batteryLevel = cachedBatteryLevel.coerceAtLeast(0)
+        out.batteryTempTenths = tempReading.tenths
+        out.tempSourceCode = TelemetryMetricsHelper.toSourceCode(tempReading.source)
+        out.isCharging = cachedIsCharging
     }
 
     fun readSystemTelemetry(): GameSystemTelemetry {
-        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        val memInfo = ActivityManager.MemoryInfo()
-        if (am != null) {
-            runCatching { am.getMemoryInfo(memInfo) }
-        }
-        val totalBytes = memInfo.totalMem.coerceAtLeast(1L)
-        val availBytes = memInfo.availMem.coerceIn(0L, totalBytes)
-        val usedBytes = (totalBytes - availBytes).coerceAtLeast(0L)
-
-        val totalMb = (totalBytes / (1024L * 1024L)).coerceAtLeast(1L)
-        val availMb = (availBytes / (1024L * 1024L)).coerceIn(0L, totalMb)
-        val usedMb = (totalMb - availMb).coerceAtLeast(0L)
-        val totalGb = totalBytes.toFloat() / (1024f * 1024f * 1024f)
-        val usedGb = usedBytes.toFloat() / (1024f * 1024f * 1024f)
-        val ramPct = kotlin.math.round((usedBytes * 100.0) / totalBytes).toInt().coerceIn(0, 100)
-
-        if (!batteryReceiverRegistered || cachedBatteryLevel < 0 || cachedBatteryTempC <= 0f) {
-            runCatching {
-                val sticky = appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-                if (sticky != null) parseBatteryIntent(sticky)
-            }
+        val ramStats = synchronized(memInfoLock) {
+            reusableMemInfo.totalMem = 0L
+            reusableMemInfo.availMem = 0L
+            val ok = activityManager?.let { am ->
+                runCatching { am.getMemoryInfo(reusableMemInfo) }.isSuccess
+            } ?: false
+            TelemetryMetricsHelper.computeRamStats(
+                totalBytesRaw = reusableMemInfo.totalMem,
+                availBytesRaw = reusableMemInfo.availMem,
+                memInfoValid = ok
+            )
         }
 
+        refreshBatteryFromStickyIntent()
         val batteryPct = cachedBatteryLevel.coerceAtLeast(0)
-        val batteryTempC = if (cachedBatteryTempC > 0f) cachedBatteryTempC else 0f
+        val tempReading = TelemetryMetricsHelper.resolveBestTemperature(cachedBatteryTempTenths)
         val isCharging = cachedIsCharging
+        val refreshHz = TelemetryMetricsHelper.resolveDisplayRefreshRateHz(appContext)
 
         return GameSystemTelemetry(
-            ramUsedMb = usedMb,
-            ramTotalMb = totalMb,
-            ramAvailMb = availMb,
-            ramUsedGb = usedGb,
-            ramTotalGb = totalGb,
-            ramUsagePercent = ramPct,
+            ramUsedMb = ramStats.usedMb,
+            ramTotalMb = ramStats.totalMb,
+            ramAvailMb = ramStats.availMb,
+            ramUsedGb = ramStats.usedGb,
+            ramTotalGb = ramStats.totalGb,
+            ramUsagePercent = ramStats.usagePercent.coerceAtLeast(0),
             batteryLevel = batteryPct,
-            batteryTempCelsius = batteryTempC,
+            batteryTempCelsius = tempReading.celsius,
+            temperatureSource = tempReading.source,
+            screenRefreshHz = refreshHz,
             isCharging = isCharging,
             isDndActive = isDndCurrentlyActive(),
             hasDndPermission = hasDndPermission(),

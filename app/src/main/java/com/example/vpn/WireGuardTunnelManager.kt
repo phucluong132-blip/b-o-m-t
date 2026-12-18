@@ -182,7 +182,7 @@ class WireGuardTunnelManager(
                         txBytes = stats.totalTx()
                     )
                 }
-                delay(1000L)
+                delay(2000L)
             }
         }
     }

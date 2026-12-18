@@ -418,6 +418,8 @@ interface AppStrings {
     val appUpdateShowLess: String
     val appUpdateFullChangelogLabel: String
     val appUpdateOpenLinkLabel: String
+    val gameTempSourceThermalZone: String
+    val gameTempSourceBattery: String
 }
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

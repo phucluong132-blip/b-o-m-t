@@ -182,47 +182,16 @@ fun AegisRootApp(viewModel: AegisViewModel) {
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val shouldShowOnboarding by viewModel.shouldShowOnboarding.collectAsStateWithLifecycle()
     val servers by viewModel.serverProfiles.collectAsStateWithLifecycle()
-    val filterRules by viewModel.filterRules.collectAsStateWithLifecycle()
-    val threatLogs by viewModel.threatLogs.collectAsStateWithLifecycle()
-    val dailyStats7Days by viewModel.dailyStats7Days.collectAsStateWithLifecycle()
-    val totalBlockedEver by viewModel.totalBlockedEver.collectAsStateWithLifecycle()
-    val totalSavedBytesLifetime by viewModel.totalSavedBytesLifetime.collectAsStateWithLifecycle()
-    val publicIpInfo by viewModel.publicIpInfo.collectAsStateWithLifecycle()
-    val isFetchingIp by viewModel.isFetchingIp.collectAsStateWithLifecycle()
     val isIgnoringBatteryOptimizations by viewModel.isIgnoringBatteryOptimizations.collectAsStateWithLifecycle()
-    val filteredApps by viewModel.filteredApps.collectAsStateWithLifecycle()
-    val topTrackingApps by viewModel.topTrackingApps.collectAsStateWithLifecycle()
-    val appSearchQuery by viewModel.appSearchQuery.collectAsStateWithLifecycle()
-    val selectedSplitCount by viewModel.selectedSplitCount.collectAsStateWithLifecycle()
-    val auditReport by viewModel.auditReport.collectAsStateWithLifecycle()
-    val isAuditing by viewModel.isAuditing.collectAsStateWithLifecycle()
-    val quickDnsCheckResult by viewModel.quickDnsCheckResult.collectAsStateWithLifecycle()
-    val isCheckingQuickDns by viewModel.isCheckingQuickDns.collectAsStateWithLifecycle()
-    val tunnelSpeedResult by viewModel.tunnelSpeedResult.collectAsStateWithLifecycle()
-    val isRunningSpeedTest by viewModel.isRunningSpeedTest.collectAsStateWithLifecycle()
     val selectedGameApp by viewModel.selectedGameApp.collectAsStateWithLifecycle()
-    val gamePickerApps by viewModel.gamePickerApps.collectAsStateWithLifecycle()
-    val gamingLatency by viewModel.gamingLatency.collectAsStateWithLifecycle()
-    val isMeasuringGamingLatency by viewModel.isMeasuringGamingLatency.collectAsStateWithLifecycle()
-    val isActivatingGameBooster by viewModel.isActivatingGameBooster.collectAsStateWithLifecycle()
-    val dnsProviderLatencies by viewModel.dnsProviderLatencies.collectAsStateWithLifecycle()
-    val isPingingDnsProviders by viewModel.isPingingDnsProviders.collectAsStateWithLifecycle()
-    val isPinging by viewModel.isPingingServers.collectAsStateWithLifecycle()
-    val rotationCountdownSeconds by viewModel.rotationCountdownSeconds.collectAsStateWithLifecycle()
     val nextRotationServer by viewModel.nextRotationServer.collectAsStateWithLifecycle()
     val appUpdateStatus by viewModel.appUpdateStatus.collectAsStateWithLifecycle()
     val rollbackStatus by viewModel.rollbackStatus.collectAsStateWithLifecycle()
     val pendingInstallApk by viewModel.pendingInstallApk.collectAsStateWithLifecycle()
     val pendingIkev2ConsentIntent by viewModel.pendingIkev2ConsentIntent.collectAsStateWithLifecycle()
     val pendingOpenVpnAuthProfile by viewModel.pendingOpenVpnAuthProfile.collectAsStateWithLifecycle()
-    val systemTelemetry by viewModel.systemTelemetry.collectAsStateWithLifecycle()
-    val deviceTelemetry by viewModel.deviceTelemetry.collectAsStateWithLifecycle()
-    val livePingMs by viewModel.livePingMs.collectAsStateWithLifecycle()
-    val lastBoostExecution by viewModel.lastBoostExecution.collectAsStateWithLifecycle()
     val pendingLaunchGamePackage by viewModel.pendingLaunchGamePackage.collectAsStateWithLifecycle()
-    val allInstalledAppsForGameAdd by viewModel.allInstalledAppsForGameAdd.collectAsStateWithLifecycle()
     var pendingGameBoostItem by remember { mutableStateOf<com.example.data.repository.InstalledAppItem?>(null) }
-    var pendingGameBoostActivity by remember { mutableStateOf<Activity?>(null) }
     var pendingNetworkFirewallToggle by remember { mutableStateOf(false) }
     var pendingExportRulePackJson by remember { mutableStateOf<String?>(null) }
     val wireGuardPoolCount = remember(servers) {
@@ -238,7 +207,6 @@ fun AegisRootApp(viewModel: AegisViewModel) {
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshBatteryOptimizationStatus()
                 viewModel.syncGameBoosterPermissionsOnResume()
-                viewModel.refreshDeviceTelemetry()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -369,13 +337,11 @@ fun AegisRootApp(viewModel: AegisViewModel) {
         contract = ActivityResultContracts.RequestPermission()
     ) {
         val pendingGame = pendingGameBoostItem
-        val pendingActivity = pendingGameBoostActivity
         val pendingNetFirewall = pendingNetworkFirewallToggle
         pendingGameBoostItem = null
-        pendingGameBoostActivity = null
         pendingNetworkFirewallToggle = false
         when {
-            pendingGame != null -> viewModel.activateGameNetworkBoost(pendingGame, activity = pendingActivity)
+            pendingGame != null -> viewModel.activateGameNetworkBoost(pendingGame, activity = context.findHostActivity())
             pendingNetFirewall -> viewModel.setGameNetworkFirewallEnabled(true, selectedGameApp)
             else -> viewModel.startVpnService()
         }
@@ -389,13 +355,11 @@ fun AegisRootApp(viewModel: AegisViewModel) {
             ) == PackageManager.PERMISSION_GRANTED
             if (granted) {
                 val pendingGame = pendingGameBoostItem
-                val pendingActivity = pendingGameBoostActivity
                 val pendingNetFirewall = pendingNetworkFirewallToggle
                 pendingGameBoostItem = null
-                pendingGameBoostActivity = null
                 pendingNetworkFirewallToggle = false
                 when {
-                    pendingGame != null -> viewModel.activateGameNetworkBoost(pendingGame, activity = pendingActivity)
+                    pendingGame != null -> viewModel.activateGameNetworkBoost(pendingGame, activity = context.findHostActivity())
                     pendingNetFirewall -> viewModel.setGameNetworkFirewallEnabled(true, selectedGameApp)
                     else -> viewModel.startVpnService()
                 }
@@ -404,13 +368,11 @@ fun AegisRootApp(viewModel: AegisViewModel) {
             }
         } else {
             val pendingGame = pendingGameBoostItem
-            val pendingActivity = pendingGameBoostActivity
             val pendingNetFirewall = pendingNetworkFirewallToggle
             pendingGameBoostItem = null
-            pendingGameBoostActivity = null
             pendingNetworkFirewallToggle = false
             when {
-                pendingGame != null -> viewModel.activateGameNetworkBoost(pendingGame, activity = pendingActivity)
+                pendingGame != null -> viewModel.activateGameNetworkBoost(pendingGame, activity = context.findHostActivity())
                 pendingNetFirewall -> viewModel.setGameNetworkFirewallEnabled(true, selectedGameApp)
                 else -> viewModel.startVpnService()
             }
@@ -446,7 +408,6 @@ fun AegisRootApp(viewModel: AegisViewModel) {
             startVpnAfterPermission()
         } else {
             pendingGameBoostItem = null
-            pendingGameBoostActivity = null
             pendingNetworkFirewallToggle = false
             scope.launch {
                 snackbarHostState.showSnackbar(strings.vpnPermissionDenied)
@@ -573,7 +534,6 @@ fun AegisRootApp(viewModel: AegisViewModel) {
 
         if (!preferences.hasAcceptedDisclosure || needsVpnPrepare || needsNotifPermission) {
             pendingGameBoostItem = game
-            pendingGameBoostActivity = hostActivity
             if (!preferences.hasAcceptedDisclosure) {
                 showDisclosureDialog = true
             } else {
@@ -585,7 +545,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
     }
 
     val requestBoostAndPlayGame: (com.example.data.repository.InstalledAppItem) -> Unit = { game ->
-        requestBoostAndPlayGameWithActivity(game, context as? Activity)
+        requestBoostAndPlayGameWithActivity(game, context.findHostActivity())
     }
 
     val requestToggleGameNetworkFirewall: (Boolean) -> Unit = { enable ->
@@ -600,7 +560,6 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                 ) != PackageManager.PERMISSION_GRANTED
             if (!preferences.hasAcceptedDisclosure || prepareIntent != null || needsNotifPermission) {
                 pendingGameBoostItem = null
-                pendingGameBoostActivity = null
                 pendingNetworkFirewallToggle = true
                 if (!preferences.hasAcceptedDisclosure) {
                     showDisclosureDialog = true
@@ -773,6 +732,23 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                         modifier = Modifier.weight(1f)
                     ) {
                         composable(ROUTE_SHIELD) {
+                            val publicIpInfo by viewModel.publicIpInfo.collectAsStateWithLifecycle()
+                            val isFetchingIp by viewModel.isFetchingIp.collectAsStateWithLifecycle()
+                            val quickDnsCheckResult by viewModel.quickDnsCheckResult.collectAsStateWithLifecycle()
+                            val isCheckingQuickDns by viewModel.isCheckingQuickDns.collectAsStateWithLifecycle()
+                            val tunnelSpeedResult by viewModel.tunnelSpeedResult.collectAsStateWithLifecycle()
+                            val isRunningSpeedTest by viewModel.isRunningSpeedTest.collectAsStateWithLifecycle()
+                            val gamePickerApps by viewModel.gamePickerApps.collectAsStateWithLifecycle()
+                            val gamingLatency by viewModel.gamingLatency.collectAsStateWithLifecycle()
+                            val isMeasuringGamingLatency by viewModel.isMeasuringGamingLatency.collectAsStateWithLifecycle()
+                            val isActivatingGameBooster by viewModel.isActivatingGameBooster.collectAsStateWithLifecycle()
+                            val filterRules by viewModel.filterRules.collectAsStateWithLifecycle()
+                            val threatLogs by viewModel.threatLogs.collectAsStateWithLifecycle()
+                            val dailyStats7Days by viewModel.dailyStats7Days.collectAsStateWithLifecycle()
+                            val totalBlockedEver by viewModel.totalBlockedEver.collectAsStateWithLifecycle()
+                            val totalSavedBytesLifetime by viewModel.totalSavedBytesLifetime.collectAsStateWithLifecycle()
+                            val rotationCountdownSeconds by viewModel.rotationCountdownSeconds.collectAsStateWithLifecycle()
+
                             ShieldScreen(
                                 vpnState = vpnState,
                                 preferences = preferences,
@@ -861,6 +837,15 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                         }
 
                         composable(ROUTE_GAME_BOOSTER) {
+                            val systemTelemetry by viewModel.systemTelemetry.collectAsStateWithLifecycle()
+                            val lastBoostExecution by viewModel.lastBoostExecution.collectAsStateWithLifecycle()
+                            val gamePickerApps by viewModel.gamePickerApps.collectAsStateWithLifecycle()
+                            val allInstalledAppsForGameAdd by viewModel.allInstalledAppsForGameAdd.collectAsStateWithLifecycle()
+                            val gamingLatency by viewModel.gamingLatency.collectAsStateWithLifecycle()
+                            val livePingMs by viewModel.livePingMs.collectAsStateWithLifecycle()
+                            val isMeasuringGamingLatency by viewModel.isMeasuringGamingLatency.collectAsStateWithLifecycle()
+                            val isActivatingGameBooster by viewModel.isActivatingGameBooster.collectAsStateWithLifecycle()
+
                             GameBoosterScreen(
                                 preferences = preferences,
                                 vpnState = vpnState,
@@ -910,6 +895,15 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                         }
 
                         composable(ROUTE_SERVERS) {
+                            val dnsProviderLatencies by viewModel.dnsProviderLatencies.collectAsStateWithLifecycle()
+                            val isPingingDnsProviders by viewModel.isPingingDnsProviders.collectAsStateWithLifecycle()
+                            val rotationCountdownSeconds by viewModel.rotationCountdownSeconds.collectAsStateWithLifecycle()
+                            val isPinging by viewModel.isPingingServers.collectAsStateWithLifecycle()
+                            val filteredApps by viewModel.filteredApps.collectAsStateWithLifecycle()
+                            val appSearchQuery by viewModel.appSearchQuery.collectAsStateWithLifecycle()
+                            val selectedSplitCount by viewModel.selectedSplitCount.collectAsStateWithLifecycle()
+                            val topTrackingApps by viewModel.topTrackingApps.collectAsStateWithLifecycle()
+
                             ServersAndAppsHub(
                                 serversContent = {
                                     ServersScreen(
@@ -991,6 +985,10 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                         }
 
                         composable(ROUTE_APPS) {
+                            val filteredApps by viewModel.filteredApps.collectAsStateWithLifecycle()
+                            val appSearchQuery by viewModel.appSearchQuery.collectAsStateWithLifecycle()
+                            val selectedSplitCount by viewModel.selectedSplitCount.collectAsStateWithLifecycle()
+                            val topTrackingApps by viewModel.topTrackingApps.collectAsStateWithLifecycle()
                             val isGameNetHolding = (preferences.gameBoosterEnabled && vpnState.isGameBoosterActive) ||
                                 vpnState.isGameNetworkFirewallActive
                             val activeBoostedLabel = if (isGameNetHolding) {
@@ -1030,6 +1028,9 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                         }
 
                         composable(ROUTE_SECURITY) {
+                            val auditReport by viewModel.auditReport.collectAsStateWithLifecycle()
+                            val isAuditing by viewModel.isAuditing.collectAsStateWithLifecycle()
+
                             SecurityAuditSettingsScreen(
                                 preferences = preferences,
                                 auditReport = auditReport,
@@ -1050,6 +1051,8 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                         }
 
                         composable(ROUTE_ABOUT) {
+                            val deviceTelemetry by viewModel.deviceTelemetry.collectAsStateWithLifecycle()
+
                             AboutScreen(
                                 deviceTelemetry = deviceTelemetry,
                                 appUpdateStatus = appUpdateStatus,
@@ -1077,7 +1080,6 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                 onDismiss = {
                     showDisclosureDialog = false
                     pendingGameBoostItem = null
-                    pendingGameBoostActivity = null
                     pendingNetworkFirewallToggle = false
                 },
                 onAgree = {
@@ -1305,4 +1307,10 @@ private fun launchGamePackage(context: Context, packageName: String): Boolean {
         context.startActivity(launchIntent)
         true
     }.getOrDefault(false)
+}
+
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is android.content.ContextWrapper -> baseContext.findHostActivity()
+    else -> null
 }

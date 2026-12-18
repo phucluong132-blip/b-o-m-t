@@ -10,6 +10,9 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -200,10 +203,13 @@ fun ShieldScreen(
     var showExtendedFilters by remember { mutableStateOf(false) }
 
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(vpnState.connectionState, vpnState.connectedSinceMillis, threatLogs.size) {
-        while (true) {
-            nowMillis = System.currentTimeMillis()
-            delay(if (vpnState.connectionState == VpnConnectionState.CONNECTED) 1000L else 15_000L)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner, vpnState.connectionState, vpnState.connectedSinceMillis) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                nowMillis = System.currentTimeMillis()
+                delay(if (vpnState.connectionState == VpnConnectionState.CONNECTED) 1000L else 15_000L)
+            }
         }
     }
 

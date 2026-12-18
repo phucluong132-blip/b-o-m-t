@@ -7,7 +7,9 @@ import android.net.NetworkCapabilities
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.SystemClock
 import com.example.data.preferences.DnsProvider
+import com.example.game.TelemetryMetricsHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -21,6 +23,7 @@ import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -350,43 +353,46 @@ class NetworkAuditEngine(private val context: Context) {
     }
 
     /**
-     * Measures real network round-trip latency with a clear 3-second timeout.
-     * Returns -1 immediately when offline or unreachable so UI displays "-- ms".
+     * Measures real TCP DNS connect latency to 1.1.1.1:53 (fallback 8.8.8.8:53) with a strict 1500ms timeout
+     * on Dispatchers.IO, timed with SystemClock.elapsedRealtime(). Always closes socket in finally.
+     * Returns -1 immediately when offline or timed out so UI displays "--".
      */
-    suspend fun measureRealNetworkLatencyMs(timeoutMs: Int = 3000): Int = withContext(Dispatchers.IO) {
+    suspend fun measureRealNetworkLatencyMs(timeoutMs: Int = 1500): Int = withContext(Dispatchers.IO) {
         if (!hasActiveInternetConnection()) return@withContext -1
         val physicalNet = findUnderlyingPhysicalNetwork()
-        val targets = listOf(
-            "1.1.1.1" to 443,
-            "8.8.8.8" to 443
-        )
-        for ((host, port) in targets) {
-            val startNs = System.nanoTime()
-            val ok = runCatching {
-                val socket = physicalNet?.socketFactory?.createSocket() ?: Socket()
-                socket.use { s ->
-                    s.soTimeout = timeoutMs
-                    s.connect(InetSocketAddress(host, port), timeoutMs)
-                }
+        val targets = arrayOf("1.1.1.1", "8.8.8.8")
+        for (index in targets.indices) {
+            if (index > 0 && !hasActiveInternetConnection()) return@withContext -1
+            val host = targets[index]
+            var socket: Socket? = null
+            val startElapsedMs = SystemClock.elapsedRealtime()
+            var timedOut = false
+            val connected = try {
+                socket = physicalNet?.socketFactory?.createSocket() ?: Socket()
+                socket.soTimeout = timeoutMs
+                socket.connect(InetSocketAddress(host, 53), timeoutMs)
                 true
-            }.getOrDefault(false)
-            if (ok) {
-                return@withContext ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
+            } catch (_: SocketTimeoutException) {
+                timedOut = true
+                false
+            } catch (_: Exception) {
+                false
+            } finally {
+                if (socket != null) {
+                    runCatching { socket.close() }
+                }
+            }
+            if (connected) {
+                return@withContext TelemetryMetricsHelper.formatElapsedPingMs(startElapsedMs)
+            }
+            if (timedOut && !hasActiveInternetConnection()) {
+                return@withContext -1
             }
         }
-        // ICMP / InetAddress reachability fallback before returning -1
-        val icmpStartNs = System.nanoTime()
-        val reachable = runCatching {
-            InetAddress.getByName("1.1.1.1").isReachable(timeoutMs)
-        }.getOrDefault(false)
-        if (reachable) {
-            ((System.nanoTime() - icmpStartNs) / 1_000_000L).toInt().coerceAtLeast(1)
-        } else {
-            -1
-        }
+        -1
     }
 
-    suspend fun measureDirectTcpPing8888(): Int = measureRealNetworkLatencyMs(timeoutMs = 3000)
+    suspend fun measureDirectTcpPing8888(): Int = measureRealNetworkLatencyMs(timeoutMs = 1500)
 
     suspend fun pingDnsProvider(provider: DnsProvider): Int = withContext(Dispatchers.IO) {
         if (!hasActiveInternetConnection()) return@withContext -1

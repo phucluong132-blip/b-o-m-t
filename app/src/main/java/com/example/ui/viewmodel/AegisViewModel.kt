@@ -168,7 +168,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                         ?: pkg,
                     blockedCount = entries.size,
                     uniqueDomains = entries.map { it.domain }.distinct().take(12),
-                    icon = matchedApp?.icon
+                    icon = null
                 )
             }
             .sortedByDescending { it.blockedCount }
@@ -329,42 +329,27 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             refreshPublicIp()
             loadInstalledApps()
             refreshBatteryOptimizationStatus()
-            refreshSystemTelemetry()
-            refreshDeviceTelemetry()
             runCatching { app.evaluatePublicWifiWatchdog() }
             checkForAppUpdateInternal(isAutoCheck = true)
         }
         startRotationTicker()
-        observeGameTelemetryLifecycle()
-    }
-
-    private fun observeGameTelemetryLifecycle() {
-        viewModelScope.launch {
-            vpnState.collect { state ->
-                val shouldRun = isGameBoosterScreenVisible ||
-                    state.isGameBoosterActive ||
-                    state.isGameNetworkFirewallActive
-                syncTelemetryLoops(shouldRun)
-            }
-        }
     }
 
     fun setGameBoosterScreenVisible(visible: Boolean) {
         if (isGameBoosterScreenVisible == visible) return
         isGameBoosterScreenVisible = visible
-        val state = vpnState.value
-        val shouldRun = visible || state.isGameBoosterActive || state.isGameNetworkFirewallActive
-        syncTelemetryLoops(shouldRun)
+        syncTelemetryLoops(visible)
     }
 
     private fun syncTelemetryLoops(shouldRun: Boolean) {
         if (shouldRun) {
             gameBoosterSystemController.registerBatteryReceiver()
+            refreshSystemTelemetry()
             if (telemetryLoopJob?.isActive != true) {
                 telemetryLoopJob = viewModelScope.launch {
                     while (isActive) {
+                        delay(2000L)
                         refreshSystemTelemetry()
-                        delay(1000L)
                     }
                 }
             }
@@ -376,7 +361,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                         if (ms <= 0) {
                             _gamingLatency.value = null
                         }
-                        delay(2500L)
+                        delay(3000L)
                     }
                 }
             }
@@ -423,7 +408,9 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             if (!gameBoosterSystemController.hasWriteSettingsPermission() && prefs.gameOptimizeRotationLockEnabled) {
                 runCatching { repository.setGameOptimizeRotationLockEnabled(false) }
             }
-            refreshSystemTelemetry()
+            if (isGameBoosterScreenVisible) {
+                refreshSystemTelemetry()
+            }
         }
     }
 

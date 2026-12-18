@@ -10,20 +10,16 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
-import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
 import android.text.TextUtils
 import android.util.Log
 import android.util.TypedValue
-import android.view.Choreographer
-import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.TouchDelegate
@@ -51,7 +47,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -93,36 +88,34 @@ class GameHudOverlayService : Service() {
     private var isExpanded = false
 
     @Volatile
-    private var currentFps: Int = -1
-
-    @Volatile
     private var currentPingMs: Int = -1
 
-    private var frameCount = 0
-    private var lastFpsWindowNs = 0L
+    private var cachedRefreshHz: Int = -1
     private var metricsJob: Job? = null
     private var networkSignalJob: Job? = null
-    private var fpsCallbackActive = false
+    private var dotStateJob: Job? = null
 
-    private val frameCallback = object : Choreographer.FrameCallback {
-        override fun doFrame(frameTimeNanos: Long) {
-            if (!fpsCallbackActive) return
-            if (lastFpsWindowNs == 0L) {
-                lastFpsWindowNs = frameTimeNanos
-            }
-            frameCount++
-            val elapsedNs = frameTimeNanos - lastFpsWindowNs
-            val windowNs = if (currentFps <= 0) 500_000_000L else 1_000_000_000L
-            if (elapsedNs >= windowNs) {
-                val maxHz = resolveDisplayMaxRefreshHz()
-                val measured = ((frameCount * 1_000_000_000.0) / elapsedNs).roundToInt()
-                currentFps = measured.coerceIn(1, maxHz)
-                frameCount = 0
-                lastFpsWindowNs = frameTimeNanos
-            }
-            Choreographer.getInstance().postFrameCallback(this)
-        }
-    }
+    // Preallocated buffers & diff caches to avoid heap/String allocations per HUD tick
+    private val fastHudMetrics = GameBoosterSystemController.FastHudMetrics()
+    private val labelSb = StringBuilder(24)
+    private var lastShownNetActive: Boolean? = null
+    private var lastShownDotPingColor: Int = 0
+    private var lastShownHz: Int = Int.MIN_VALUE
+    private var lastShownHzColor: Int = 0
+    private var lastShownTempTenths: Int = Int.MIN_VALUE
+    private var lastShownTempSourceCode: Int = Int.MIN_VALUE
+    private var lastShownTempColor: Int = 0
+    private var lastShownRamPct: Int = Int.MIN_VALUE
+    private var lastShownRamUsedTenths: Int = Int.MIN_VALUE
+    private var lastShownRamTotalTenths: Int = Int.MIN_VALUE
+    private var lastShownRamValid: Boolean? = null
+    private var lastShownRamColor: Int = 0
+    private var lastShownPingMs: Int = Int.MIN_VALUE
+    private var lastShownPingColor: Int = 0
+    private var lastShownBatPct: Int = Int.MIN_VALUE
+    private var lastShownCharging: Boolean? = null
+    private var lastShownIsVi: Boolean? = null
+    private var lastShownBatColor: Int = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -141,20 +134,22 @@ class GameHudOverlayService : Service() {
             return START_NOT_STICKY
         }
         isRunning = true
-        (application as? AegisApplication)?.gameBoosterSystemController?.registerBatteryReceiver()
 
         if (rootContainer == null) {
             attachOverlayWindow()
+        } else {
+            syncPollingForExpandedState()
         }
-        startFpsMonitor()
-        startMetricsLoop()
+        observeDotFirewallState()
         return START_STICKY
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        cachedRefreshHz = resolveDisplayMaxRefreshHz()
         rootContainer?.post {
             if (isExpanded) {
+                updateExpandedHudLabels()
                 clampWindowInsideScreen()
             } else {
                 clampWindowInsideScreen()
@@ -163,14 +158,8 @@ class GameHudOverlayService : Service() {
         }
     }
 
-    @Suppress("DEPRECATION")
     private fun resolveDisplayMaxRefreshHz(): Int {
-        val rate = runCatching {
-            val dm = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
-            dm?.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate
-                ?: windowManager?.defaultDisplay?.refreshRate
-        }.getOrNull() ?: 60f
-        return rate.roundToInt().coerceIn(60, 240)
+        return TelemetryMetricsHelper.resolveDisplayRefreshRateHz(this)
     }
 
     private fun promoteForegroundIfPossible(): Boolean {
@@ -204,8 +193,8 @@ class GameHudOverlayService : Service() {
                 .setSmallIcon(R.drawable.ic_shield_notification)
                 .setContentTitle(if (isVi) "Velo Game HUD đang bật" else "Velo Game HUD Active")
                 .setContentText(
-                    if (isVi) "Chạm chấm tròn nổi để mở thanh thông số FPS • °C • RAM • Ping • Pin"
-                    else "Tap floating dot to open FPS • Temp • RAM • Ping • Battery pill"
+                    if (isVi) "Chạm chấm tròn nổi để mở thanh thông số Hz • °C • RAM • Ping • Pin"
+                    else "Tap floating dot to open Hz • Temp • RAM • Ping • Battery pill"
                 )
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -234,6 +223,7 @@ class GameHudOverlayService : Service() {
     private fun attachOverlayWindow() {
         val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
         windowManager = wm
+        cachedRefreshHz = resolveDisplayMaxRefreshHz()
 
         val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -261,8 +251,8 @@ class GameHudOverlayService : Service() {
         val dotSize = dp(44)
         val dotBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(Color.parseColor("#EB080E1A"))
-            setStroke(dp(1.5f), Color.parseColor("#CC38BDF8"))
+            setColor(COLOR_DOT_BG)
+            setStroke(dp(1.5f), COLOR_DOT_STROKE_IDLE)
         }
         val dotView = FrameLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(dotSize, dotSize)
@@ -272,14 +262,14 @@ class GameHudOverlayService : Service() {
         }
         val dotCenterIcon = ImageView(this).apply {
             setImageResource(R.drawable.ic_shield_notification)
-            setColorFilter(Color.parseColor("#38BDF8"))
+            setColorFilter(COLOR_CYAN)
             val iconSize = dp(20)
             layoutParams = FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER)
         }
         val statusDotBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(Color.parseColor("#94A3B8"))
-            setStroke(dp(1), Color.parseColor("#080E1A"))
+            setColor(COLOR_SLATE_MUTED)
+            setStroke(dp(1), COLOR_DOT_STATUS_STROKE)
         }
         val statusDot = View(this).apply {
             val s = dp(9)
@@ -296,15 +286,15 @@ class GameHudOverlayService : Service() {
         val pillBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(999).toFloat()
-            setColor(Color.parseColor("#E8070C17"))
-            setStroke(dp(1.2f), Color.parseColor("#9938BDF8"))
+            setColor(COLOR_PILL_BG)
+            setStroke(dp(1.2f), COLOR_PILL_STROKE_IDLE)
         }
         val pill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = pillBg
             elevation = dp(8).toFloat()
-            setPadding(dp(8), dp(4), dp(5), dp(4))
+            setPadding(dp(7), dp(4), dp(4), dp(4))
             visibility = View.GONE
         }
 
@@ -313,11 +303,11 @@ class GameHudOverlayService : Service() {
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        val fpsText = createMetricTextView("-- FPS", "#34D399")
-        val tempText = createMetricTextView("--°C", "#38BDF8")
-        val ramText = createMetricTextView("RAM --%", "#A78BFA")
-        val pingText = createMetricTextView("--ms", "#34D399")
-        val batteryText = createMetricTextView("--%", "#34D399")
+        val fpsText = createMetricTextView("--Hz", COLOR_EMERALD)
+        val tempText = createMetricTextView("--°C", COLOR_CYAN)
+        val ramText = createMetricTextView("RAM --", COLOR_VIOLET)
+        val pingText = createMetricTextView("--", COLOR_EMERALD)
+        val batteryText = createMetricTextView("--%", COLOR_EMERALD)
 
         strip.addView(fpsText)
         strip.addView(createMetricDivider())
@@ -331,12 +321,12 @@ class GameHudOverlayService : Service() {
 
         val collapseBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(Color.parseColor("#24324A"))
-            setStroke(dp(1), Color.parseColor("#64748B"))
+            setColor(COLOR_COLLAPSE_BG)
+            setStroke(dp(1), COLOR_COLLAPSE_STROKE)
         }
         val btnCollapse = TextView(this).apply {
             text = "●"
-            setTextColor(Color.parseColor("#E2E8F0"))
+            setTextColor(COLOR_COLLAPSE_TEXT)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
@@ -405,6 +395,7 @@ class GameHudOverlayService : Service() {
         pingValueText = pingText
         batteryValueText = batteryText
         collapsePillButton = btnCollapse
+        resetDiffCaches()
 
         runCatching {
             wm.addView(container, params)
@@ -416,11 +407,32 @@ class GameHudOverlayService : Service() {
         }
     }
 
-    private fun createMetricTextView(initialText: String, colorHex: String): TextView {
+    private fun resetDiffCaches() {
+        lastShownNetActive = null
+        lastShownDotPingColor = 0
+        lastShownHz = Int.MIN_VALUE
+        lastShownHzColor = 0
+        lastShownTempTenths = Int.MIN_VALUE
+        lastShownTempSourceCode = Int.MIN_VALUE
+        lastShownTempColor = 0
+        lastShownRamPct = Int.MIN_VALUE
+        lastShownRamUsedTenths = Int.MIN_VALUE
+        lastShownRamTotalTenths = Int.MIN_VALUE
+        lastShownRamValid = null
+        lastShownRamColor = 0
+        lastShownPingMs = Int.MIN_VALUE
+        lastShownPingColor = 0
+        lastShownBatPct = Int.MIN_VALUE
+        lastShownCharging = null
+        lastShownIsVi = null
+        lastShownBatColor = 0
+    }
+
+    private fun createMetricTextView(initialText: String, colorInt: Int): TextView {
         return TextView(this).apply {
             text = initialText
-            setTextColor(Color.parseColor(colorHex))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setTextColor(colorInt)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             maxLines = 1
             isSingleLine = true
@@ -431,10 +443,10 @@ class GameHudOverlayService : Service() {
 
     private fun createMetricDivider(): View {
         return View(this).apply {
-            setBackgroundColor(Color.parseColor("#4D64748B"))
+            setBackgroundColor(COLOR_DIVIDER)
             layoutParams = LinearLayout.LayoutParams(dp(1), dp(10)).apply {
-                marginStart = dp(4)
-                marginEnd = dp(4)
+                marginStart = dp(3)
+                marginEnd = dp(3)
             }
         }
     }
@@ -560,140 +572,266 @@ class GameHudOverlayService : Service() {
         snapAnimator?.cancel()
         minimizedDotContainer?.visibility = if (expand) View.GONE else View.VISIBLE
         expandedPillContainer?.visibility = if (expand) View.VISIBLE else View.GONE
-        updateHudLabels()
         if (expand) {
+            cachedRefreshHz = resolveDisplayMaxRefreshHz()
+        }
+        syncPollingForExpandedState()
+        updateDotAccentOnly()
+        if (expand) {
+            updateExpandedHudLabels()
             rootContainer?.post { clampWindowInsideScreen() }
         }
     }
 
-    private fun startFpsMonitor() {
-        if (fpsCallbackActive) return
-        fpsCallbackActive = true
-        frameCount = 0
-        lastFpsWindowNs = 0L
-        Choreographer.getInstance().postFrameCallback(frameCallback)
+    private fun syncPollingForExpandedState() {
+        val controller = (application as? AegisApplication)?.gameBoosterSystemController
+        if (isExpanded && isRunning) {
+            controller?.registerBatteryReceiver()
+            startMetricsLoop()
+        } else {
+            // Stop ALL polling and battery broadcast listener while collapsed
+            stopMetricsPolling()
+            controller?.unregisterBatteryReceiver()
+        }
+    }
+
+    private fun observeDotFirewallState() {
+        if (dotStateJob?.isActive == true) return
+        val app = application as? AegisApplication ?: return
+        dotStateJob = serviceScope.launch {
+            var prevActive: Boolean? = null
+            app.vpnStateHolder.state.collect { state ->
+                val active = GameNetworkVpnService.isRunning || state.isGameNetworkFirewallActive
+                if (active != prevActive) {
+                    prevActive = active
+                    updateDotAccentOnly()
+                }
+            }
+        }
+    }
+
+    private fun stopMetricsPolling() {
+        metricsJob?.cancel()
+        metricsJob = null
+        networkSignalJob?.cancel()
+        networkSignalJob = null
     }
 
     private fun startMetricsLoop() {
-        metricsJob?.cancel()
-        networkSignalJob?.cancel()
+        if (!isExpanded || !isRunning) return
+        stopMetricsPolling()
         val app = application as? AegisApplication
 
         if (app != null) {
             networkSignalJob = serviceScope.launch {
                 app.networkChangeSignal.collectLatest {
+                    if (!isExpanded || !isRunning) return@collectLatest
                     val ms = withContext(Dispatchers.IO) {
-                        runCatching { app.networkAuditEngine.measureRealNetworkLatencyMs() }.getOrDefault(-1)
+                        runCatching { app.networkAuditEngine.measureRealNetworkLatencyMs(timeoutMs = 1500) }
+                            .getOrDefault(-1)
                     }
-                    currentPingMs = ms
-                    updateHudLabels()
+                    currentPingMs = if (ms > 0) ms else -1
+                    if (isExpanded && isRunning) {
+                        updateExpandedHudLabels()
+                    }
                 }
             }
         }
 
         metricsJob = serviceScope.launch {
             var tick = 0
-            while (isActive && isRunning) {
-                if (tick % 3 == 0 && app != null) {
-                    launch {
-                        val ms = withContext(Dispatchers.IO) {
-                            runCatching {
-                                app.networkAuditEngine.measureRealNetworkLatencyMs()
-                            }.getOrDefault(-1)
-                        }
-                        currentPingMs = ms
-                        if (isRunning) {
-                            updateHudLabels()
-                        }
+            while (isActive && isRunning && isExpanded) {
+                // Measure real TCP 1.1.1.1:53 ping immediately on expand and every 2nd tick (~3.6s)
+                if (tick % 2 == 0 && app != null) {
+                    val ms = withContext(Dispatchers.IO) {
+                        runCatching {
+                            app.networkAuditEngine.measureRealNetworkLatencyMs(timeoutMs = 1500)
+                        }.getOrDefault(-1)
                     }
+                    currentPingMs = if (ms > 0) ms else -1
                 }
-                updateHudLabels()
+                if (isActive && isRunning && isExpanded) {
+                    cachedRefreshHz = resolveDisplayMaxRefreshHz()
+                    updateExpandedHudLabels()
+                }
                 tick++
-                delay(1000L)
+                delay(METRICS_POLL_INTERVAL_MS)
             }
         }
     }
 
-    private fun updateHudLabels() {
+    private fun updateDotAccentOnly() {
         val app = application as? AegisApplication ?: return
-        val telemetry = app.gameBoosterSystemController.readSystemTelemetry()
         val netActive = GameNetworkVpnService.isRunning || app.vpnStateHolder.state.value.isGameNetworkFirewallActive
-
-        // Update Floating Dot accent & live status dot color
-        val strokeColorHex = if (netActive) "#CC34D399" else "#CC38BDF8"
-        val dotIconColor = if (netActive) "#34D399" else "#38BDF8"
-        dotBackground?.setStroke(dp(1.5f), Color.parseColor(strokeColorHex))
-        dotIcon?.setColorFilter(Color.parseColor(dotIconColor))
-
-        val pingColorHex = when {
-            currentPingMs <= 0 -> "#FF4D6D"
-            currentPingMs < 80 -> "#34D399"
-            currentPingMs < 150 -> "#FBBF24"
-            else -> "#FF4D6D"
+        if (lastShownNetActive != netActive) {
+            lastShownNetActive = netActive
+            dotBackground?.setStroke(
+                dp(1.5f),
+                if (netActive) COLOR_DOT_STROKE_ACTIVE else COLOR_DOT_STROKE_IDLE
+            )
+            dotIcon?.setColorFilter(if (netActive) COLOR_EMERALD else COLOR_CYAN)
+            pillBackground?.setStroke(
+                dp(1.2f),
+                if (netActive) COLOR_PILL_STROKE_ACTIVE else COLOR_PILL_STROKE_IDLE
+            )
         }
-        (dotStatusIndicator?.background as? GradientDrawable)?.setColor(Color.parseColor(pingColorHex))
+        val dotColor = if (netActive) COLOR_EMERALD else COLOR_SLATE_MUTED
+        if (lastShownDotPingColor != dotColor) {
+            lastShownDotPingColor = dotColor
+            (dotStatusIndicator?.background as? GradientDrawable)?.setColor(dotColor)
+        }
+    }
 
+    private fun updateExpandedHudLabels() {
         if (!isExpanded) return
+        val app = application as? AegisApplication ?: return
+        app.gameBoosterSystemController.readFastHudMetrics(fastHudMetrics)
+        updateDotAccentOnly()
 
-        pillBackground?.setStroke(
-            dp(1.2f),
-            Color.parseColor(if (netActive) "#B334D399" else "#9938BDF8")
-        )
-
-        // 1. FPS
-        val fpsColor = when {
-            currentFps <= 0 -> "#CBD5E1"
-            currentFps >= 50 -> "#34D399"
-            currentFps >= 30 -> "#FBBF24"
-            else -> "#FF4D6D"
+        val pingColor = when {
+            currentPingMs <= 0 -> COLOR_CRIMSON
+            currentPingMs < 80 -> COLOR_EMERALD
+            currentPingMs < 150 -> COLOR_AMBER
+            else -> COLOR_CRIMSON
         }
-        fpsValueText?.text = if (currentFps > 0) "${currentFps} FPS" else "-- FPS"
-        fpsValueText?.setTextColor(Color.parseColor(fpsColor))
+        if (lastShownDotPingColor != pingColor) {
+            lastShownDotPingColor = pingColor
+            (dotStatusIndicator?.background as? GradientDrawable)?.setColor(pingColor)
+        }
 
-        // 2. Temperature (°C)
-        val tempC = telemetry.batteryTempCelsius
+        // 1. Display Refresh Rate (Hz) - honest OS display.refreshRate (non-root Android cannot read foreground game FPS)
+        val hz = cachedRefreshHz
+        val hzColor = when {
+            hz <= 0 -> COLOR_MUTED_LIGHT
+            hz >= 90 -> COLOR_EMERALD
+            hz >= 50 -> COLOR_CYAN_BRIGHT
+            else -> COLOR_AMBER
+        }
+        if (hz != lastShownHz) {
+            lastShownHz = hz
+            if (hz > 0) {
+                labelSb.clear()
+                labelSb.append(hz).append("Hz")
+                fpsValueText?.text = labelSb
+            } else {
+                fpsValueText?.text = "--"
+            }
+        }
+        if (hzColor != lastShownHzColor) {
+            lastShownHzColor = hzColor
+            fpsValueText?.setTextColor(hzColor)
+        }
+
+        // 2. Temperature (°C) + explicit source tag (thermal_zone 15..95°C or Battery EXTRA_TEMPERATURE / 10.0f)
+        val tempTenths = fastHudMetrics.batteryTempTenths
+        val tempSourceCode = fastHudMetrics.tempSourceCode
         val tempColor = when {
-            tempC <= 0f -> "#CBD5E1"
-            tempC < 38f -> "#22D3EE"
-            tempC < 42.5f -> "#FBBF24"
-            else -> "#FF4D6D"
+            tempTenths <= 0 -> COLOR_MUTED_LIGHT
+            tempTenths < 380 -> COLOR_CYAN_BRIGHT
+            tempTenths < 425 -> COLOR_AMBER
+            else -> COLOR_CRIMSON
         }
-        tempValueText?.text = if (tempC > 0f) {
-            String.format(Locale.US, "%.1f°C", tempC)
-        } else {
-            "--°C"
+        if (tempTenths != lastShownTempTenths || tempSourceCode != lastShownTempSourceCode) {
+            lastShownTempTenths = tempTenths
+            lastShownTempSourceCode = tempSourceCode
+            if (tempTenths > 0) {
+                labelSb.clear()
+                labelSb.append(tempTenths / 10).append('.').append(tempTenths % 10).append("°C")
+                when (tempSourceCode) {
+                    TelemetryMetricsHelper.TEMP_SOURCE_THERMAL_ZONE -> labelSb.append("(TZ)")
+                    TelemetryMetricsHelper.TEMP_SOURCE_BATTERY -> labelSb.append("(Pin)")
+                }
+                tempValueText?.text = labelSb
+            } else {
+                tempValueText?.text = "--°C"
+            }
         }
-        tempValueText?.setTextColor(Color.parseColor(tempColor))
+        if (tempColor != lastShownTempColor) {
+            lastShownTempColor = tempColor
+            tempValueText?.setTextColor(tempColor)
+        }
 
-        // 3. RAM (%)
-        val ramPct = telemetry.ramUsagePercent
+        // 3. RAM (used / total GB + % used from fresh ActivityManager.getMemoryInfo)
+        val ramValid = fastHudMetrics.ramValid
+        val ramPct = fastHudMetrics.ramUsagePercent
+        val ramUsedTenths = fastHudMetrics.ramUsedTenthsGb
+        val ramTotalTenths = fastHudMetrics.ramTotalTenthsGb
         val ramColor = when {
-            ramPct < 75 -> "#A78BFA"
-            ramPct < 88 -> "#FBBF24"
-            else -> "#FF4D6D"
+            !ramValid -> COLOR_MUTED_LIGHT
+            ramPct < 75 -> COLOR_VIOLET
+            ramPct < 88 -> COLOR_AMBER
+            else -> COLOR_CRIMSON
         }
-        ramValueText?.text = "RAM ${ramPct}%"
-        ramValueText?.setTextColor(Color.parseColor(ramColor))
+        if (ramValid != lastShownRamValid ||
+            ramPct != lastShownRamPct ||
+            ramUsedTenths != lastShownRamUsedTenths ||
+            ramTotalTenths != lastShownRamTotalTenths
+        ) {
+            lastShownRamValid = ramValid
+            lastShownRamPct = ramPct
+            lastShownRamUsedTenths = ramUsedTenths
+            lastShownRamTotalTenths = ramTotalTenths
+            if (ramValid && ramTotalTenths > 0) {
+                labelSb.clear()
+                labelSb.append("RAM ")
+                    .append(ramUsedTenths / 10).append('.').append(ramUsedTenths % 10)
+                    .append('/')
+                    .append(ramTotalTenths / 10).append('.').append(ramTotalTenths % 10)
+                    .append("G ")
+                    .append(ramPct).append('%')
+                ramValueText?.text = labelSb
+            } else {
+                ramValueText?.text = "RAM --"
+            }
+        }
+        if (ramColor != lastShownRamColor) {
+            lastShownRamColor = ramColor
+            ramValueText?.setTextColor(ramColor)
+        }
 
-        // 4. Ping (ms)
-        pingValueText?.text = if (currentPingMs > 0) "${currentPingMs}ms" else "--ms"
-        pingValueText?.setTextColor(Color.parseColor(pingColorHex))
+        // 4. Ping (ms via TCP Socket.connect to 1.1.1.1:53 / 8.8.8.8:53 with 1500ms timeout; '--' when offline)
+        val pingMs = currentPingMs
+        if (pingMs != lastShownPingMs) {
+            lastShownPingMs = pingMs
+            if (pingMs > 0) {
+                labelSb.clear()
+                labelSb.append(pingMs).append("ms")
+                pingValueText?.text = labelSb
+            } else {
+                pingValueText?.text = "--"
+            }
+        }
+        if (pingColor != lastShownPingColor) {
+            lastShownPingColor = pingColor
+            pingValueText?.setTextColor(pingColor)
+        }
 
         // 5. Battery (%)
         val isVi = app.currentLanguageSnapshot() == AppLanguage.VI
-        val batPct = telemetry.batteryLevel
+        val batPct = fastHudMetrics.batteryLevel
+        val charging = fastHudMetrics.isCharging
         val batColor = when {
-            batPct <= 15 -> "#FF4D6D"
-            batPct <= 30 -> "#FBBF24"
-            else -> "#34D399"
+            batPct <= 15 -> COLOR_CRIMSON
+            batPct <= 30 -> COLOR_AMBER
+            else -> COLOR_EMERALD
         }
-        val chargePrefix = when {
-            telemetry.isCharging -> "⚡"
-            isVi -> "Pin "
-            else -> "Bat "
+        if (batPct != lastShownBatPct || charging != lastShownCharging || isVi != lastShownIsVi) {
+            lastShownBatPct = batPct
+            lastShownCharging = charging
+            lastShownIsVi = isVi
+            labelSb.clear()
+            when {
+                charging -> labelSb.append('⚡')
+                isVi -> labelSb.append("Pin ")
+                else -> labelSb.append("Bat ")
+            }
+            labelSb.append(batPct).append('%')
+            batteryValueText?.text = labelSb
         }
-        batteryValueText?.text = "$chargePrefix${batPct}%"
-        batteryValueText?.setTextColor(Color.parseColor(batColor))
+        if (batColor != lastShownBatColor) {
+            lastShownBatColor = batColor
+            batteryValueText?.setTextColor(batColor)
+        }
     }
 
     private fun detachAndClearOverlayViews() {
@@ -724,10 +862,9 @@ class GameHudOverlayService : Service() {
 
     private fun stopHudAndSelf() {
         isRunning = false
-        fpsCallbackActive = false
-        metricsJob?.cancel()
-        networkSignalJob?.cancel()
-        Choreographer.getInstance().removeFrameCallback(frameCallback)
+        stopMetricsPolling()
+        dotStateJob?.cancel()
+        dotStateJob = null
         detachAndClearOverlayViews()
         (application as? AegisApplication)?.gameBoosterSystemController?.unregisterBatteryReceiver()
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
@@ -736,10 +873,9 @@ class GameHudOverlayService : Service() {
 
     override fun onDestroy() {
         isRunning = false
-        fpsCallbackActive = false
-        metricsJob?.cancel()
-        networkSignalJob?.cancel()
-        Choreographer.getInstance().removeFrameCallback(frameCallback)
+        stopMetricsPolling()
+        dotStateJob?.cancel()
+        dotStateJob = null
         detachAndClearOverlayViews()
         (application as? AegisApplication)?.gameBoosterSystemController?.unregisterBatteryReceiver()
         serviceScope.cancel()
@@ -766,8 +902,30 @@ class GameHudOverlayService : Service() {
         private const val TAG = "GameHudOverlayService"
         private const val CHANNEL_ID = "velo_game_hud_channel"
         private const val NOTIFICATION_ID = 1012
+        private const val METRICS_POLL_INTERVAL_MS = 1800L
         const val ACTION_START = "com.example.game.ACTION_HUD_START"
         const val ACTION_STOP = "com.example.game.ACTION_HUD_STOP"
+
+        // Pre-parsed ARGB constants (avoids Color.parseColor string parsing inside update ticks)
+        private const val COLOR_DOT_BG = 0xEB080E1A.toInt()
+        private const val COLOR_DOT_STATUS_STROKE = 0xFF080E1A.toInt()
+        private const val COLOR_DOT_STROKE_IDLE = 0xCC38BDF8.toInt()
+        private const val COLOR_DOT_STROKE_ACTIVE = 0xCC34D399.toInt()
+        private const val COLOR_PILL_BG = 0xE8070C17.toInt()
+        private const val COLOR_PILL_STROKE_IDLE = 0x9938BDF8.toInt()
+        private const val COLOR_PILL_STROKE_ACTIVE = 0xB334D399.toInt()
+        private const val COLOR_CYAN = 0xFF38BDF8.toInt()
+        private const val COLOR_CYAN_BRIGHT = 0xFF22D3EE.toInt()
+        private const val COLOR_EMERALD = 0xFF34D399.toInt()
+        private const val COLOR_VIOLET = 0xFFA78BFA.toInt()
+        private const val COLOR_AMBER = 0xFFFBBF24.toInt()
+        private const val COLOR_CRIMSON = 0xFFFF4D6D.toInt()
+        private const val COLOR_SLATE_MUTED = 0xFF94A3B8.toInt()
+        private const val COLOR_MUTED_LIGHT = 0xFFCBD5E1.toInt()
+        private const val COLOR_DIVIDER = 0x4D64748B
+        private const val COLOR_COLLAPSE_BG = 0xFF24324A.toInt()
+        private const val COLOR_COLLAPSE_STROKE = 0xFF64748B.toInt()
+        private const val COLOR_COLLAPSE_TEXT = 0xFFE2E8F0.toInt()
 
         @Volatile
         var isRunning: Boolean = false

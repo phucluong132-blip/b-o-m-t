@@ -84,7 +84,7 @@ interface FilterRuleDao {
 
 @Dao
 interface ThreatLogDao {
-    @Query("SELECT * FROM threat_logs ORDER BY timestamp DESC LIMIT 250")
+    @Query("SELECT * FROM threat_logs ORDER BY timestamp DESC LIMIT 80")
     fun observeRecentLogs(): Flow<List<ThreatLogEntity>>
 
     @Query("SELECT COUNT(*) FROM threat_logs WHERE actionTaken = 'BLOCKED'")
@@ -94,7 +94,7 @@ interface ThreatLogDao {
     suspend fun insert(log: ThreatLogEntity)
 
     @Query("DELETE FROM threat_logs WHERE id NOT IN (SELECT id FROM threat_logs ORDER BY timestamp DESC LIMIT :keepCount)")
-    suspend fun pruneOldLogs(keepCount: Int = 500)
+    suspend fun pruneOldLogs(keepCount: Int = 100)
 
     @Query("DELETE FROM threat_logs")
     suspend fun clearAll()

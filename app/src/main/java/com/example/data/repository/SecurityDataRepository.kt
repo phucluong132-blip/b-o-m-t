@@ -220,8 +220,8 @@ class SecurityDataRepository(
                 )
             }
         }
-        if (logWriteCounter.incrementAndGet() % 25 == 0) {
-            runCatching { threatLogDao.pruneOldLogs(keepCount = 500) }
+        if (logWriteCounter.incrementAndGet() % 20 == 0) {
+            runCatching { threatLogDao.pruneOldLogs(keepCount = 100) }
         }
     }
 
@@ -288,18 +288,17 @@ class SecurityDataRepository(
                     addCategory(Intent.CATEGORY_LAUNCHER)
                 }
                 val resolveInfos = pm.queryIntentActivities(launcherIntent, PackageManager.MATCH_ALL)
-                val seen = HashSet<String>()
+                val seen = HashSet<String>(resolveInfos.size)
                 val list = resolveInfos.mapNotNull { info ->
                     val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
                     if (pkg == context.packageName || !seen.add(pkg)) return@mapNotNull null
                     val label = info.loadLabel(pm).toString().ifBlank { pkg }
-                    val icon = runCatching { info.loadIcon(pm) }.getOrNull()
                     val appInfo = info.activityInfo?.applicationInfo
                     val isGameApp = customGamePackages.contains(pkg) || isLikelyGameApp(pkg, appInfo)
                     InstalledAppItem(
                         packageName = pkg,
                         appName = label,
-                        icon = icon,
+                        icon = null,
                         isSelectedForSplit = selectedPackages.contains(pkg),
                         isGame = isGameApp
                     )
@@ -318,11 +317,10 @@ class SecurityDataRepository(
                     }.getOrNull()
                     val label = appInfo?.let { runCatching { pm.getApplicationLabel(it).toString() }.getOrNull() }
                         ?.takeIf { it.isNotBlank() } ?: customPkg
-                    val icon = appInfo?.let { runCatching { pm.getApplicationIcon(it) }.getOrNull() }
                     list += InstalledAppItem(
                         packageName = customPkg,
                         appName = label,
-                        icon = icon,
+                        icon = null,
                         isSelectedForSplit = selectedPackages.contains(customPkg),
                         isGame = true
                     )

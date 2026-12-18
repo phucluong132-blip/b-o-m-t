@@ -64,11 +64,12 @@ import java.util.Calendar
 import java.util.Locale
 import androidx.compose.foundation.gestures.detectTapGestures
 
-private object AppIconMemoryCache {
-    private val cache = LruCache<String, ImageBitmap>(120)
+object AppIconMemoryCache {
+    private val cache = LruCache<String, ImageBitmap>(64)
 
     fun get(key: String): ImageBitmap? = synchronized(cache) { cache.get(key) }
     fun put(key: String, bmp: ImageBitmap) = synchronized(cache) { cache.put(key, bmp) }
+    fun clear() = synchronized(cache) { cache.evictAll() }
 }
 
 @Composable
@@ -131,7 +132,7 @@ fun AsyncAppIcon(
 private fun loadAppIconBitmap(context: Context, packageName: String): ImageBitmap? {
     return runCatching {
         val drawable = context.packageManager.getApplicationIcon(packageName)
-        drawable.toBitmap(84, 84).asImageBitmap()
+        drawable.toBitmap(72, 72).asImageBitmap()
     }.getOrNull()
 }
 

@@ -51,6 +51,7 @@ class GameNetworkVpnService : VpnService() {
     private var wifiLock: WifiManager.WifiLock? = null
 
     private var drainJob: Job? = null
+    private var blackholeReadBuffer: ByteArray? = null
     private var activeGamePackage: String = ""
     private var activeGameName: String = ""
 
@@ -152,8 +153,8 @@ class GameNetworkVpnService : VpnService() {
 
     private fun startBlackholeDrainLoop(tunFd: ParcelFileDescriptor) {
         drainJob?.cancel()
+        val buffer = blackholeReadBuffer ?: ByteArray(32768).also { blackholeReadBuffer = it }
         drainJob = serviceScope.launch {
-            val buffer = ByteArray(32768)
             var droppedPackets = 0L
             var lastPushMs = 0L
             try {
@@ -163,7 +164,7 @@ class GameNetworkVpnService : VpnService() {
                         if (readBytes > 0) {
                             droppedPackets++
                             val now = System.currentTimeMillis()
-                            if (droppedPackets == 1L || droppedPackets % 20L == 0L || now - lastPushMs >= 1000L) {
+                            if (droppedPackets == 1L || now - lastPushMs >= 2000L) {
                                 lastPushMs = now
                                 updateStateHolder(
                                     active = true,
@@ -308,6 +309,7 @@ class GameNetworkVpnService : VpnService() {
         drainJob = null
         runCatching { vpnInterface?.close() }
         vpnInterface = null
+        blackholeReadBuffer = null
     }
 
     private fun stopFirewallInternal(notifyBoosterStopped: Boolean) {

@@ -139,9 +139,19 @@ class VeloFeaturesTest {
         assertEquals(false, controller.hasDndPermission())
         assertEquals(false, controller.setDndEnabled(enable = true))
 
+        val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val gb = 1024L * 1024L * 1024L
+        org.robolectric.Shadows.shadowOf(am).setMemoryInfo(
+            android.app.ActivityManager.MemoryInfo().apply {
+                totalMem = 4L * gb
+                availMem = 1536L * 1024L * 1024L
+            }
+        )
+
         val telemetry = controller.readSystemTelemetry()
-        assertTrue(telemetry.ramTotalMb >= 1L)
-        assertTrue(telemetry.ramUsagePercent in 0..100)
-        assertTrue(telemetry.ramAvailMb <= telemetry.ramTotalMb)
+        assertEquals(4096L, telemetry.ramTotalMb)
+        assertEquals(1536L, telemetry.ramAvailMb)
+        assertEquals(2560L, telemetry.ramUsedMb)
+        assertEquals(63, telemetry.ramUsagePercent)
     }
 }

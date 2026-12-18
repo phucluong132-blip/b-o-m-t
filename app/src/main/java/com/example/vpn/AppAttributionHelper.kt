@@ -6,9 +6,9 @@ import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Process
 import android.system.OsConstants
+import android.util.LruCache
 import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.util.concurrent.ConcurrentHashMap
 
 data class AppAttribution(
     val packageName: String,
@@ -16,7 +16,13 @@ data class AppAttribution(
 )
 
 object AppAttributionHelper {
-    private val labelCache = ConcurrentHashMap<String, String>()
+    private val labelCache = LruCache<String, String>(80)
+
+    fun clearCache() {
+        synchronized(labelCache) {
+            labelCache.evictAll()
+        }
+    }
 
     fun resolveForDnsPacket(
         context: Context,
@@ -106,16 +112,21 @@ object AppAttributionHelper {
     }
 
     private fun resolveAppLabel(pm: PackageManager, packageName: String): String {
-        return labelCache.getOrPut(packageName) {
-            runCatching {
-                val appInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    pm.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0))
-                } else {
-                    @Suppress("DEPRECATION")
-                    pm.getApplicationInfo(packageName, 0)
-                }
-                pm.getApplicationLabel(appInfo).toString().ifBlank { packageName }
-            }.getOrDefault(packageName)
+        synchronized(labelCache) {
+            labelCache.get(packageName)?.let { return it }
         }
+        val resolved = runCatching {
+            val appInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getApplicationInfo(packageName, 0)
+            }
+            pm.getApplicationLabel(appInfo).toString().ifBlank { packageName }
+        }.getOrDefault(packageName)
+        synchronized(labelCache) {
+            labelCache.put(packageName, resolved)
+        }
+        return resolved
     }
 }

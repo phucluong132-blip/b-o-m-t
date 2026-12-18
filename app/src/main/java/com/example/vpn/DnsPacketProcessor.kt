@@ -93,21 +93,22 @@ object DnsPacketProcessor {
         )
     }
 
-    fun extractQueryDomain(dns: ByteArray): String? {
-        if (dns.size < 13) return null
+    fun extractQueryDomain(dns: ByteArray, length: Int = dns.size): String? {
+        val safeLen = minOf(length, dns.size)
+        if (safeLen < 13) return null
         val qdCount = ((dns[4].toInt() and 0xFF) shl 8) or (dns[5].toInt() and 0xFF)
         if (qdCount <= 0) return null
 
         var offset = 12
-        val sb = StringBuilder()
+        val sb = StringBuilder(64)
         var safety = 0
-        while (offset < dns.size && safety < 64) {
+        while (offset < safeLen && safety < 64) {
             safety++
             val labelLen = dns[offset].toInt() and 0xFF
             if (labelLen == 0) break
             if ((labelLen and 0xC0) == 0xC0) break
             offset++
-            if (offset + labelLen > dns.size) return null
+            if (offset + labelLen > safeLen) return null
             if (sb.isNotEmpty()) sb.append('.')
             sb.append(String(dns, offset, labelLen, Charsets.US_ASCII))
             offset += labelLen
@@ -118,7 +119,24 @@ object DnsPacketProcessor {
     fun buildNxDomainDnsPayload(queryPayload: ByteArray): ByteArray {
         val truncatedSize = findQuestionEndOffset(queryPayload)
         val response = queryPayload.copyOf(truncatedSize)
-        if (response.size >= 12) {
+        applyNxDomainHeaderFlags(response, truncatedSize)
+        return response
+    }
+
+    /**
+     * Writes an NXDOMAIN DNS response into [outBuffer] without allocating a new ByteArray.
+     * Returns the written byte length, or -1 if [outBuffer] is too small.
+     */
+    fun buildNxDomainDnsPayloadInto(queryPayload: ByteArray, outBuffer: ByteArray): Int {
+        val truncatedSize = findQuestionEndOffset(queryPayload)
+        if (truncatedSize > outBuffer.size || truncatedSize <= 0) return -1
+        System.arraycopy(queryPayload, 0, outBuffer, 0, truncatedSize)
+        applyNxDomainHeaderFlags(outBuffer, truncatedSize)
+        return truncatedSize
+    }
+
+    private fun applyNxDomainHeaderFlags(response: ByteArray, size: Int) {
+        if (size >= 12) {
             // Set QR = 1 (Response), preserve Opcode & RD
             response[2] = ((response[2].toInt() and 0x79) or 0x80).toByte()
             // Set RA = 1, RCODE = 3 (NXDOMAIN)
@@ -131,7 +149,6 @@ object DnsPacketProcessor {
             response[10] = 0
             response[11] = 0
         }
-        return response
     }
 
     private fun findQuestionEndOffset(dns: ByteArray): Int {
@@ -168,77 +185,127 @@ object DnsPacketProcessor {
         }
     }
 
+    /**
+     * Builds an IPv4 or IPv6 UDP DNS response directly into [outBuffer] with zero ByteBuffer/ByteArray allocations.
+     * Returns the total IP packet byte length, or -1 if [outBuffer] cannot hold the packet.
+     */
+    fun buildDnsUdpResponseInto(
+        request: ParsedDnsUdpPacket,
+        dnsResponse: ByteArray,
+        dnsResponseLength: Int = dnsResponse.size,
+        outBuffer: ByteArray
+    ): Int {
+        return if (request.isIpv6) {
+            buildIpv6UdpResponseInto(request, dnsResponse, dnsResponseLength, outBuffer)
+        } else {
+            buildIpv4UdpResponseInto(request, dnsResponse, dnsResponseLength, outBuffer)
+        }
+    }
+
     fun buildIpv4UdpResponse(request: ParsedDnsUdpPacket, dnsResponse: ByteArray): ByteArray {
+        val totalLength = 28 + dnsResponse.size
+        val out = ByteArray(totalLength)
+        buildIpv4UdpResponseInto(request, dnsResponse, dnsResponse.size, out)
+        return out
+    }
+
+    fun buildIpv4UdpResponseInto(
+        request: ParsedDnsUdpPacket,
+        dnsResponse: ByteArray,
+        dnsResponseLength: Int,
+        out: ByteArray
+    ): Int {
         val ipHeaderLen = 20
         val udpHeaderLen = 8
-        val totalLength = ipHeaderLen + udpHeaderLen + dnsResponse.size
-        val out = ByteArray(totalLength)
-        val buffer = ByteBuffer.wrap(out)
+        val totalLength = ipHeaderLen + udpHeaderLen + dnsResponseLength
+        if (totalLength > out.size || dnsResponseLength < 0) return -1
 
         // IPv4 Header (20 bytes)
-        buffer.put(0x45.toByte()) // Version 4, IHL 5
-        buffer.put(0x00.toByte()) // TOS
-        buffer.putShort(totalLength.toShort())
-        buffer.putShort(0x0000.toShort()) // Identification
-        buffer.putShort(0x4000.toShort()) // Flags: Don't Fragment
-        buffer.put(64.toByte()) // TTL
-        buffer.put(17.toByte()) // Protocol UDP
-        buffer.putShort(0) // Checksum placeholder
+        out[0] = 0x45.toByte()
+        out[1] = 0x00.toByte()
+        putShort(out, 2, totalLength)
+        out[4] = 0
+        out[5] = 0
+        out[6] = 0x40.toByte() // Flags: Don't Fragment
+        out[7] = 0
+        out[8] = 64.toByte() // TTL
+        out[9] = 17.toByte() // Protocol UDP
+        out[10] = 0
+        out[11] = 0
         // Swap source and destination IP
-        buffer.put(request.destIp)
-        buffer.put(request.sourceIp)
+        System.arraycopy(request.destIp, 0, out, 12, 4)
+        System.arraycopy(request.sourceIp, 0, out, 16, 4)
 
         // UDP Header (8 bytes)
-        buffer.putShort(request.destPort.toShort())
-        buffer.putShort(request.sourcePort.toShort())
-        buffer.putShort((udpHeaderLen + dnsResponse.size).toShort())
-        buffer.putShort(0) // UDP Checksum placeholder
+        val udpLen = udpHeaderLen + dnsResponseLength
+        putShort(out, 20, request.destPort)
+        putShort(out, 22, request.sourcePort)
+        putShort(out, 24, udpLen)
+        out[26] = 0
+        out[27] = 0
 
-        buffer.put(dnsResponse)
+        System.arraycopy(dnsResponse, 0, out, 28, dnsResponseLength)
 
-        // Calculate IPv4 header checksum
         val ipChecksum = computeChecksum(out, 0, ipHeaderLen)
         out[10] = ((ipChecksum ushr 8) and 0xFF).toByte()
         out[11] = (ipChecksum and 0xFF).toByte()
 
-        // Calculate UDP checksum with IPv4 pseudo-header
-        val udpChecksum = computeIpv4UdpChecksum(out, ipHeaderLen, udpHeaderLen + dnsResponse.size)
+        val udpChecksum = computeIpv4UdpChecksum(out, ipHeaderLen, udpLen)
         out[ipHeaderLen + 6] = ((udpChecksum ushr 8) and 0xFF).toByte()
         out[ipHeaderLen + 7] = (udpChecksum and 0xFF).toByte()
 
-        return out
+        return totalLength
     }
 
     fun buildIpv6UdpResponse(request: ParsedDnsUdpPacket, dnsResponse: ByteArray): ByteArray {
+        val totalLength = 48 + dnsResponse.size
+        val out = ByteArray(totalLength)
+        buildIpv6UdpResponseInto(request, dnsResponse, dnsResponse.size, out)
+        return out
+    }
+
+    fun buildIpv6UdpResponseInto(
+        request: ParsedDnsUdpPacket,
+        dnsResponse: ByteArray,
+        dnsResponseLength: Int,
+        out: ByteArray
+    ): Int {
         val ipHeaderLen = 40
         val udpHeaderLen = 8
-        val payloadLength = udpHeaderLen + dnsResponse.size
-        val out = ByteArray(ipHeaderLen + payloadLength)
-        val buffer = ByteBuffer.wrap(out)
+        val payloadLength = udpHeaderLen + dnsResponseLength
+        val totalLength = ipHeaderLen + payloadLength
+        if (totalLength > out.size || dnsResponseLength < 0) return -1
 
         // IPv6 Header (40 bytes)
-        buffer.put(0x60.toByte()) // Version 6
-        buffer.put(0x00.toByte())
-        buffer.putShort(0)
-        buffer.putShort(payloadLength.toShort()) // Payload length
-        buffer.put(17.toByte()) // Next Header: UDP
-        buffer.put(64.toByte()) // Hop Limit
-        buffer.put(request.destIp) // 16 bytes
-        buffer.put(request.sourceIp) // 16 bytes
+        out[0] = 0x60.toByte()
+        out[1] = 0x00.toByte()
+        out[2] = 0
+        out[3] = 0
+        putShort(out, 4, payloadLength)
+        out[6] = 17.toByte() // Next Header: UDP
+        out[7] = 64.toByte() // Hop Limit
+        System.arraycopy(request.destIp, 0, out, 8, 16)
+        System.arraycopy(request.sourceIp, 0, out, 24, 16)
 
         // UDP Header (8 bytes)
-        buffer.putShort(request.destPort.toShort())
-        buffer.putShort(request.sourcePort.toShort())
-        buffer.putShort(payloadLength.toShort())
-        buffer.putShort(0) // Checksum placeholder
+        putShort(out, 40, request.destPort)
+        putShort(out, 42, request.sourcePort)
+        putShort(out, 44, payloadLength)
+        out[46] = 0
+        out[47] = 0
 
-        buffer.put(dnsResponse)
+        System.arraycopy(dnsResponse, 0, out, 48, dnsResponseLength)
 
         val udpChecksum = computeIpv6UdpChecksum(out, ipHeaderLen, payloadLength)
         out[ipHeaderLen + 6] = ((udpChecksum ushr 8) and 0xFF).toByte()
         out[ipHeaderLen + 7] = (udpChecksum and 0xFF).toByte()
 
-        return out
+        return totalLength
+    }
+
+    private fun putShort(out: ByteArray, offset: Int, value: Int) {
+        out[offset] = ((value ushr 8) and 0xFF).toByte()
+        out[offset + 1] = (value and 0xFF).toByte()
     }
 
     private fun computeChecksum(data: ByteArray, offset: Int, length: Int): Int {

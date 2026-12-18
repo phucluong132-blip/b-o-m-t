@@ -627,4 +627,74 @@ class VpnEngineUnitTest {
             )
         )
     }
+
+    @Test
+    fun vpnStateHolder_capsInMemoryDnsLogRingBufferAndTrackedAppsAt80() {
+        val holder = com.example.vpn.VpnStateHolder()
+        repeat(125) { i ->
+            holder.recordDnsLogInMemory(
+                domain = "host$i.example.com",
+                categoryName = if (i % 2 == 0) "AD" else "ALLOWED",
+                blocked = (i % 2 == 0),
+                appPackageName = "com.pkg.app$i",
+                timestampMillis = 1000L + i
+            )
+            holder.recordBlocked(isAd = true, appPackageName = "com.pkg.app$i")
+        }
+
+        val logs = holder.recentDnsLogsSnapshot()
+        assertEquals(com.example.vpn.VpnStateHolder.MAX_DNS_LOG_ENTRIES, logs.size)
+        assertEquals("host45.example.com", logs.first().domain)
+        assertEquals("host124.example.com", logs.last().domain)
+        assertTrue(holder.state.value.sessionAppTrackerCounts.size <= com.example.vpn.VpnStateHolder.MAX_TRACKED_APP_COUNTS)
+
+        holder.clearRecentDnsLogs()
+        assertTrue(holder.recentDnsLogsSnapshot().isEmpty())
+    }
+
+    @Test
+    fun dnsPacketProcessor_intoMethodsWriteExactBytesIntoPreallocatedBuffers() {
+        val dnsQuery = byteArrayOf(
+            0x77, 0x88.toByte(),
+            0x01, 0x00,
+            0x00, 0x01,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            6, 't'.code.toByte(), 'r'.code.toByte(), 'a'.code.toByte(), 'c'.code.toByte(), 'k'.code.toByte(), 's'.code.toByte(),
+            3, 'c'.code.toByte(), 'o'.code.toByte(), 'm'.code.toByte(),
+            0x00,
+            0x00, 0x01,
+            0x00, 0x01
+        )
+        val totalLen = 20 + 8 + dnsQuery.size
+        val packet = ByteArray(totalLen)
+        val buf = ByteBuffer.wrap(packet)
+        buf.put(0x45.toByte())
+        buf.put(0x00.toByte())
+        buf.putShort(totalLen.toShort())
+        buf.putShort(0)
+        buf.putShort(0)
+        buf.put(64.toByte())
+        buf.put(17.toByte())
+        buf.putShort(0)
+        buf.put(byteArrayOf(10, 88, 0, 2))
+        buf.put(byteArrayOf(10, 88, 0, 1))
+        buf.putShort(41000.toShort())
+        buf.putShort(53.toShort())
+        buf.putShort((8 + dnsQuery.size).toShort())
+        buf.putShort(0)
+        buf.put(dnsQuery)
+
+        val parsed = DnsPacketProcessor.parseDnsUdpPacket(packet, packet.size)!!
+        val scratch = ByteArray(4096)
+        val nxLen = DnsPacketProcessor.buildNxDomainDnsPayloadInto(parsed.dnsPayload, scratch)
+        val expectedNx = DnsPacketProcessor.buildNxDomainDnsPayload(parsed.dnsPayload)
+        assertEquals(expectedNx.size, nxLen)
+        assertEquals(expectedNx.toList(), scratch.copyOf(nxLen).toList())
+
+        val outPacket = ByteArray(4096)
+        val pktLen = DnsPacketProcessor.buildDnsUdpResponseInto(parsed, scratch, nxLen, outPacket)
+        val expectedPacket = DnsPacketProcessor.buildDnsUdpResponse(parsed, expectedNx)
+        assertEquals(expectedPacket.size, pktLen)
+        assertEquals(expectedPacket.toList(), outPacket.copyOf(pktLen).toList())
+    }
 }

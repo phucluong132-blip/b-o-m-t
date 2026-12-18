@@ -41,6 +41,7 @@ import com.tim.basevpn.vpn.api.VpnWarmBindingPolicy
 import com.tim.basevpn.vpn.api.initializeVpnLibrary
 import com.tim.openvpn.OpenVpnProtocol
 import com.wireguard.android.backend.GoBackend
+import android.content.ComponentCallbacks2
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -48,7 +49,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -153,34 +157,47 @@ class AegisApplication : Application() {
         }
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            com.example.ui.components.AppIconMemoryCache.clear()
+            com.example.vpn.AppAttributionHelper.clearCache()
+        }
+    }
+
     private fun startSpeedSampler() {
         speedSamplerJob?.cancel()
         speedSamplerJob = appScope.launch {
-            var lastRx = readTotalRxBytes()
-            var lastTx = readTotalTxBytes()
-            var lastSampleMs = System.currentTimeMillis()
-            while (true) {
-                delay(1000L)
-                val now = System.currentTimeMillis()
-                val currentRx = readTotalRxBytes()
-                val currentTx = readTotalTxBytes()
-                val isConnected = ::vpnStateHolder.isInitialized &&
-                    vpnStateHolder.state.value.connectionState == VpnConnectionState.CONNECTED
-
-                if (isConnected && lastRx >= 0L && currentRx >= 0L && lastTx >= 0L && currentTx >= 0L) {
-                    val elapsedMs = (now - lastSampleMs).coerceAtLeast(500L)
-                    val deltaRx = (currentRx - lastRx).coerceAtLeast(0L)
-                    val deltaTx = (currentTx - lastTx).coerceAtLeast(0L)
-                    val rxBps = deltaRx * 1000L / elapsedMs
-                    val txBps = deltaTx * 1000L / elapsedMs
-                    vpnStateHolder.updateSpeedStats(rxBps, txBps)
-                } else if (::vpnStateHolder.isInitialized) {
-                    vpnStateHolder.updateSpeedStats(0L, 0L)
+            if (!::vpnStateHolder.isInitialized) return@launch
+            vpnStateHolder.state
+                .map { it.connectionState == VpnConnectionState.CONNECTED }
+                .distinctUntilChanged()
+                .collectLatest { isConnected ->
+                    if (!isConnected) {
+                        vpnStateHolder.updateSpeedStats(0L, 0L)
+                        return@collectLatest
+                    }
+                    var lastRx = readTotalRxBytes()
+                    var lastTx = readTotalTxBytes()
+                    var lastSampleMs = System.currentTimeMillis()
+                    while (true) {
+                        delay(2000L)
+                        val now = System.currentTimeMillis()
+                        val currentRx = readTotalRxBytes()
+                        val currentTx = readTotalTxBytes()
+                        if (lastRx >= 0L && currentRx >= 0L && lastTx >= 0L && currentTx >= 0L) {
+                            val elapsedMs = (now - lastSampleMs).coerceAtLeast(500L)
+                            val deltaRx = (currentRx - lastRx).coerceAtLeast(0L)
+                            val deltaTx = (currentTx - lastTx).coerceAtLeast(0L)
+                            val rxBps = deltaRx * 1000L / elapsedMs
+                            val txBps = deltaTx * 1000L / elapsedMs
+                            vpnStateHolder.updateSpeedStats(rxBps, txBps)
+                        }
+                        lastRx = currentRx
+                        lastTx = currentTx
+                        lastSampleMs = now
+                    }
                 }
-                lastRx = currentRx
-                lastTx = currentTx
-                lastSampleMs = now
-            }
         }
     }
 

@@ -74,6 +74,7 @@ import com.example.data.repository.InstalledAppItem
 import com.example.game.GameBoostExecutionResult
 import com.example.game.GameBoosterSystemController
 import com.example.game.GameSystemTelemetry
+import com.example.game.ThermalSource
 import com.example.ui.components.AsyncAppIcon
 import com.example.ui.components.VeloAmbientBackdrop
 import com.example.ui.components.VeloGlassCard
@@ -84,11 +85,12 @@ import com.example.vpn.GamingLatencyMeasurement
 import com.example.vpn.VpnRuntimeState
 import java.util.Locale
 
-import android.view.Choreographer
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 
 @Composable
 fun GameBoosterScreen(
@@ -128,43 +130,23 @@ fun GameBoosterScreen(
     var showManualAddDialog by remember { mutableStateOf(false) }
     var showWhitelistDialog by remember { mutableStateOf(false) }
     var showOverlayPermissionDialog by remember { mutableStateOf(false) }
-    var liveFps by remember { mutableIntStateOf(-1) }
 
-    DisposableEffect(Unit) {
-        onScreenActiveChanged(true)
-        var active = true
-        var frames = 0
-        var windowStartNs = 0L
-        @Suppress("DEPRECATION")
-        val maxRefreshHz = runCatching {
-            val dm = context.getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager
-            val rate = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                activity?.display?.refreshRate ?: dm?.defaultDisplay?.refreshRate ?: 60f
-            } else {
-                dm?.defaultDisplay?.refreshRate ?: 60f
-            }
-            kotlin.math.round(rate).toInt().coerceIn(60, 240)
-        }.getOrDefault(60)
-        val callback = object : Choreographer.FrameCallback {
-            override fun doFrame(frameTimeNanos: Long) {
-                if (!active) return
-                if (windowStartNs == 0L) windowStartNs = frameTimeNanos
-                frames++
-                val elapsedNs = frameTimeNanos - windowStartNs
-                val targetWindowNs = if (liveFps <= 0) 500_000_000L else 1_000_000_000L
-                if (elapsedNs >= targetWindowNs) {
-                    val fps = kotlin.math.round((frames * 1_000_000_000.0) / elapsedNs).toInt()
-                    liveFps = fps.coerceIn(1, maxRefreshHz)
-                    frames = 0
-                    windowStartNs = frameTimeNanos
-                }
-                Choreographer.getInstance().postFrameCallback(this)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            onScreenActiveChanged(true)
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> onScreenActiveChanged(true)
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP -> onScreenActiveChanged(false)
+                else -> Unit
             }
         }
-        Choreographer.getInstance().postFrameCallback(callback)
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
-            active = false
-            Choreographer.getInstance().removeFrameCallback(callback)
+            lifecycleOwner.lifecycle.removeObserver(observer)
             onScreenActiveChanged(false)
         }
     }
@@ -250,13 +232,29 @@ fun GameBoosterScreen(
 
                 // Real-time Hardware & Network Telemetry Grid (100% real sensors, 0% mock)
                 item {
-                    val ramFormatted = String.format(
-                        Locale.US,
-                        strings.gameRamUsageGbFormat,
-                        systemTelemetry.ramUsedGb,
-                        systemTelemetry.ramTotalGb,
-                        systemTelemetry.ramUsagePercent
-                    )
+                    val ramValid = systemTelemetry.ramTotalGb > 0f
+                    val ramFormatted = if (ramValid) {
+                        String.format(
+                            Locale.US,
+                            strings.gameRamUsageGbFormat,
+                            systemTelemetry.ramUsedGb,
+                            systemTelemetry.ramTotalGb,
+                            systemTelemetry.ramUsagePercent
+                        )
+                    } else {
+                        "--"
+                    }
+                    val tempSourceLabel = when (systemTelemetry.temperatureSource) {
+                        ThermalSource.THERMAL_ZONE -> strings.gameTempSourceThermalZone
+                        ThermalSource.BATTERY -> strings.gameTempSourceBattery
+                        ThermalSource.UNAVAILABLE -> "--"
+                    }
+                    val tempDetail = if (systemTelemetry.batteryTempCelsius > 0f) {
+                        "$tempSourceLabel • ${strings.gameTelemetryBatteryLabel}: ${systemTelemetry.batteryLevel}%"
+                    } else {
+                        "${strings.gameTelemetryBatteryLabel}: ${systemTelemetry.batteryLevel}%"
+                    }
+                    val refreshHz = systemTelemetry.screenRefreshHz
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -265,7 +263,7 @@ fun GameBoosterScreen(
                             TelemetryMetricTile(
                                 icon = Icons.Filled.Memory,
                                 label = strings.gameTelemetryRamLabel,
-                                value = "${systemTelemetry.ramUsagePercent}%",
+                                value = if (ramValid) "${systemTelemetry.ramUsagePercent}%" else "--",
                                 detail = ramFormatted,
                                 accent = veloColors.cyan,
                                 modifier = Modifier.weight(1f)
@@ -278,7 +276,7 @@ fun GameBoosterScreen(
                                 } else {
                                     "--°C"
                                 },
-                                detail = "${strings.gameTelemetryBatteryLabel}: ${systemTelemetry.batteryLevel}%",
+                                detail = tempDetail,
                                 accent = tempColor,
                                 modifier = Modifier.weight(1f)
                             )
@@ -290,19 +288,23 @@ fun GameBoosterScreen(
                             TelemetryMetricTile(
                                 icon = Icons.Filled.GraphicEq,
                                 label = strings.gameTelemetryFpsLabel,
-                                value = if (liveFps > 0) "~$liveFps FPS" else "-- FPS",
-                                detail = "${strings.gameFpsEstimatedHint} • ${String.format(Locale.getDefault(), strings.gameRamFreeMbFormat, systemTelemetry.ramAvailMb)}",
+                                value = if (refreshHz > 0) "$refreshHz Hz" else "--",
+                                detail = if (ramValid) {
+                                    "${strings.gameFpsEstimatedHint} • ${String.format(Locale.getDefault(), strings.gameRamFreeMbFormat, systemTelemetry.ramAvailMb)}"
+                                } else {
+                                    strings.gameFpsEstimatedHint
+                                },
                                 accent = veloColors.emerald,
                                 modifier = Modifier.weight(1f)
                             )
                             TelemetryMetricTile(
                                 icon = Icons.Filled.NetworkCheck,
                                 label = strings.gameTelemetryPingLabel,
-                                value = if (pingMs > 0) "$pingMs ms" else "-- ms",
+                                value = if (pingMs > 0) "$pingMs ms" else "--",
                                 detail = when {
                                     pingMs > 0 && gamingLatency != null && gamingLatency.jitterMs > 0 ->
                                         "1.1.1.1 • Jitter ±${gamingLatency.jitterMs} ms"
-                                    pingMs > 0 -> "TCP 1.1.1.1:443"
+                                    pingMs > 0 -> "TCP 1.1.1.1:53"
                                     else -> strings.gamePingOfflineTimeout
                                 },
                                 accent = pingColor,

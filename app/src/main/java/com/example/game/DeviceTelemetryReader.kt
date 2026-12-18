@@ -4,15 +4,12 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.hardware.display.DisplayManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
-import android.view.Display
-import android.view.WindowManager
 import com.example.data.preferences.DnsProvider
 import com.example.vpn.VpnConnectionState
 import com.example.vpn.VpnRuntimeState
@@ -67,10 +64,11 @@ data class DeviceTelemetrySnapshot(
     val storageUsagePercent: Int = 0,
     val batteryPercent: Int = 0,
     val batteryTempCelsius: Float = 0f,
+    val temperatureSource: ThermalSource = ThermalSource.UNAVAILABLE,
     val batteryVoltageMv: Int = 0,
     val batteryChargeState: BatteryChargeState = BatteryChargeState.DISCHARGING,
     val screenResolution: String = "",
-    val refreshRateHz: Int = 60,
+    val refreshRateHz: Int = -1,
     val densityDpi: Int = 0,
     val transportKind: NetworkTransportKind = NetworkTransportKind.OFFLINE,
     val isNetworkValidated: Boolean = false,
@@ -89,12 +87,41 @@ data class DeviceTelemetrySnapshot(
  */
 class DeviceTelemetryReader(context: Context) {
 
-    private val appContext = context.applicationContext
+    private data class StaticHardwareSpecs(
+        val deviceDisplayName: String,
+        val manufacturer: String,
+        val model: String,
+        val deviceCode: String,
+        val androidVersion: String,
+        val sdkInt: Int,
+        val securityPatch: String,
+        val buildId: String,
+        val socName: String,
+        val cpuCores: Int,
+        val primaryAbi: String,
+        val supportedAbis: String,
+        val screenResolution: String,
+        val refreshRateHz: Int,
+        val densityDpi: Int
+    )
 
-    fun readSnapshot(
-        vpnState: VpnRuntimeState = VpnRuntimeState(),
-        dnsProvider: DnsProvider = DnsProvider.DEFAULT
-    ): DeviceTelemetrySnapshot {
+    private val appContext = context.applicationContext
+    private val activityManager: ActivityManager? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+    }
+    private val connectivityManager: ConnectivityManager? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    }
+    private val batteryChangedFilter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+    private val memInfoLock = Any()
+    private val reusableMemInfo = ActivityManager.MemoryInfo()
+    private val statLock = Any()
+    private val dataDirPath: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        Environment.getDataDirectory().path
+    }
+    private var reusableStatFs: StatFs? = null
+
+    private val staticSpecs: StaticHardwareSpecs by lazy(LazyThreadSafetyMode.PUBLICATION) {
         val rawMfg = Build.MANUFACTURER.orEmpty().trim()
         val mfg = rawMfg.replaceFirstChar {
             if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString()
@@ -106,54 +133,86 @@ class DeviceTelemetryReader(context: Context) {
             mfg.isBlank() -> model
             else -> "$mfg $model"
         }
-
-        val socName = resolveSocName()
         val abis = Build.SUPPORTED_ABIS?.filter { it.isNotBlank() }.orEmpty()
+        val dm = appContext.resources.displayMetrics
+        StaticHardwareSpecs(
+            deviceDisplayName = deviceDisplay,
+            manufacturer = mfg,
+            model = model,
+            deviceCode = Build.DEVICE.orEmpty(),
+            androidVersion = Build.VERSION.RELEASE.orEmpty(),
+            sdkInt = Build.VERSION.SDK_INT,
+            securityPatch = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Build.VERSION.SECURITY_PATCH.orEmpty()
+            } else {
+                ""
+            },
+            buildId = Build.ID.orEmpty(),
+            socName = resolveSocName(),
+            cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1),
+            primaryAbi = abis.firstOrNull().orEmpty(),
+            supportedAbis = abis.joinToString(", "),
+            screenResolution = "${dm.widthPixels} × ${dm.heightPixels}",
+            refreshRateHz = resolveRefreshRateHz(),
+            densityDpi = dm.densityDpi
+        )
+    }
 
-        // RAM via ActivityManager
-        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        val memInfo = ActivityManager.MemoryInfo()
-        if (am != null) {
-            runCatching { am.getMemoryInfo(memInfo) }
+    fun readSnapshot(
+        vpnState: VpnRuntimeState = VpnRuntimeState(),
+        dnsProvider: DnsProvider = DnsProvider.DEFAULT
+    ): DeviceTelemetrySnapshot {
+        val specs = staticSpecs
+
+        // RAM via fresh ActivityManager.getMemoryInfo(memInfo): used = total - avail
+        val ramStats = synchronized(memInfoLock) {
+            reusableMemInfo.totalMem = 0L
+            reusableMemInfo.availMem = 0L
+            val ok = activityManager?.let { am ->
+                runCatching { am.getMemoryInfo(reusableMemInfo) }.isSuccess
+            } ?: false
+            TelemetryMetricsHelper.computeRamStats(
+                totalBytesRaw = reusableMemInfo.totalMem,
+                availBytesRaw = reusableMemInfo.availMem,
+                memInfoValid = ok
+            )
         }
-        val totalRamBytes = memInfo.totalMem.coerceAtLeast(1L)
-        val availRamBytes = memInfo.availMem.coerceIn(0L, totalRamBytes)
-        val usedRamBytes = (totalRamBytes - availRamBytes).coerceAtLeast(0L)
         val gbDiv = 1024f * 1024f * 1024f
-        val ramPct = ((usedRamBytes * 100.0) / totalRamBytes).roundToInt().coerceIn(0, 100)
 
-        // Internal Storage via StatFs
+        // Internal Storage via reusable StatFs
         var storageTotalGb = 0f
         var storageAvailGb = 0f
         var storageUsedGb = 0f
         var storagePct = 0
-        runCatching {
-            val stat = StatFs(Environment.getDataDirectory().path)
-            val blockSize = stat.blockSizeLong.coerceAtLeast(1L)
-            val totalStorageBytes = (stat.blockCountLong * blockSize).coerceAtLeast(1L)
-            val availStorageBytes = (stat.availableBlocksLong * blockSize).coerceIn(0L, totalStorageBytes)
-            val usedStorageBytes = (totalStorageBytes - availStorageBytes).coerceAtLeast(0L)
-            storageTotalGb = totalStorageBytes.toFloat() / gbDiv
-            storageAvailGb = availStorageBytes.toFloat() / gbDiv
-            storageUsedGb = usedStorageBytes.toFloat() / gbDiv
-            storagePct = ((usedStorageBytes * 100.0) / totalStorageBytes).roundToInt().coerceIn(0, 100)
+        synchronized(statLock) {
+            runCatching {
+                val stat = reusableStatFs?.also { it.restat(dataDirPath) }
+                    ?: StatFs(dataDirPath).also { reusableStatFs = it }
+                val blockSize = stat.blockSizeLong.coerceAtLeast(1L)
+                val totalStorageBytes = (stat.blockCountLong * blockSize).coerceAtLeast(1L)
+                val availStorageBytes = (stat.availableBlocksLong * blockSize).coerceIn(0L, totalStorageBytes)
+                val usedStorageBytes = (totalStorageBytes - availStorageBytes).coerceAtLeast(0L)
+                storageTotalGb = totalStorageBytes.toFloat() / gbDiv
+                storageAvailGb = availStorageBytes.toFloat() / gbDiv
+                storageUsedGb = usedStorageBytes.toFloat() / gbDiv
+                storagePct = ((usedStorageBytes * 100.0) / totalStorageBytes).roundToInt().coerceIn(0, 100)
+            }
         }
 
-        // Battery via sticky broadcast
+        // Battery via sticky broadcast using preallocated filter + Thermal Zone check
         var batPct = 0
-        var batTempC = 0f
+        var batteryExtraTempTenths = -1
         var batVoltageMv = 0
         var chargeState = BatteryChargeState.DISCHARGING
         runCatching {
-            val sticky = appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val sticky = appContext.registerReceiver(null, batteryChangedFilter)
             if (sticky != null) {
                 val lvl = sticky.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
                 val scale = sticky.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
                 if (lvl >= 0 && scale > 0) {
                     batPct = ((lvl * 100f) / scale).roundToInt().coerceIn(0, 100)
                 }
-                val tenths = sticky.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)
-                if (tenths > 0) batTempC = tenths / 10f
+                batteryExtraTempTenths = sticky.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
                 batVoltageMv = sticky.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0).coerceAtLeast(0)
                 val status = sticky.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
                 val plugged = sticky.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
@@ -167,13 +226,14 @@ class DeviceTelemetryReader(context: Context) {
                 }
             }
         }
+        val tempReading = TelemetryMetricsHelper.resolveBestTemperature(
+            batteryExtraTempTenths = batteryExtraTempTenths
+        )
+        val liveRefreshHz = TelemetryMetricsHelper.resolveDisplayRefreshRateHz(appContext).let {
+            if (it > 0) it else specs.refreshRateHz
+        }
 
-        // Screen specs
-        val dm = appContext.resources.displayMetrics
-        val resolution = "${dm.widthPixels} × ${dm.heightPixels}"
-        val refreshHz = resolveRefreshRateHz()
-
-        // Network state
+        // Live network state
         val netInfo = readLiveNetworkState()
 
         val shieldKind = when {
@@ -195,37 +255,34 @@ class DeviceTelemetryReader(context: Context) {
         }
 
         return DeviceTelemetrySnapshot(
-            deviceDisplayName = deviceDisplay,
-            manufacturer = mfg,
-            model = model,
-            deviceCode = Build.DEVICE.orEmpty(),
-            androidVersion = Build.VERSION.RELEASE.orEmpty(),
-            sdkInt = Build.VERSION.SDK_INT,
-            securityPatch = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                Build.VERSION.SECURITY_PATCH.orEmpty()
-            } else {
-                ""
-            },
-            buildId = Build.ID.orEmpty(),
-            socName = socName,
-            cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1),
-            primaryAbi = abis.firstOrNull().orEmpty(),
-            supportedAbis = abis.joinToString(", "),
-            ramUsedGb = usedRamBytes.toFloat() / gbDiv,
-            ramAvailGb = availRamBytes.toFloat() / gbDiv,
-            ramTotalGb = totalRamBytes.toFloat() / gbDiv,
-            ramUsagePercent = ramPct,
+            deviceDisplayName = specs.deviceDisplayName,
+            manufacturer = specs.manufacturer,
+            model = specs.model,
+            deviceCode = specs.deviceCode,
+            androidVersion = specs.androidVersion,
+            sdkInt = specs.sdkInt,
+            securityPatch = specs.securityPatch,
+            buildId = specs.buildId,
+            socName = specs.socName,
+            cpuCores = specs.cpuCores,
+            primaryAbi = specs.primaryAbi,
+            supportedAbis = specs.supportedAbis,
+            ramUsedGb = ramStats.usedGb,
+            ramAvailGb = ramStats.availGb,
+            ramTotalGb = ramStats.totalGb,
+            ramUsagePercent = ramStats.usagePercent.coerceAtLeast(0),
             storageUsedGb = storageUsedGb,
             storageAvailGb = storageAvailGb,
             storageTotalGb = storageTotalGb,
             storageUsagePercent = storagePct,
             batteryPercent = batPct,
-            batteryTempCelsius = batTempC,
+            batteryTempCelsius = tempReading.celsius,
+            temperatureSource = tempReading.source,
             batteryVoltageMv = batVoltageMv,
             batteryChargeState = chargeState,
-            screenResolution = resolution,
-            refreshRateHz = refreshHz,
-            densityDpi = dm.densityDpi,
+            screenResolution = specs.screenResolution,
+            refreshRateHz = liveRefreshHz,
+            densityDpi = specs.densityDpi,
             transportKind = netInfo.transportKind,
             isNetworkValidated = netInfo.isValidated,
             isMeteredNetwork = netInfo.isMetered,
@@ -268,15 +325,8 @@ class DeviceTelemetryReader(context: Context) {
             ?: Build.BOARD.orEmpty()
     }
 
-    @Suppress("DEPRECATION")
     private fun resolveRefreshRateHz(): Int {
-        val dm = appContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
-        val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-        val rate = runCatching {
-            dm?.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate
-                ?: wm?.defaultDisplay?.refreshRate
-        }.getOrNull() ?: 60f
-        return rate.roundToInt().coerceIn(60, 240)
+        return TelemetryMetricsHelper.resolveDisplayRefreshRateHz(appContext)
     }
 
     private data class LiveNetworkInfo(
@@ -289,13 +339,9 @@ class DeviceTelemetryReader(context: Context) {
     )
 
     private fun readLiveNetworkState(): LiveNetworkInfo {
-        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return LiveNetworkInfo(NetworkTransportKind.OFFLINE, false, false, false, "", emptyList())
-
-        val active = cm.activeNetwork
-            ?: return LiveNetworkInfo(NetworkTransportKind.OFFLINE, false, false, false, "", emptyList())
-        val caps = cm.getNetworkCapabilities(active)
-            ?: return LiveNetworkInfo(NetworkTransportKind.OFFLINE, false, false, false, "", emptyList())
+        val cm = connectivityManager ?: return OFFLINE_NET_INFO
+        val active = cm.activeNetwork ?: return OFFLINE_NET_INFO
+        val caps = cm.getNetworkCapabilities(active) ?: return OFFLINE_NET_INFO
         val link = runCatching { cm.getLinkProperties(active) }.getOrNull()
 
         val isVpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
@@ -303,29 +349,38 @@ class DeviceTelemetryReader(context: Context) {
         val isValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
         val isMetered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
 
-        // When VPN is active, activeNetwork often exposes both physical+VPN or only VPN; inspect allNetworks if needed
         var physicalKind = detectPhysicalTransport(caps)
         if (physicalKind == NetworkTransportKind.OTHER && isVpn) {
             @Suppress("DEPRECATION")
-            val physicalCaps = cm.allNetworks.asSequence()
-                .mapNotNull { runCatching { cm.getNetworkCapabilities(it) }.getOrNull() }
-                .firstOrNull {
-                    !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
-                        it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            val allNets = cm.allNetworks
+            for (i in allNets.indices) {
+                val netCaps = runCatching { cm.getNetworkCapabilities(allNets[i]) }.getOrNull() ?: continue
+                if (!netCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                    netCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                ) {
+                    physicalKind = detectPhysicalTransport(netCaps)
+                    break
                 }
-            if (physicalCaps != null) {
-                physicalKind = detectPhysicalTransport(physicalCaps)
             }
         }
         if (!hasInternet && !isVpn) {
             physicalKind = NetworkTransportKind.OFFLINE
         }
 
-        val dnsList = link?.dnsServers
-            ?.mapNotNull { it.hostAddress?.substringBefore("%") }
-            ?.distinct()
-            ?.take(3)
-            .orEmpty()
+        val rawDns = link?.dnsServers
+        val dnsList = if (rawDns.isNullOrEmpty()) {
+            emptyList()
+        } else {
+            val out = ArrayList<String>(3)
+            for (i in rawDns.indices) {
+                val host = rawDns[i].hostAddress?.substringBefore('%') ?: continue
+                if (host.isNotBlank() && !out.contains(host)) {
+                    out.add(host)
+                    if (out.size == 3) break
+                }
+            }
+            out
+        }
 
         return LiveNetworkInfo(
             transportKind = physicalKind,
@@ -344,5 +399,16 @@ class DeviceTelemetryReader(context: Context) {
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> NetworkTransportKind.ETHERNET
             else -> NetworkTransportKind.OTHER
         }
+    }
+
+    companion object {
+        private val OFFLINE_NET_INFO = LiveNetworkInfo(
+            transportKind = NetworkTransportKind.OFFLINE,
+            isValidated = false,
+            isMetered = false,
+            isVpnActive = false,
+            interfaceName = "",
+            dnsServers = emptyList()
+        )
     }
 }

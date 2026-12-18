@@ -69,11 +69,35 @@ class ExampleRobolectricTest {
     @Test
     fun deviceTelemetryReader_readsDeviceSpecsAndAboutStringsWithoutErrors() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val snapshot = com.example.game.DeviceTelemetryReader(context).readSnapshot()
+        val reader = com.example.game.DeviceTelemetryReader(context)
+        val snapshot = reader.readSnapshot()
+        val secondSnapshot = reader.readSnapshot()
         assertTrue(snapshot.deviceDisplayName.isNotBlank())
+        assertEquals(snapshot.deviceDisplayName, secondSnapshot.deviceDisplayName)
+        assertEquals(snapshot.screenResolution, secondSnapshot.screenResolution)
+        assertEquals(snapshot.cpuCores, secondSnapshot.cpuCores)
         assertTrue(snapshot.sdkInt >= 28)
         assertTrue(snapshot.cpuCores >= 1)
         assertTrue(snapshot.screenResolution.contains("×"))
+
+        val controller = com.example.game.GameBoosterSystemController(context)
+        @Suppress("DEPRECATION")
+        context.sendStickyBroadcast(
+            Intent(Intent.ACTION_BATTERY_CHANGED).apply {
+                putExtra(android.os.BatteryManager.EXTRA_LEVEL, 82)
+                putExtra(android.os.BatteryManager.EXTRA_SCALE, 100)
+                putExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 355)
+            }
+        )
+        val fastMetrics = com.example.game.GameBoosterSystemController.FastHudMetrics()
+        controller.readFastHudMetrics(fastMetrics)
+        assertTrue(fastMetrics.ramUsagePercent in 0..100)
+        assertEquals(82, fastMetrics.batteryLevel)
+        assertEquals(355, fastMetrics.batteryTempTenths)
+
+        val sysTelemetry = controller.readSystemTelemetry()
+        assertEquals(35.5f, sysTelemetry.batteryTempCelsius, 0.05f)
+        assertEquals(com.example.game.ThermalSource.BATTERY, sysTelemetry.temperatureSource)
 
         assertTrue(com.example.ui.strings.ViStrings.navAbout.isNotBlank())
         assertTrue(com.example.ui.strings.EnStrings.navAbout.isNotBlank())

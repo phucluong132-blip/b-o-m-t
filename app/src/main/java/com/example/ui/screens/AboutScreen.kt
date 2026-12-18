@@ -42,6 +42,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +58,7 @@ import com.example.BuildConfig
 import com.example.game.BatteryChargeState
 import com.example.game.DeviceTelemetrySnapshot
 import com.example.game.NetworkTransportKind
+import com.example.game.ThermalSource
 import com.example.game.VeloShieldStateKind
 import com.example.ui.components.AppUpdateSectionCard
 import com.example.ui.components.VeloAmbientBackdrop
@@ -81,9 +85,22 @@ fun AboutScreen(
     val strings = LocalAppStrings.current
     val veloColors = VeloTheme.colors
 
-    DisposableEffect(Unit) {
-        onScreenActiveChanged(true)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            onScreenActiveChanged(true)
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> onScreenActiveChanged(true)
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP -> onScreenActiveChanged(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             onScreenActiveChanged(false)
         }
     }
@@ -436,14 +453,22 @@ private fun DeviceTelemetrySectionCard(
                 )
                 SpecProgressRow(
                     label = strings.aboutSpecRam,
-                    value = String.format(
-                        Locale.US,
-                        "%.1f / %.1f GB (%d%%)",
-                        telemetry.ramUsedGb,
-                        telemetry.ramTotalGb,
-                        telemetry.ramUsagePercent
-                    ),
-                    progress = (telemetry.ramUsagePercent / 100f).coerceIn(0f, 1f),
+                    value = if (telemetry.ramTotalGb > 0f) {
+                        String.format(
+                            Locale.US,
+                            "%.1f / %.1f GB (%d%%)",
+                            telemetry.ramUsedGb,
+                            telemetry.ramTotalGb,
+                            telemetry.ramUsagePercent
+                        )
+                    } else {
+                        "--"
+                    },
+                    progress = if (telemetry.ramTotalGb > 0f) {
+                        (telemetry.ramUsagePercent / 100f).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    },
                     accent = ramColor
                 )
                 SpecProgressRow(
@@ -466,8 +491,14 @@ private fun DeviceTelemetrySectionCard(
                 accent = veloColors.amber,
                 title = strings.aboutGroupBatteryDisplay
             ) {
+                val tempSourceLabel = when (telemetry.temperatureSource) {
+                    ThermalSource.THERMAL_ZONE -> strings.gameTempSourceThermalZone
+                    ThermalSource.BATTERY -> strings.gameTempSourceBattery
+                    ThermalSource.UNAVAILABLE -> ""
+                }
                 val tempText = if (telemetry.batteryTempCelsius > 0f) {
-                    String.format(Locale.US, " • %.1f°C", telemetry.batteryTempCelsius)
+                    val srcSuffix = if (tempSourceLabel.isNotBlank()) " ($tempSourceLabel)" else ""
+                    String.format(Locale.US, " • %.1f°C%s", telemetry.batteryTempCelsius, srcSuffix)
                 } else {
                     ""
                 }
@@ -475,9 +506,10 @@ private fun DeviceTelemetrySectionCard(
                     label = strings.aboutSpecBattery,
                     value = "${telemetry.batteryPercent}% ($chargeLabel)$tempText"
                 )
+                val hzLabel = if (telemetry.refreshRateHz > 0) "${telemetry.refreshRateHz} Hz" else "--"
                 SpecKeyValueRow(
                     label = strings.aboutSpecDisplay,
-                    value = "${telemetry.screenResolution} • ${telemetry.refreshRateHz} Hz • ${telemetry.densityDpi} dpi"
+                    value = "${telemetry.screenResolution} • $hzLabel • ${telemetry.densityDpi} dpi"
                 )
             }
 
