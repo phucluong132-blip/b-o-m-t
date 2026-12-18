@@ -89,6 +89,10 @@ interface AppStrings {
     val ikev2RequiresAndroid11: String
     val ikev2LimitationsNote: String
     val pingAllAction: String
+    val serverActionImportShort: String
+    val serverActionQrShort: String
+    val serverActionIkev2Short: String
+    val serverActionPingShort: String
     val saveServerAction: String
     val activeTag: String
     val customTag: String
@@ -420,6 +424,7 @@ interface AppStrings {
     val appUpdateOpenLinkLabel: String
     val gameTempSourceThermalZone: String
     val gameTempSourceBattery: String
+    val aboutRamNominalFormat: String
 }
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

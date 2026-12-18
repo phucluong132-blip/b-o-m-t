@@ -57,6 +57,7 @@ data class DeviceTelemetrySnapshot(
     val ramUsedGb: Float = 0f,
     val ramAvailGb: Float = 0f,
     val ramTotalGb: Float = 0f,
+    val ramNominalGb: Int = 0,
     val ramUsagePercent: Int = 0,
     val storageUsedGb: Float = 0f,
     val storageAvailGb: Float = 0f,
@@ -246,7 +247,7 @@ class DeviceTelemetryReader(context: Context) {
         }
 
         val shieldLabel = when (shieldKind) {
-            VeloShieldStateKind.GAME_FIREWALL -> "Game Firewall (10.0.0.2)"
+            VeloShieldStateKind.GAME_FIREWALL -> "Game Network Boost"
             VeloShieldStateKind.REMOTE_TUNNEL ->
                 "${vpnState.activeProfileName.ifBlank { "Velo Shield" }} (${vpnState.activeProtocol})"
             VeloShieldStateKind.LOCAL_SHIELD_ACTIVE -> "Velo Shield Active"
@@ -270,6 +271,7 @@ class DeviceTelemetryReader(context: Context) {
             ramUsedGb = ramStats.usedGb,
             ramAvailGb = ramStats.availGb,
             ramTotalGb = ramStats.totalGb,
+            ramNominalGb = ramStats.nominalGb,
             ramUsagePercent = ramStats.usagePercent.coerceAtLeast(0),
             storageUsedGb = storageUsedGb,
             storageAvailGb = storageAvailGb,

@@ -161,7 +161,7 @@ fun GameBoosterScreen(
     val tempColor = when {
         systemTelemetry.batteryTempCelsius > 43f -> veloColors.crimson
         systemTelemetry.batteryTempCelsius > 40f -> veloColors.amber
-        else -> veloColors.emerald
+        else -> MaterialTheme.colorScheme.onSurface
     }
     val pingMs = when {
         livePingMs == Int.MIN_VALUE -> gamingLatency?.pingMs ?: -1
@@ -175,8 +175,8 @@ fun GameBoosterScreen(
     }
 
     VeloAmbientBackdrop(
-        accentColor = if (vpnState.isGameBoosterActive) veloColors.emerald else veloColors.violet,
-        intensity = 0.55f,
+        accentColor = veloColors.emerald,
+        intensity = 0f,
         modifier = modifier
     ) {
         Box(
@@ -187,8 +187,8 @@ fun GameBoosterScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 680.dp),
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 item {
                     Row(
@@ -196,17 +196,21 @@ fun GameBoosterScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                             Text(
                                 text = strings.gameBoosterTitle,
                                 style = MaterialTheme.typography.headlineMedium,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = strings.gameTabSubtitle,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         if (vpnState.isGameBoosterActive || vpnState.isGameNetworkFirewallActive) {
@@ -265,7 +269,7 @@ fun GameBoosterScreen(
                                 label = strings.gameTelemetryRamLabel,
                                 value = if (ramValid) "${systemTelemetry.ramUsagePercent}%" else "--",
                                 detail = ramFormatted,
-                                accent = veloColors.cyan,
+                                valueColor = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f)
                             )
                             TelemetryMetricTile(
@@ -277,7 +281,7 @@ fun GameBoosterScreen(
                                     "--°C"
                                 },
                                 detail = tempDetail,
-                                accent = tempColor,
+                                valueColor = tempColor,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -294,7 +298,7 @@ fun GameBoosterScreen(
                                 } else {
                                     strings.gameFpsEstimatedHint
                                 },
-                                accent = veloColors.emerald,
+                                valueColor = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f)
                             )
                             TelemetryMetricTile(
@@ -303,11 +307,11 @@ fun GameBoosterScreen(
                                 value = if (pingMs > 0) "$pingMs ms" else "--",
                                 detail = when {
                                     pingMs > 0 && gamingLatency != null && gamingLatency.jitterMs > 0 ->
-                                        "1.1.1.1 • Jitter ±${gamingLatency.jitterMs} ms"
-                                    pingMs > 0 -> "TCP 1.1.1.1:53"
+                                        "1.1.1.1 • ±${gamingLatency.jitterMs} ms"
+                                    pingMs > 0 -> "1.1.1.1"
                                     else -> strings.gamePingOfflineTimeout
                                 },
-                                accent = pingColor,
+                                valueColor = pingColor,
                                 onClick = onMeasureLatency,
                                 isBusy = isMeasuringLatency,
                                 modifier = Modifier.weight(1f)
@@ -318,13 +322,7 @@ fun GameBoosterScreen(
 
                 // Detected Games + Manual Add Card
                 item {
-                    VeloGlassCard(
-                        borderColor = if (vpnState.isGameBoosterActive) {
-                            veloColors.emerald.copy(alpha = 0.55f)
-                        } else {
-                            veloColors.glassBorder
-                        }
-                    ) {
+                    VeloGlassCard {
                         Column(
                             modifier = Modifier.padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -338,7 +336,7 @@ fun GameBoosterScreen(
                                     Icon(
                                         imageVector = Icons.Filled.SportsEsports,
                                         contentDescription = strings.gamePickerTitle,
-                                        tint = veloColors.violet
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
@@ -349,8 +347,12 @@ fun GameBoosterScreen(
                                 }
                                 OutlinedButton(
                                     onClick = { showManualAddDialog = true },
-                                    border = BorderStroke(1.dp, veloColors.cyan.copy(alpha = 0.55f)),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    border = BorderStroke(1.dp, veloColors.glassBorder),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                        contentColor = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
                                         .testTag("game_manual_add_button")
@@ -358,14 +360,12 @@ fun GameBoosterScreen(
                                     Icon(
                                         imageVector = Icons.Filled.Add,
                                         contentDescription = strings.gameManualAddButton,
-                                        tint = veloColors.cyan,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = strings.gameManualAddButton,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = veloColors.cyan
+                                        style = MaterialTheme.typography.labelMedium
                                     )
                                 }
                             }
@@ -458,7 +458,7 @@ fun GameBoosterScreen(
                                 Icon(
                                     imageVector = Icons.Filled.CleaningServices,
                                     contentDescription = strings.gameOptRamCleanTitle,
-                                    tint = veloColors.cyan
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
@@ -470,27 +470,32 @@ fun GameBoosterScreen(
                                     Text(
                                         text = strings.gameOptRamCleanDesc,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
                                 OutlinedButton(
                                     onClick = onCleanRamNow,
-                                    border = BorderStroke(1.dp, veloColors.cyan.copy(alpha = 0.6f)),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    border = BorderStroke(1.dp, veloColors.glassBorder),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                        contentColor = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
                                         .testTag("game_clean_ram_now_button")
                                 ) {
                                     Text(
                                         text = strings.gameOptCleanRamNowButton,
-                                        color = veloColors.cyan,
                                         maxLines = 1
                                     )
                                 }
                             }
 
-                            HorizontalDivider(color = veloColors.glassBorder.copy(alpha = 0.5f))
+                            HorizontalDivider(color = veloColors.subtleDivider)
 
                             // 2. Do Not Disturb (DND)
                             GameOptimizerToggleRow(
@@ -498,7 +503,6 @@ fun GameBoosterScreen(
                                 title = strings.gameOptDndTitle,
                                 subtitle = strings.gameOptDndDesc,
                                 checked = preferences.gameOptimizeDndEnabled && systemTelemetry.hasDndPermission,
-                                accent = veloColors.violet,
                                 testTag = "game_opt_dnd_switch",
                                 onCheckedChange = { wantEnable ->
                                     if (wantEnable && !systemTelemetry.hasDndPermission) {
@@ -517,7 +521,7 @@ fun GameBoosterScreen(
                                 }
                             )
 
-                            HorizontalDivider(color = veloColors.glassBorder.copy(alpha = 0.5f))
+                            HorizontalDivider(color = veloColors.subtleDivider)
 
                             // 3. Landscape Rotation Lock
                             GameOptimizerToggleRow(
@@ -525,7 +529,6 @@ fun GameBoosterScreen(
                                 title = strings.gameOptRotationLockTitle,
                                 subtitle = strings.gameOptRotationLockDesc,
                                 checked = preferences.gameOptimizeRotationLockEnabled && systemTelemetry.hasWriteSettingsPermission,
-                                accent = veloColors.amber,
                                 testTag = "game_opt_rotation_switch",
                                 onCheckedChange = { wantEnable ->
                                     if (wantEnable && !systemTelemetry.hasWriteSettingsPermission) {
@@ -544,7 +547,7 @@ fun GameBoosterScreen(
                                 }
                             )
 
-                            HorizontalDivider(color = veloColors.glassBorder.copy(alpha = 0.5f))
+                            HorizontalDivider(color = veloColors.subtleDivider)
 
                             // 4. Floating Game HUD Overlay
                             GameOptimizerToggleRow(
@@ -552,7 +555,6 @@ fun GameBoosterScreen(
                                 title = strings.gameOptHudTitle,
                                 subtitle = strings.gameOptHudDesc,
                                 checked = preferences.gameFloatingHudEnabled && systemTelemetry.hasOverlayPermission,
-                                accent = veloColors.emerald,
                                 testTag = "game_opt_hud_switch",
                                 onCheckedChange = { wantEnable ->
                                     if (wantEnable && !systemTelemetry.hasOverlayPermission) {
@@ -563,7 +565,7 @@ fun GameBoosterScreen(
                                 }
                             )
 
-                            HorizontalDivider(color = veloColors.glassBorder.copy(alpha = 0.5f))
+                            HorizontalDivider(color = veloColors.subtleDivider)
 
                             // 5. Local VPN Game Network Firewall + Low-Latency Wi-Fi Lock Switch
                             GameOptimizerToggleRow(
@@ -571,7 +573,6 @@ fun GameBoosterScreen(
                                 title = strings.gameOptNetworkFirewallTitle,
                                 subtitle = strings.gameOptNetworkFirewallDesc,
                                 checked = vpnState.isGameNetworkFirewallActive,
-                                accent = veloColors.emerald,
                                 testTag = "game_opt_network_firewall_switch",
                                 onCheckedChange = onToggleNetworkFirewall
                             )
@@ -580,7 +581,7 @@ fun GameBoosterScreen(
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
                                     color = veloColors.emeraldDim,
-                                    border = BorderStroke(1.dp, veloColors.emerald.copy(alpha = 0.45f)),
+                                    border = BorderStroke(1.dp, veloColors.emerald.copy(alpha = 0.35f)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
@@ -608,7 +609,7 @@ fun GameBoosterScreen(
                                             Text(
                                                 text = "• ${strings.gameWifiLockBadge}",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = veloColors.cyan
+                                                color = MaterialTheme.colorScheme.onSurface
                                             )
                                         }
                                         Text(
@@ -648,7 +649,7 @@ fun GameBoosterScreen(
                                     Icon(
                                         imageVector = Icons.Filled.Checklist,
                                         contentDescription = strings.gameWhitelistTitle,
-                                        tint = veloColors.cyan
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Column {
@@ -660,22 +661,27 @@ fun GameBoosterScreen(
                                         Text(
                                             text = strings.gameWhitelistSubtitle,
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
                                 OutlinedButton(
                                     onClick = { showWhitelistDialog = true },
-                                    border = BorderStroke(1.dp, veloColors.cyan.copy(alpha = 0.55f)),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    border = BorderStroke(1.dp, veloColors.glassBorder),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                        contentColor = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
                                         .testTag("game_whitelist_pick_button")
                                 ) {
                                     Text(
                                         text = strings.gameWhitelistPickButton,
-                                        color = veloColors.cyan,
                                         maxLines = 1
                                     )
                                 }
@@ -691,8 +697,8 @@ fun GameBoosterScreen(
                                     items(whitelistedAppItems, key = { it.packageName }) { item ->
                                         Surface(
                                             shape = RoundedCornerShape(10.dp),
-                                            color = veloColors.cyanDim,
-                                            border = BorderStroke(1.dp, veloColors.cyan.copy(alpha = 0.45f)),
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                            border = BorderStroke(1.dp, veloColors.glassBorder),
                                             onClick = { onToggleGameWhitelistApp(item.packageName, false) },
                                             modifier = Modifier.heightIn(min = 48.dp)
                                         ) {
@@ -710,7 +716,7 @@ fun GameBoosterScreen(
                                                 Text(
                                                     text = item.appName,
                                                     style = MaterialTheme.typography.labelMedium,
-                                                    color = veloColors.cyan,
+                                                    color = MaterialTheme.colorScheme.onSurface,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
@@ -718,7 +724,7 @@ fun GameBoosterScreen(
                                                 Icon(
                                                     imageVector = Icons.Filled.Close,
                                                     contentDescription = strings.cancelAction,
-                                                    tint = veloColors.cyan,
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier.size(14.dp)
                                                 )
                                             }
@@ -733,7 +739,7 @@ fun GameBoosterScreen(
                 // Last Boost Execution Telemetry Result Banner
                 if (lastBoostExecution != null) {
                     item {
-                        VeloGlassCard(borderColor = veloColors.emerald.copy(alpha = 0.65f)) {
+                        VeloGlassCard {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -753,7 +759,7 @@ fun GameBoosterScreen(
                                         lastBoostExecution.availRamAfterMb
                                     ),
                                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                    color = veloColors.emerald
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
@@ -813,13 +819,17 @@ fun GameBoosterScreen(
                             }
                             OutlinedButton(
                                 onClick = { onStopBooster(activity) },
-                                border = BorderStroke(1.dp, veloColors.crimson.copy(alpha = 0.65f)),
+                                border = BorderStroke(1.dp, veloColors.glassBorder),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                    contentColor = veloColors.crimson
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 52.dp)
                                     .testTag("game_booster_stop_button")
                             ) {
-                                Text(strings.gameStopBoostButton, color = veloColors.crimson)
+                                Text(strings.gameStopBoostButton)
                             }
                         } else {
                             Button(
@@ -827,7 +837,10 @@ fun GameBoosterScreen(
                                     selectedGameApp?.let { onBoostAndPlay(it, activity) }
                                 },
                                 enabled = selectedGameApp != null && !isActivatingBooster,
-                                colors = ButtonDefaults.buttonColors(containerColor = veloColors.emerald),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = veloColors.emerald,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 54.dp)
@@ -857,8 +870,6 @@ fun GameBoosterScreen(
                         }
                     }
                 }
-
-                item { Spacer(modifier = Modifier.height(12.dp)) }
             }
         }
     }
@@ -908,14 +919,13 @@ private fun TelemetryMetricTile(
     label: String,
     value: String,
     detail: String,
-    accent: Color,
+    valueColor: Color,
     modifier: Modifier = Modifier,
     isBusy: Boolean = false,
     onClick: (() -> Unit)? = null
 ) {
     VeloGlassCard(
         onClick = onClick,
-        borderColor = accent.copy(alpha = 0.35f),
         modifier = modifier
     ) {
         Column(
@@ -937,9 +947,18 @@ private fun TelemetryMetricTile(
                     overflow = TextOverflow.Ellipsis
                 )
                 if (isBusy) {
-                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = accent)
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 } else {
-                    Icon(icon, contentDescription = label, tint = accent, modifier = Modifier.size(16.dp))
+                    Icon(
+                        icon,
+                        contentDescription = label,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
                 }
             }
             Text(
@@ -948,7 +967,7 @@ private fun TelemetryMetricTile(
                     fontFamily = JetBrainsMonoFontFamily,
                     fontWeight = FontWeight.Bold
                 ),
-                color = accent,
+                color = valueColor,
                 maxLines = 1
             )
             Text(
@@ -968,28 +987,44 @@ private fun GameOptimizerToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
-    accent: Color,
     testTag: String,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val veloColors = VeloTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clickable { onCheckedChange(!checked) },
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, contentDescription = title, tint = accent)
+        Icon(icon, contentDescription = title, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
         Spacer(modifier = Modifier.width(8.dp))
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             modifier = Modifier.testTag(testTag),
-            colors = SwitchDefaults.colors(checkedTrackColor = accent)
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                checkedTrackColor = veloColors.emerald
+            )
         )
     }
 }
@@ -1151,7 +1186,7 @@ private fun GameWhitelistPickerDialog(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(
-                                    if (isAllowed) veloColors.cyanDim
+                                    if (isAllowed) veloColors.emeraldDim
                                     else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
                                 )
                                 .clickable { onToggleApp(item.packageName, !isAllowed) }
@@ -1183,7 +1218,10 @@ private fun GameWhitelistPickerDialog(
                             Switch(
                                 checked = isAllowed,
                                 onCheckedChange = { onToggleApp(item.packageName, it) },
-                                colors = SwitchDefaults.colors(checkedTrackColor = veloColors.cyan)
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                    checkedTrackColor = veloColors.emerald
+                                )
                             )
                         }
                     }

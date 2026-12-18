@@ -1,8 +1,6 @@
 package com.example.ui.components
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,7 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryChargingFull
@@ -21,14 +18,13 @@ import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -49,8 +45,8 @@ fun QuickStartOnboardingDialog(
             Icon(
                 imageVector = Icons.Filled.Shield,
                 contentDescription = strings.onboardingTitle,
-                tint = veloColors.emerald,
-                modifier = Modifier.size(34.dp)
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(30.dp)
             )
         },
         title = {
@@ -75,21 +71,22 @@ fun QuickStartOnboardingDialog(
 
                 OnboardingStepItem(
                     icon = Icons.Filled.Shield,
-                    accent = veloColors.emerald,
                     title = strings.onboardingStep1Title,
                     description = strings.onboardingStep1Desc
                 )
 
+                HorizontalDivider(color = veloColors.subtleDivider)
+
                 OnboardingStepItem(
                     icon = Icons.Filled.VpnKey,
-                    accent = veloColors.cyan,
                     title = strings.onboardingStep2Title,
                     description = strings.onboardingStep2Desc
                 )
 
+                HorizontalDivider(color = veloColors.subtleDivider)
+
                 OnboardingStepItem(
                     icon = Icons.Filled.BatteryChargingFull,
-                    accent = veloColors.amber,
                     title = strings.onboardingStep3Title,
                     description = strings.onboardingStep3Desc
                 )
@@ -116,33 +113,24 @@ fun QuickStartOnboardingDialog(
 @Composable
 private fun OnboardingStepItem(
     icon: ImageVector,
-    accent: Color,
     title: String,
     description: String
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
-            .padding(12.dp),
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.Top
     ) {
-        Box(
+        Icon(
+            imageVector = icon,
+            contentDescription = title,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(accent.copy(alpha = 0.16f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = title,
-                tint = accent,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-        Spacer(modifier = Modifier.width(10.dp))
+                .padding(top = 2.dp)
+                .size(20.dp)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = title,
@@ -157,3 +145,4 @@ private fun OnboardingStepItem(
         }
     }
 }
+

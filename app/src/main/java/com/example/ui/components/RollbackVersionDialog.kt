@@ -71,8 +71,8 @@ fun RollbackVersionDialog(
             Icon(
                 imageVector = Icons.Filled.History,
                 contentDescription = strings.rollbackDialogTitle,
-                tint = veloColors.cyan,
-                modifier = Modifier.size(30.dp)
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(28.dp)
             )
         },
         title = {
@@ -94,7 +94,7 @@ fun RollbackVersionDialog(
                         CircularProgressIndicator(
                             modifier = Modifier.size(22.dp),
                             strokeWidth = 2.5.dp,
-                            color = veloColors.cyan
+                            color = MaterialTheme.colorScheme.primary
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
@@ -147,12 +147,12 @@ fun RollbackVersionDialog(
                                 status.progressPercent
                             ),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = veloColors.cyan
+                            color = MaterialTheme.colorScheme.primary
                         )
                         LinearProgressIndicator(
                             progress = { (status.progressPercent / 100f).coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth(),
-                            color = veloColors.cyan
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
@@ -228,7 +228,7 @@ fun RollbackVersionDialog(
                         if (status.savedToPublicDownloads) {
                             OutlinedButton(
                                 onClick = onOpenDownloadsFolder,
-                                border = BorderStroke(1.dp, veloColors.cyan.copy(alpha = 0.55f)),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
@@ -237,13 +237,13 @@ fun RollbackVersionDialog(
                                 Icon(
                                     imageVector = Icons.Filled.FolderOpen,
                                     contentDescription = strings.rollbackOpenDownloadsButton,
-                                    tint = veloColors.cyan,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = strings.rollbackOpenDownloadsButton,
-                                    color = veloColors.cyan,
+                                    color = MaterialTheme.colorScheme.primary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -342,7 +342,7 @@ private fun RollbackReleaseRow(
     }
     val badgeColor = when {
         isCurrent -> veloColors.emerald
-        isNewer -> veloColors.cyan
+        isNewer -> MaterialTheme.colorScheme.primary
         else -> veloColors.amber
     }
     val dateLabel = release.publishedAt.take(10).takeIf { it.length == 10 } ?: ""
@@ -399,7 +399,7 @@ private fun RollbackReleaseRow(
         Spacer(modifier = Modifier.width(8.dp))
         OutlinedButton(
             onClick = onDownload,
-            border = BorderStroke(1.dp, veloColors.cyan.copy(alpha = 0.55f)),
+            border = BorderStroke(1.dp, veloColors.glassBorder),
             modifier = Modifier
                 .heightIn(min = 48.dp)
                 .testTag("rollback_download_${release.tagName}")
@@ -407,13 +407,13 @@ private fun RollbackReleaseRow(
             Icon(
                 imageVector = Icons.Filled.CloudDownload,
                 contentDescription = strings.rollbackDownloadVersionButton,
-                tint = veloColors.cyan,
+                tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(16.dp)
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = strings.rollbackDownloadVersionButton,
-                color = veloColors.cyan,
+                color = MaterialTheme.colorScheme.primary,
                 maxLines = 1,
                 softWrap = false
             )

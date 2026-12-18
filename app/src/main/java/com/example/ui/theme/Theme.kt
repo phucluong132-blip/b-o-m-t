@@ -13,19 +13,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.example.data.preferences.AppThemeMode
 
-private val DarkOutlineVariant = Color(0xFF1B273E)
-private val LightOutlineVariant = Color(0xFFE2E8F0)
+private val DarkOutlineVariant = Color(0xFF27272A)
+private val LightOutlineVariant = Color(0xFFE5E7EB)
 
 private val VeloDarkColorScheme = darkColorScheme(
     primary = CyberEmerald,
-    onPrimary = ObsidianBg,
+    onPrimary = Color(0xFF06201D),
     primaryContainer = CyberEmeraldDim,
     onPrimaryContainer = CyberEmerald,
-    secondary = ElectricCyan,
+    secondary = TextSecondary,
     onSecondary = ObsidianBg,
-    secondaryContainer = ElectricCyanDim,
-    onSecondaryContainer = ElectricCyan,
-    tertiary = CyberViolet,
+    secondaryContainer = ElevatedNavySurface,
+    onSecondaryContainer = TextPrimary,
+    tertiary = TextSecondary,
     onTertiary = ObsidianBg,
     background = ObsidianBg,
     onBackground = TextPrimary,
@@ -36,7 +36,7 @@ private val VeloDarkColorScheme = darkColorScheme(
     outline = SubtleBorderNavy,
     outlineVariant = DarkOutlineVariant,
     error = AlertCrimson,
-    onError = TextPrimary,
+    onError = Color.White,
     errorContainer = AlertCrimsonDim,
     onErrorContainer = AlertCrimson
 )
@@ -46,11 +46,11 @@ private val VeloLightColorScheme = lightColorScheme(
     onPrimary = Color.White,
     primaryContainer = CyberEmeraldLightDim,
     onPrimaryContainer = CyberEmeraldLight,
-    secondary = ElectricCyanLight,
+    secondary = LightTextSecondary,
     onSecondary = Color.White,
-    secondaryContainer = ElectricCyanLightDim,
-    onSecondaryContainer = ElectricCyanLight,
-    tertiary = CyberVioletLight,
+    secondaryContainer = FrostMistSurface,
+    onSecondaryContainer = LightTextPrimary,
+    tertiary = LightTextSecondary,
     onTertiary = Color.White,
     background = PearlBg,
     onBackground = LightTextPrimary,
@@ -67,10 +67,10 @@ private val VeloLightColorScheme = lightColorScheme(
 )
 
 val AegisShapes = Shapes(
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(30.dp)
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(16.dp),
+    extraLarge = RoundedCornerShape(22.dp)
 )
 
 val LocalVeloColors = staticCompositionLocalOf { VeloDarkExtendedColors }

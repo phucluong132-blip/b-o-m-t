@@ -30,7 +30,8 @@ data class RamTelemetryStats(
     val usedGb: Float,
     val usagePercent: Int,
     val usedTenthsGb: Int,
-    val totalTenthsGb: Int
+    val totalTenthsGb: Int,
+    val nominalGb: Int = 0
 )
 
 data class TemperatureReading(
@@ -107,8 +108,25 @@ object TelemetryMetricsHelper {
             usedGb = usedBytes.toFloat() / gbDiv,
             usagePercent = usagePct,
             usedTenthsGb = usedTenths,
-            totalTenthsGb = totalTenths
+            totalTenthsGb = totalTenths,
+            nominalGb = resolveNominalRamGb(totalBytesRaw)
         )
+    }
+
+    fun resolveNominalRamGb(totalBytesRaw: Long): Int {
+        if (totalBytesRaw <= 0L) return 0
+        val gb = totalBytesRaw.toDouble() / BYTES_PER_GB.toDouble()
+        return when {
+            gb <= 1.25 -> 1
+            gb <= 2.25 -> 2
+            gb <= 3.20 -> 3
+            gb <= 4.30 -> 4
+            gb <= 6.30 -> 6
+            gb <= 8.40 -> 8
+            gb <= 12.50 -> 12
+            gb <= 16.60 -> 16
+            else -> kotlin.math.ceil(gb).toInt()
+        }
     }
 
     fun readFreshRamPercent(
@@ -293,6 +311,7 @@ object TelemetryMetricsHelper {
         usedGb = 0f,
         usagePercent = -1,
         usedTenthsGb = 0,
-        totalTenthsGb = 0
+        totalTenthsGb = 0,
+        nominalGb = 0
     )
 }

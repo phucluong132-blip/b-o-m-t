@@ -40,7 +40,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
@@ -80,7 +79,7 @@ fun AsyncAppIcon(
     size: Dp = 36.dp,
     cornerRadius: Dp = 10.dp,
     fallbackIcon: ImageVector = Icons.Filled.Apps,
-    fallbackTint: Color = VeloTheme.colors.cyan
+    fallbackTint: Color = MaterialTheme.colorScheme.onSurfaceVariant
 ) {
     val context = LocalContext.current
     val bitmap by produceState<ImageBitmap?>(
@@ -143,38 +142,16 @@ fun VeloAmbientBackdrop(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    val colors = VeloTheme.colors
+    // Keep parameters for call-site compatibility; render a clean solid Material 3 background.
+    @Suppress("UNUSED_VARIABLE")
+    val ignoredAccent = accentColor
+    @Suppress("UNUSED_VARIABLE")
+    val ignoredIntensity = intensity
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(colors.backgroundTop, colors.backgroundBottom)
-                )
-            )
+            .background(MaterialTheme.colorScheme.background)
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val topGlowAlpha = (if (colors.isLight) 0.16f else 0.24f) * intensity.coerceIn(0.25f, 1.4f)
-            val secondaryAlpha = (if (colors.isLight) 0.10f else 0.14f) * intensity.coerceIn(0.25f, 1.4f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(accentColor.copy(alpha = topGlowAlpha), Color.Transparent),
-                    center = Offset(size.width * 0.5f, size.height * 0.14f),
-                    radius = size.maxDimension * 0.58f
-                ),
-                radius = size.maxDimension * 0.58f,
-                center = Offset(size.width * 0.5f, size.height * 0.14f)
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(colors.cyan.copy(alpha = secondaryAlpha), Color.Transparent),
-                    center = Offset(size.width * 0.88f, size.height * 0.62f),
-                    radius = size.maxDimension * 0.42f
-                ),
-                radius = size.maxDimension * 0.42f,
-                center = Offset(size.width * 0.88f, size.height * 0.62f)
-            )
-        }
         content()
     }
 }
@@ -191,7 +168,7 @@ fun VeloGlassCard(
 ) {
     val veloColors = VeloTheme.colors
     val bgColor = if (elevated) veloColors.glassSurfaceElevated else veloColors.glassSurface
-    val shadow = if (veloColors.isLight) 4.dp else 0.dp
+    val shadow = if (veloColors.isLight) 1.dp else 0.dp
     val clickableMod = if (onClick != null) {
         modifier
             .clip(shape)
@@ -204,21 +181,12 @@ fun VeloGlassCard(
         modifier = clickableMod,
         shape = shape,
         color = bgColor,
-        border = BorderStroke(borderWidth, borderColor),
+        border = if (borderWidth > 0.dp) BorderStroke(borderWidth, borderColor) else null,
         shadowElevation = shadow,
         tonalElevation = 0.dp
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            veloColors.glassInnerHighlight,
-                            Color.Transparent
-                        )
-                    )
-                ),
+            modifier = Modifier.fillMaxWidth(),
             content = content
         )
     }
@@ -281,7 +249,7 @@ fun DailyStatsCanvasChart(
                 // Track slot background
                 drawRoundRect(
                     color = if (isSelected) {
-                        veloColors.cyan.copy(alpha = 0.14f)
+                        veloColors.emerald.copy(alpha = 0.14f)
                     } else {
                         veloColors.subtleDivider.copy(alpha = 0.45f)
                     },
@@ -310,7 +278,7 @@ fun DailyStatsCanvasChart(
                     if (stat.trackersBlocked > 0) {
                         val h = trkH.coerceAtLeast(4.dp.toPx())
                         drawRoundRect(
-                            color = veloColors.cyan,
+                            color = veloColors.emerald.copy(alpha = 0.55f),
                             topLeft = Offset(left, (cursorBottom - h).coerceAtLeast(6.dp.toPx())),
                             size = Size(barWidth, h),
                             cornerRadius = CornerRadius(barWidth / 3f, barWidth / 3f)
@@ -344,7 +312,7 @@ fun DailyStatsCanvasChart(
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                     ),
-                    color = if (isSelected) veloColors.cyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (isSelected) veloColors.emerald else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Clip,
                     modifier = Modifier
@@ -442,13 +410,13 @@ fun DailyStatsMiniCard(
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = veloColors.cyanDim
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant
                 ) {
                     Text(
                         text = strings.dailyStatsViewHistoryButton,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = veloColors.cyan,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         softWrap = false,
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
@@ -460,7 +428,7 @@ fun DailyStatsMiniCard(
                 stats = stats7Days,
                 selectedIndex = safeSelectedIdx,
                 onSelectIndex = { selectedIdx = it },
-                chartHeight = 96.dp
+                chartHeight = 90.dp
             )
 
             Row(
@@ -473,7 +441,7 @@ fun DailyStatsMiniCard(
                     count = selectedStat?.adsBlocked ?: 0
                 )
                 ChartLegendPill(
-                    color = veloColors.cyan,
+                    color = veloColors.emerald.copy(alpha = 0.55f),
                     label = strings.dailyStatsTrackersLegend,
                     count = selectedStat?.trackersBlocked ?: 0
                 )

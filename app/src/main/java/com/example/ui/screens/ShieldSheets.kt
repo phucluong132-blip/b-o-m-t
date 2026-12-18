@@ -182,12 +182,12 @@ fun StatsAndHistorySheetContent(
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             ChartLegendPill(
-                                color = veloColors.emerald,
+                                color = MaterialTheme.colorScheme.primary,
                                 label = strings.dailyStatsAdsLegend,
                                 count = selectedStat?.adsBlocked ?: 0
                             )
                             ChartLegendPill(
-                                color = veloColors.cyan,
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
                                 label = strings.dailyStatsTrackersLegend,
                                 count = selectedStat?.trackersBlocked ?: 0
                             )
@@ -201,7 +201,7 @@ fun StatsAndHistorySheetContent(
                             Text(
                                 text = formatDateKeyShort(it.dateKey),
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                color = veloColors.cyan
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -340,7 +340,7 @@ fun IpAndSpeedSheetContent(
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = if (isConnected) {
-                        if (isLocalDns) "DoH Port 53" else "DNS ${vpnState.dnsServer}"
+                        "DNS ${vpnState.dnsServer}"
                     } else {
                         "---"
                     },
@@ -377,7 +377,7 @@ fun IpAndSpeedSheetContent(
                     Icon(
                         imageVector = Icons.Filled.Refresh,
                         contentDescription = strings.realIpLabel,
-                        tint = veloColors.cyan,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -407,7 +407,7 @@ fun IpAndSpeedSheetContent(
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp
                     ),
-                    color = if (isConnected && !isLocalDns) veloColors.emerald else if (isConnected) veloColors.cyan else veloColors.amber,
+                    color = if (isConnected && !isLocalDns) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -415,8 +415,7 @@ fun IpAndSpeedSheetContent(
                 Text(
                     text = ipCaption,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (isConnected && !isLocalDns && detectedCountry.isNotBlank()) veloColors.cyan
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -438,13 +437,13 @@ fun IpAndSpeedSheetContent(
                 CircularProgressIndicator(
                     modifier = Modifier.size(16.dp),
                     strokeWidth = 2.dp,
-                    color = veloColors.cyan
+                    color = MaterialTheme.colorScheme.primary
                 )
             } else {
                 Icon(
                     imageVector = Icons.Filled.Speed,
                     contentDescription = strings.quickDnsTestButton,
-                    tint = if (quickDnsResult?.dnsLeakFree == true) veloColors.emerald else veloColors.cyan,
+                    tint = if (quickDnsResult?.dnsLeakFree == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -467,8 +466,8 @@ fun IpAndSpeedSheetContent(
                 text = quickStatusText,
                 style = MaterialTheme.typography.labelMedium,
                 color = when {
-                    quickDnsResult == null -> veloColors.cyan
-                    quickDnsResult.dnsLeakFree -> veloColors.emerald
+                    quickDnsResult == null -> MaterialTheme.colorScheme.primary
+                    quickDnsResult.dnsLeakFree -> MaterialTheme.colorScheme.primary
                     else -> veloColors.amber
                 },
                 maxLines = 2,
@@ -511,8 +510,8 @@ fun IpAndSpeedSheetContent(
                     onClick = onRunSpeedBenchmark,
                     enabled = !isRunningSpeedTest,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.secondary,
-                        contentColor = MaterialTheme.colorScheme.onSecondary
+                        containerColor = veloColors.emerald,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -523,7 +522,7 @@ fun IpAndSpeedSheetContent(
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onSecondary
+                            color = MaterialTheme.colorScheme.onPrimary
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(strings.speedTestingProgress)
@@ -554,7 +553,7 @@ fun IpAndSpeedSheetContent(
             Icon(
                 imageVector = Icons.Filled.Public,
                 contentDescription = strings.selectedNodeLabel,
-                tint = veloColors.cyan
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -583,8 +582,11 @@ fun IpAndSpeedSheetContent(
         if (isLocalDns) {
             OutlinedButton(
                 onClick = onQuickSwitchToWireGuard,
-                border = BorderStroke(1.dp, veloColors.cyan.copy(alpha = 0.65f)),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = veloColors.cyan),
+                border = BorderStroke(1.dp, veloColors.glassBorder),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
@@ -661,7 +663,11 @@ fun CustomRulesSheetContent(
             ) {
                 OutlinedButton(
                     onClick = onExportRulePack,
-                    border = BorderStroke(1.dp, veloColors.cyan.copy(alpha = 0.6f)),
+                    border = BorderStroke(1.dp, veloColors.glassBorder),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1f)
@@ -671,13 +677,11 @@ fun CustomRulesSheetContent(
                     Icon(
                         imageVector = Icons.Filled.FileUpload,
                         contentDescription = strings.exportRulesJsonButton,
-                        tint = veloColors.cyan,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = strings.exportRulesJsonButton,
-                        color = veloColors.cyan,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -685,7 +689,11 @@ fun CustomRulesSheetContent(
 
                 OutlinedButton(
                     onClick = onImportRulePack,
-                    border = BorderStroke(1.dp, veloColors.emerald.copy(alpha = 0.6f)),
+                    border = BorderStroke(1.dp, veloColors.glassBorder),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1f)
@@ -695,13 +703,11 @@ fun CustomRulesSheetContent(
                     Icon(
                         imageVector = Icons.Filled.FileDownload,
                         contentDescription = strings.importRulesJsonButton,
-                        tint = veloColors.emerald,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = strings.importRulesJsonButton,
-                        color = veloColors.emerald,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

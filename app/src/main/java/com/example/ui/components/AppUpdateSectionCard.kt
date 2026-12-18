@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -71,7 +72,7 @@ fun AppUpdateSectionCard(
 
     VeloGlassCard(
         borderColor = if (updateStatus is AppUpdateStatus.UpdateAvailable || updateStatus is AppUpdateStatus.ReadyToInstall) {
-            veloColors.emerald.copy(alpha = 0.55f)
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
         } else {
             veloColors.glassBorder
         },
@@ -93,7 +94,7 @@ fun AppUpdateSectionCard(
                     Icon(
                         imageVector = Icons.Filled.SystemUpdate,
                         contentDescription = strings.appUpdateTitle,
-                        tint = veloColors.cyan
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
@@ -111,33 +112,32 @@ fun AppUpdateSectionCard(
                 }
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = veloColors.cyanDim
+                    color = MaterialTheme.colorScheme.surfaceVariant
                 ) {
                     Text(
                         text = "v${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.SemiBold
                         ),
-                        color = veloColors.cyan,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
             }
 
+            HorizontalDivider(color = veloColors.subtleDivider)
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
                     .testTag("official_update_channel_badge"),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = Icons.Filled.VerifiedUser,
                     contentDescription = strings.appUpdateOfficialBadge,
-                    tint = veloColors.emerald,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -145,17 +145,19 @@ fun AppUpdateSectionCard(
                     text = strings.appUpdateOfficialChannelDesc,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = veloColors.emeraldDim
+                    color = MaterialTheme.colorScheme.surfaceVariant
                 ) {
                     Text(
                         text = strings.appUpdateOfficialBadge,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = veloColors.emerald,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         softWrap = false,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -177,7 +179,7 @@ fun AppUpdateSectionCard(
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
-                            color = veloColors.cyan
+                            color = MaterialTheme.colorScheme.primary
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
@@ -199,14 +201,14 @@ fun AppUpdateSectionCard(
                         Icon(
                             imageVector = Icons.Filled.CheckCircle,
                             contentDescription = null,
-                            tint = veloColors.emerald,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "${strings.appUpdateUpToDate} (v${updateStatus.currentVersion})",
                             style = MaterialTheme.typography.bodySmall,
-                            color = veloColors.emerald
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
@@ -228,7 +230,7 @@ fun AppUpdateSectionCard(
                             Text(
                                 text = "${strings.appUpdateAvailableTitle}: ${release.tagName}",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = veloColors.emerald,
+                                color = MaterialTheme.colorScheme.primary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -270,7 +272,7 @@ fun AppUpdateSectionCard(
                                     Text(
                                         text = if (notesExpanded) strings.appUpdateShowLess else strings.appUpdateShowMore,
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = veloColors.cyan
+                                        color = MaterialTheme.colorScheme.primary
                                     )
                                 }
                             }
@@ -293,7 +295,7 @@ fun AppUpdateSectionCard(
                                     }
                                     OutlinedButton(
                                         onClick = { runCatching { uriHandler.openUri(link.url) } },
-                                        border = BorderStroke(1.dp, veloColors.cyan.copy(alpha = 0.5f)),
+                                        border = BorderStroke(1.dp, veloColors.glassBorder),
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
                                             .testTag("release_notes_link_chip")
@@ -301,7 +303,7 @@ fun AppUpdateSectionCard(
                                         Text(
                                             text = chipLabel,
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = veloColors.cyan,
+                                            color = MaterialTheme.colorScheme.primary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -309,7 +311,7 @@ fun AppUpdateSectionCard(
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                                             contentDescription = chipLabel,
-                                            tint = veloColors.cyan,
+                                            tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(15.dp)
                                         )
                                     }
@@ -319,7 +321,7 @@ fun AppUpdateSectionCard(
                         Button(
                             onClick = { onUpdateNow(release) },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = veloColors.emerald,
+                                containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary
                             ),
                             modifier = Modifier
@@ -353,12 +355,12 @@ fun AppUpdateSectionCard(
                                 updateStatus.progressPercent
                             ),
                             style = MaterialTheme.typography.bodySmall,
-                            color = veloColors.cyan
+                            color = MaterialTheme.colorScheme.primary
                         )
                         LinearProgressIndicator(
                             progress = { (updateStatus.progressPercent / 100f).coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth(),
-                            color = veloColors.cyan
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
@@ -374,12 +376,12 @@ fun AppUpdateSectionCard(
                         Text(
                             text = "${strings.appUpdateReadyToInstall}: ${updateStatus.release.apkName}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = veloColors.emerald
+                            color = MaterialTheme.colorScheme.primary
                         )
                         Button(
                             onClick = { onInstallNow(updateStatus.apkFilePath) },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = veloColors.emerald,
+                                containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary
                             ),
                             modifier = Modifier
@@ -426,6 +428,9 @@ fun AppUpdateSectionCard(
                 onClick = onCheckForUpdates,
                 enabled = !isChecking && !isDownloading,
                 border = BorderStroke(1.dp, veloColors.glassBorder),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
@@ -443,7 +448,10 @@ fun AppUpdateSectionCard(
             OutlinedButton(
                 onClick = onOpenRollbackPicker,
                 enabled = !isChecking && !isDownloading,
-                border = BorderStroke(1.dp, veloColors.amber.copy(alpha = 0.5f)),
+                border = BorderStroke(1.dp, veloColors.glassBorder),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
@@ -452,13 +460,11 @@ fun AppUpdateSectionCard(
                 Icon(
                     imageVector = Icons.Filled.History,
                     contentDescription = strings.rollbackOpenButton,
-                    tint = veloColors.amber,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = strings.rollbackOpenButton,
-                    color = veloColors.amber,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

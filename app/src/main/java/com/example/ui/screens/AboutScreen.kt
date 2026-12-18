@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,30 +20,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.BatteryChargingFull
-import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SportsEsports
-import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,8 +45,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.BuildConfig
 import com.example.game.BatteryChargeState
 import com.example.game.DeviceTelemetrySnapshot
@@ -106,8 +103,8 @@ fun AboutScreen(
     }
 
     VeloAmbientBackdrop(
-        accentColor = veloColors.cyan,
-        intensity = 0.45f,
+        accentColor = veloColors.emerald,
+        intensity = 0.2f,
         modifier = modifier
     ) {
         Box(
@@ -119,8 +116,8 @@ fun AboutScreen(
                     .fillMaxSize()
                     .widthIn(max = 680.dp)
                     .testTag("about_screen_list"),
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -132,7 +129,9 @@ fun AboutScreen(
                         Text(
                             text = strings.aboutScreenSubtitle,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -142,7 +141,7 @@ fun AboutScreen(
                     AppOverviewSectionCard()
                 }
 
-                // Section 2: Full Device Hardware & Live Network Telemetry
+                // Section 2: Device Hardware & Live Network Telemetry
                 item {
                     DeviceTelemetrySectionCard(
                         telemetry = deviceTelemetry,
@@ -157,6 +156,8 @@ fun AboutScreen(
                             text = strings.aboutUpdateSectionSubtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 4.dp)
                         )
                         AppUpdateSectionCard(
@@ -168,8 +169,6 @@ fun AboutScreen(
                         )
                     }
                 }
-
-                item { Spacer(modifier = Modifier.height(12.dp)) }
             }
         }
     }
@@ -181,36 +180,24 @@ private fun AppOverviewSectionCard() {
     val veloColors = VeloTheme.colors
 
     VeloGlassCard(
-        borderColor = veloColors.cyan.copy(alpha = 0.45f),
+        borderColor = veloColors.glassBorder,
         modifier = Modifier.testTag("about_app_overview_card")
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = veloColors.emeraldDim,
-                        modifier = Modifier.size(44.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Filled.Shield,
-                                contentDescription = strings.aboutAppSectionTitle,
-                                tint = veloColors.emerald,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-                    }
+                    Icon(
+                        imageVector = Icons.Filled.Shield,
+                        contentDescription = strings.aboutAppSectionTitle,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(26.dp)
+                    )
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
                         Text(
@@ -226,46 +213,54 @@ private fun AppOverviewSectionCard() {
                                 BuildConfig.VERSION_CODE
                             ),
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                            color = veloColors.cyan
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
+
+                Text(
+                    text = strings.aboutAppDescription,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
-            Text(
-                text = strings.aboutAppDescription,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            HorizontalDivider(color = veloColors.subtleDivider)
+
+            FeatureSummaryRow(
+                icon = Icons.Filled.VerifiedUser,
+                title = strings.aboutFeatureShieldTitle,
+                description = strings.aboutFeatureShieldDesc
             )
-
-            HorizontalDivider(color = veloColors.glassBorder)
-
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                FeatureSummaryRow(
-                    icon = Icons.Filled.VerifiedUser,
-                    accent = veloColors.emerald,
-                    title = strings.aboutFeatureShieldTitle,
-                    description = strings.aboutFeatureShieldDesc
-                )
-                FeatureSummaryRow(
-                    icon = Icons.Filled.VpnKey,
-                    accent = veloColors.cyan,
-                    title = strings.aboutFeatureTunnelTitle,
-                    description = strings.aboutFeatureTunnelDesc
-                )
-                FeatureSummaryRow(
-                    icon = Icons.Filled.Apps,
-                    accent = veloColors.violet,
-                    title = strings.aboutFeatureFirewallTitle,
-                    description = strings.aboutFeatureFirewallDesc
-                )
-                FeatureSummaryRow(
-                    icon = Icons.Filled.SportsEsports,
-                    accent = veloColors.amber,
-                    title = strings.aboutFeatureGameTitle,
-                    description = strings.aboutFeatureGameDesc
-                )
-            }
+            HorizontalDivider(
+                color = veloColors.subtleDivider,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            FeatureSummaryRow(
+                icon = Icons.Filled.VpnKey,
+                title = strings.aboutFeatureTunnelTitle,
+                description = strings.aboutFeatureTunnelDesc
+            )
+            HorizontalDivider(
+                color = veloColors.subtleDivider,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            FeatureSummaryRow(
+                icon = Icons.Filled.Apps,
+                title = strings.aboutFeatureFirewallTitle,
+                description = strings.aboutFeatureFirewallDesc
+            )
+            HorizontalDivider(
+                color = veloColors.subtleDivider,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            FeatureSummaryRow(
+                icon = Icons.Filled.SportsEsports,
+                title = strings.aboutFeatureGameTitle,
+                description = strings.aboutFeatureGameDesc
+            )
         }
     }
 }
@@ -273,37 +268,38 @@ private fun AppOverviewSectionCard() {
 @Composable
 private fun FeatureSummaryRow(
     icon: ImageVector,
-    accent: Color,
     title: String,
     description: String
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-            .padding(11.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.Top
     ) {
         Icon(
             imageVector = icon,
             contentDescription = title,
-            tint = accent,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
                 .padding(top = 2.dp)
                 .size(20.dp)
         )
-        Spacer(modifier = Modifier.width(10.dp))
+        Spacer(modifier = Modifier.width(12.dp))
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = description,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -337,31 +333,52 @@ private fun DeviceTelemetrySectionCard(
         BatteryChargeState.DISCHARGING -> strings.aboutChargeDischarging
     }
 
-    val ramColor = when {
+    val ramBarColor = when {
         telemetry.ramUsagePercent >= 88 -> veloColors.crimson
         telemetry.ramUsagePercent >= 75 -> veloColors.amber
-        else -> veloColors.violet
+        else -> MaterialTheme.colorScheme.primary
     }
-    val storageColor = when {
+    val storageBarColor = when {
         telemetry.storageUsagePercent >= 90 -> veloColors.crimson
         telemetry.storageUsagePercent >= 78 -> veloColors.amber
-        else -> veloColors.cyan
+        else -> MaterialTheme.colorScheme.primary
     }
-    val netColor = when {
+    val netValueColor = when {
         telemetry.transportKind == NetworkTransportKind.OFFLINE -> veloColors.crimson
-        telemetry.isVpnTransportActive -> veloColors.emerald
-        else -> veloColors.cyan
+        telemetry.isVpnTransportActive -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+
+    val ramDisplayText = when {
+        telemetry.ramNominalGb > 0 && telemetry.ramTotalGb > 0f -> String.format(
+            Locale.US,
+            strings.aboutRamNominalFormat,
+            telemetry.ramNominalGb,
+            telemetry.ramTotalGb
+        )
+        telemetry.ramTotalGb > 0f -> String.format(Locale.US, "%.1f GB", telemetry.ramTotalGb)
+        else -> "--"
+    }
+    val ramUsageDetail = if (telemetry.ramTotalGb > 0f) {
+        String.format(
+            Locale.US,
+            "%.1f / %.1f GB (%d%%)",
+            telemetry.ramUsedGb,
+            telemetry.ramTotalGb,
+            telemetry.ramUsagePercent
+        )
+    } else {
+        ""
     }
 
     VeloGlassCard(
         modifier = Modifier.testTag("about_device_specs_card")
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -372,9 +389,9 @@ private fun DeviceTelemetrySectionCard(
                     Icon(
                         imageVector = Icons.Filled.PhoneAndroid,
                         contentDescription = strings.aboutDeviceSectionTitle,
-                        tint = veloColors.emerald
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = strings.aboutDeviceSectionTitle,
                         style = MaterialTheme.typography.titleMedium,
@@ -387,6 +404,9 @@ private fun DeviceTelemetrySectionCard(
                 OutlinedButton(
                     onClick = onRefresh,
                     border = BorderStroke(1.dp, veloColors.glassBorder),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
@@ -405,10 +425,11 @@ private fun DeviceTelemetrySectionCard(
                 }
             }
 
+            HorizontalDivider(color = veloColors.subtleDivider)
+
             // Group 1: Device & OS
-            SpecGroupBlock(
+            SpecGroupSection(
                 icon = Icons.Filled.Info,
-                accent = veloColors.cyan,
                 title = strings.aboutGroupHardwareOs
             ) {
                 SpecKeyValueRow(
@@ -432,10 +453,11 @@ private fun DeviceTelemetrySectionCard(
                 }
             }
 
+            HorizontalDivider(color = veloColors.subtleDivider)
+
             // Group 2: Chipset, RAM & Storage
-            SpecGroupBlock(
+            SpecGroupSection(
                 icon = Icons.Filled.Memory,
-                accent = veloColors.violet,
                 title = strings.aboutGroupChipMemory
             ) {
                 SpecKeyValueRow(
@@ -453,42 +475,35 @@ private fun DeviceTelemetrySectionCard(
                 )
                 SpecProgressRow(
                     label = strings.aboutSpecRam,
-                    value = if (telemetry.ramTotalGb > 0f) {
-                        String.format(
-                            Locale.US,
-                            "%.1f / %.1f GB (%d%%)",
-                            telemetry.ramUsedGb,
-                            telemetry.ramTotalGb,
-                            telemetry.ramUsagePercent
-                        )
-                    } else {
-                        "--"
-                    },
+                    primaryValue = ramDisplayText,
+                    secondaryValue = ramUsageDetail,
                     progress = if (telemetry.ramTotalGb > 0f) {
                         (telemetry.ramUsagePercent / 100f).coerceIn(0f, 1f)
                     } else {
                         0f
                     },
-                    accent = ramColor
+                    barColor = ramBarColor
                 )
                 SpecProgressRow(
                     label = strings.aboutSpecStorage,
-                    value = String.format(
+                    primaryValue = String.format(
                         Locale.US,
                         "%.1f / %.1f GB (%d%%)",
                         telemetry.storageUsedGb,
                         telemetry.storageTotalGb,
                         telemetry.storageUsagePercent
                     ),
+                    secondaryValue = "",
                     progress = (telemetry.storageUsagePercent / 100f).coerceIn(0f, 1f),
-                    accent = storageColor
+                    barColor = storageBarColor
                 )
             }
 
+            HorizontalDivider(color = veloColors.subtleDivider)
+
             // Group 3: Battery & Display
-            SpecGroupBlock(
+            SpecGroupSection(
                 icon = Icons.Filled.BatteryChargingFull,
-                accent = veloColors.amber,
                 title = strings.aboutGroupBatteryDisplay
             ) {
                 val tempSourceLabel = when (telemetry.temperatureSource) {
@@ -513,10 +528,11 @@ private fun DeviceTelemetrySectionCard(
                 )
             }
 
+            HorizontalDivider(color = veloColors.subtleDivider)
+
             // Group 4: Live Network Status
-            SpecGroupBlock(
+            SpecGroupSection(
                 icon = Icons.Filled.Wifi,
-                accent = netColor,
                 title = strings.aboutGroupNetworkLive
             ) {
                 SpecKeyValueRow(
@@ -526,7 +542,7 @@ private fun DeviceTelemetrySectionCard(
                     } else {
                         "$netKindLabel • $netValidity"
                     },
-                    valueColor = netColor
+                    valueColor = netValueColor
                 )
                 val localizedShieldStatus = when (telemetry.shieldStateKind) {
                     VeloShieldStateKind.GAME_FIREWALL -> strings.aboutShieldStatusGameFirewall
@@ -543,7 +559,7 @@ private fun DeviceTelemetrySectionCard(
                             append(" (${strings.aboutNetVpnActiveBadge})")
                         }
                     },
-                    valueColor = if (telemetry.isVpnTransportActive) veloColors.emerald else MaterialTheme.colorScheme.onSurface
+                    valueColor = if (telemetry.isVpnTransportActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                 )
                 val dnsSummary = if (telemetry.activeDnsServers.isNotEmpty()) {
                     telemetry.activeDnsServers.joinToString(", ")
@@ -561,25 +577,22 @@ private fun DeviceTelemetrySectionCard(
 }
 
 @Composable
-private fun SpecGroupBlock(
+private fun SpecGroupSection(
     icon: ImageVector,
-    accent: Color,
     title: String,
     content: @Composable () -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-            .padding(12.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 imageVector = icon,
                 contentDescription = title,
-                tint = accent,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp)
             )
             Spacer(modifier = Modifier.width(8.dp))
@@ -589,7 +602,6 @@ private fun SpecGroupBlock(
                 color = MaterialTheme.colorScheme.onSurface
             )
         }
-        HorizontalDivider(color = VeloTheme.colors.glassBorder)
         content()
     }
 }
@@ -610,7 +622,7 @@ private fun SpecKeyValueRow(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
-                .weight(0.42f)
+                .weight(0.40f)
                 .padding(end = 8.dp)
         )
         Text(
@@ -620,7 +632,8 @@ private fun SpecKeyValueRow(
                 fontWeight = FontWeight.Medium
             ),
             color = valueColor,
-            modifier = Modifier.weight(0.58f)
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(0.60f)
         )
     }
 }
@@ -628,11 +641,12 @@ private fun SpecKeyValueRow(
 @Composable
 private fun SpecProgressRow(
     label: String,
-    value: String,
+    primaryValue: String,
+    secondaryValue: String,
     progress: Float,
-    accent: Color
+    barColor: Color
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -641,25 +655,36 @@ private fun SpecProgressRow(
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 8.dp)
             )
             Text(
-                text = value,
+                text = primaryValue,
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontFamily = JetBrainsMonoFontFamily,
                     fontWeight = FontWeight.SemiBold
                 ),
-                color = accent
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.End
             )
         }
         LinearProgressIndicator(
             progress = { progress },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(6.dp)
+                .height(4.dp)
                 .clip(RoundedCornerShape(999.dp)),
-            color = accent,
+            color = barColor,
             trackColor = MaterialTheme.colorScheme.surfaceVariant
         )
+        if (secondaryValue.isNotBlank()) {
+            Text(
+                text = secondaryValue,
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.End
+            )
+        }
     }
 }

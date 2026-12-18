@@ -79,6 +79,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -92,7 +93,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -223,7 +223,7 @@ fun ShieldScreen(
         targetValue = when {
             vpnState.isQuickPaused -> veloColors.amber
             vpnState.connectionState == VpnConnectionState.CONNECTED -> veloColors.emerald
-            vpnState.connectionState == VpnConnectionState.CONNECTING -> veloColors.cyan
+            vpnState.connectionState == VpnConnectionState.CONNECTING -> veloColors.emerald
             vpnState.connectionState == VpnConnectionState.ERROR -> veloColors.crimson
             else -> Color(0xFF64748B)
         },
@@ -265,8 +265,8 @@ fun ShieldScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 680.dp),
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 // Minimalist Frosted Header
                 item {
@@ -279,20 +279,16 @@ fun ShieldScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.weight(1f)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(ambientGlowColor.copy(alpha = 0.16f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Shield,
-                                    contentDescription = strings.appTitle,
-                                    tint = ambientGlowColor,
-                                    modifier = Modifier.size(21.dp)
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Filled.Shield,
+                                contentDescription = strings.appTitle,
+                                tint = if (vpnState.connectionState == VpnConnectionState.CONNECTED) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(24.dp)
+                            )
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
@@ -346,7 +342,7 @@ fun ShieldScreen(
                                         AppThemeMode.LIGHT -> Icons.Filled.LightMode
                                     },
                                     contentDescription = strings.themeModeTitle,
-                                    tint = veloColors.cyan,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier
                                         .padding(horizontal = 10.dp, vertical = 8.dp)
                                         .size(18.dp)
@@ -374,7 +370,7 @@ fun ShieldScreen(
                                     Icon(
                                         imageVector = Icons.Outlined.Language,
                                         contentDescription = strings.languageSettingTitle,
-                                        tint = veloColors.cyan,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(5.dp))
@@ -525,39 +521,38 @@ fun ShieldScreen(
                     )
                 }
 
-                // 3 Core KPI Frosted Tiles (zero x2 double counting)
+                // 3 Core KPI in a clean single-row bar with dividers
                 item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Min),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        TelemetryStatTile(
-                            label = strings.adsBlockedLabel,
-                            value = "$totalBlockedDisplay",
-                            accent = veloColors.emerald,
+                    VeloGlassCard(shape = MaterialTheme.shapes.medium) {
+                        Row(
                             modifier = Modifier
-                                .weight(0.95f)
-                                .fillMaxHeight()
-                        )
-                        TelemetryStatTile(
-                            label = strings.dataSavedLabel,
-                            value = formatBytes(savedBytesDisplay),
-                            accent = veloColors.cyan,
-                            modifier = Modifier
-                                .weight(0.95f)
-                                .fillMaxHeight()
-                        )
-                        TelemetryStatTile(
-                            label = strings.liveSpeedLabel,
-                            value = "↓${formatSpeedCompact(vpnState.rxSpeedBytesPerSec)} ↑${formatSpeedCompact(vpnState.txSpeedBytesPerSec)}",
-                            accent = veloColors.amber,
-                            valueFontSizeSp = 12f,
-                            modifier = Modifier
-                                .weight(1.2f)
-                                .fillMaxHeight()
-                        )
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min)
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TelemetryStatColumn(
+                                label = strings.adsBlockedLabel,
+                                value = "$totalBlockedDisplay",
+                                valueColor = if (totalBlockedDisplay > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(0.95f)
+                            )
+                            VerticalDivider(color = veloColors.subtleDivider)
+                            TelemetryStatColumn(
+                                label = strings.dataSavedLabel,
+                                value = formatBytes(savedBytesDisplay),
+                                valueColor = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(0.95f)
+                            )
+                            VerticalDivider(color = veloColors.subtleDivider)
+                            TelemetryStatColumn(
+                                label = strings.liveSpeedLabel,
+                                value = "↓${formatSpeedCompact(vpnState.rxSpeedBytesPerSec)} ↑${formatSpeedCompact(vpnState.txSpeedBytesPerSec)}",
+                                valueColor = MaterialTheme.colorScheme.onSurface,
+                                valueFontSizeSp = 12f,
+                                modifier = Modifier.weight(1.15f)
+                            )
+                        }
                     }
                 }
 
@@ -585,7 +580,7 @@ fun ShieldScreen(
                     }
                 }
 
-                // Unified Frosted Protection Filter Switches + Collapsible Extended Presets
+                // Unified Protection Filter Switches + Collapsible Extended Presets
                 item {
                     UnifiedProtectionSwitchesCard(
                         preferences = preferences,
@@ -599,7 +594,7 @@ fun ShieldScreen(
                     )
                 }
 
-                // 2x2 Frosted Quick Tools Dock (opens ModalBottomSheets)
+                // 2x2 Quick Tools Dock (opens ModalBottomSheets)
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
@@ -622,7 +617,6 @@ fun ShieldScreen(
                                     publicIpInfo.ip.isNotBlank() -> publicIpInfo.ip
                                     else -> strings.toolIpDnsSubtitle
                                 },
-                                accent = veloColors.cyan,
                                 isHighlighted = quickDnsResult?.dnsLeakFree == true,
                                 testTag = "tool_ip_dns_card",
                                 onClick = { activeSheet = ShieldSheetType.IP_SPEED },
@@ -639,7 +633,6 @@ fun ShieldScreen(
                                 } else {
                                     selectedGameApp?.appName ?: strings.gameBoosterReadyBadge
                                 },
-                                accent = veloColors.violet,
                                 isHighlighted = preferences.gameBoosterEnabled && vpnState.isGameBoosterActive,
                                 testTag = "tool_game_booster_card",
                                 onClick = { activeSheet = ShieldSheetType.GAME_BOOSTER },
@@ -662,7 +655,6 @@ fun ShieldScreen(
                                 } else {
                                     String.format(strings.autoRotateMinuteFormat, preferences.autoIpRotationIntervalMinutes)
                                 },
-                                accent = veloColors.emerald,
                                 isHighlighted = preferences.autoIpRotationEnabled && wireGuardPoolCount > 0,
                                 testTag = "tool_auto_rotate_card",
                                 onClick = { activeSheet = ShieldSheetType.AUTO_ROTATE },
@@ -674,7 +666,6 @@ fun ShieldScreen(
                                 icon = Icons.AutoMirrored.Filled.Rule,
                                 title = strings.toolCustomRulesTitle,
                                 subtitle = String.format(strings.toolRulesCountFormat, userRulesCount),
-                                accent = veloColors.amber,
                                 isHighlighted = userRulesCount > 0,
                                 testTag = "tool_custom_rules_card",
                                 onClick = { activeSheet = ShieldSheetType.CUSTOM_RULES },
@@ -685,8 +676,6 @@ fun ShieldScreen(
                         }
                     }
                 }
-
-                item { Spacer(modifier = Modifier.height(14.dp)) }
             }
         }
     }
@@ -827,7 +816,7 @@ private fun HeroShieldCard(
         targetValue = when {
             isPaused -> veloColors.amber
             isConnected -> veloColors.emerald
-            isConnecting -> veloColors.cyan
+            isConnecting -> veloColors.emerald
             isError -> veloColors.crimson
             else -> Color(0xFF64748B)
         },
@@ -836,286 +825,291 @@ private fun HeroShieldCard(
     )
 
     val secondaryGlow = when {
-        isConnected -> veloColors.cyan
+        isConnected -> veloColors.emerald
         isPaused -> veloColors.amber
         else -> coreColor
     }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "radarPulse")
-    val pulseRadius by infiniteTransition.animateFloat(
-        initialValue = 0.56f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isConnecting) 900 else 2200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "pulseRadius"
-    )
-    val sweepAngle by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "sweepAngle"
-    )
+    val pulseRadius: Float
+    val sweepAngle: Float
+    if (isConnected || isConnecting) {
+        val infiniteTransition = rememberInfiniteTransition(label = "radarPulse")
+        val animPulse by infiniteTransition.animateFloat(
+            initialValue = 0.56f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = if (isConnecting) 900 else 2200, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "pulseRadius"
+        )
+        val animSweep by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "sweepAngle"
+        )
+        pulseRadius = animPulse
+        sweepAngle = animSweep
+    } else {
+        pulseRadius = 0.56f
+        sweepAngle = 0f
+    }
 
     VeloGlassCard(
         elevated = true,
-        borderWidth = if (isConnected || isPaused) 1.5.dp else 1.dp,
+        borderWidth = 1.dp,
         borderColor = when {
-            isConnected -> veloColors.emerald.copy(alpha = 0.55f)
-            isPaused -> veloColors.amber.copy(alpha = 0.55f)
+            isConnected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            isPaused -> veloColors.amber.copy(alpha = 0.5f)
             else -> veloColors.glassBorder
         },
         shape = MaterialTheme.shapes.extraLarge
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            secondaryGlow.copy(alpha = if (isConnected) 0.16f else if (isPaused) 0.14f else 0.04f),
-                            Color.Transparent
-                        ),
-                        radius = 650f
-                    )
-                )
-                .padding(vertical = 16.dp, horizontal = 18.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(
-                modifier = Modifier.size(152.dp),
-                contentAlignment = Alignment.Center
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 20.dp, bottom = 16.dp, start = 18.dp, end = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val center = Offset(size.width / 2f, size.height / 2f)
-                    val maxR = size.minDimension / 2f
+                Box(
+                    modifier = Modifier.size(140.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val center = Offset(size.width / 2f, size.height / 2f)
+                        val maxR = size.minDimension / 2f
 
-                    drawCircle(
-                        color = coreColor.copy(alpha = 0.18f),
-                        radius = maxR * 0.92f,
-                        center = center,
-                        style = Stroke(width = 1.5.dp.toPx())
-                    )
-
-                    if (isConnected || isConnecting) {
-                        val alphaPulse = (1f - pulseRadius).coerceIn(0f, 0.5f)
                         drawCircle(
-                            color = secondaryGlow.copy(alpha = alphaPulse),
-                            radius = maxR * pulseRadius,
+                            color = coreColor.copy(alpha = 0.16f),
+                            radius = maxR * 0.90f,
                             center = center,
-                            style = Stroke(width = 2.dp.toPx())
+                            style = Stroke(width = 1.2.dp.toPx())
                         )
 
-                        drawArc(
-                            color = coreColor.copy(alpha = 0.85f),
-                            startAngle = sweepAngle,
-                            sweepAngle = 72f,
-                            useCenter = false,
-                            style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = CircleShape,
-                    color = when {
-                        isConnected -> veloColors.emerald
-                        isPaused -> veloColors.amberDim
-                        else -> MaterialTheme.colorScheme.surfaceVariant
-                    },
-                    border = BorderStroke(2.5.dp, coreColor),
-                    shadowElevation = if (isConnected) 14.dp else 2.dp,
-                    modifier = Modifier
-                        .size(102.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = if (isPaused) onResumeQuickPause else onToggle)
-                        .testTag("vpn_toggle_button")
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = when {
-                                isConnected -> Icons.Filled.GppGood
-                                isPaused -> Icons.Filled.PlayArrow
-                                else -> Icons.Filled.PowerSettingsNew
-                            },
-                            contentDescription = if (isConnected) strings.tapToDisconnect else strings.tapToConnect,
-                            tint = if (isConnected) MaterialTheme.colorScheme.onPrimary else coreColor,
-                            modifier = Modifier.size(34.dp)
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = when {
-                                isConnected -> "ON"
-                                isConnecting -> "..."
-                                isPaused -> formatMmSs(vpnState.quickPauseRemainingSeconds)
-                                else -> "OFF"
-                            },
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = if (isConnected) MaterialTheme.colorScheme.onPrimary else coreColor
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Text(
-                text = when {
-                    isPaused -> strings.quickPausedStatus
-                    isConnected -> strings.statusProtected
-                    isConnecting -> strings.statusConnecting
-                    isError -> strings.statusError
-                    else -> strings.statusUnprotected
-                },
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                color = coreColor,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(2.dp))
-
-            Text(
-                text = when {
-                    isPaused -> "${strings.quickPausedSubtitle} ${formatMmSs(vpnState.quickPauseRemainingSeconds)}"
-                    isConnected -> when {
-                        selectedIsLocalDnsOnly -> strings.protectedLocalDnsSubtitle
-                        selectedProtocol == VpnProtocol.OPENVPN.name -> strings.protectedOpenVpnSubtitle
-                        selectedProtocol == VpnProtocol.IKEV2.name -> strings.protectedIkev2Subtitle
-                        else -> strings.protectedSubtitle
-                    }
-                    isConnecting -> strings.connectingSubtitle
-                    isError -> vpnState.errorMessage ?: strings.unprotectedSubtitle
-                    else -> strings.unprotectedSubtitle
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            AnimatedVisibility(visible = isConnected) {
-                Row(
-                    modifier = Modifier.padding(top = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = veloColors.emeraldDim
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Lock,
-                                contentDescription = null,
-                                tint = veloColors.emerald,
-                                modifier = Modifier.size(14.dp)
+                        if (isConnected || isConnecting) {
+                            val alphaPulse = (1f - pulseRadius).coerceIn(0f, 0.32f)
+                            drawCircle(
+                                color = coreColor.copy(alpha = alphaPulse),
+                                radius = maxR * pulseRadius,
+                                center = center,
+                                style = Stroke(width = 1.5.dp.toPx())
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = formatElapsed(elapsedSeconds),
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                color = veloColors.emerald
+
+                            drawArc(
+                                color = coreColor.copy(alpha = 0.75f),
+                                startAngle = sweepAngle,
+                                sweepAngle = 68f,
+                                useCenter = false,
+                                style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
                             )
                         }
                     }
 
-                    OutlinedButton(
-                        onClick = onQuickPause5m,
-                        border = BorderStroke(1.dp, veloColors.amber.copy(alpha = 0.65f)),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    Surface(
+                        shape = CircleShape,
+                        color = when {
+                            isConnected -> MaterialTheme.colorScheme.primary
+                            isPaused -> veloColors.amberDim
+                            else -> MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        border = BorderStroke(2.dp, coreColor),
+                        shadowElevation = 0.dp,
                         modifier = Modifier
+                            .size(98.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = if (isPaused) onResumeQuickPause else onToggle)
+                            .testTag("vpn_toggle_button")
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = when {
+                                    isConnected -> Icons.Filled.GppGood
+                                    isPaused -> Icons.Filled.PlayArrow
+                                    else -> Icons.Filled.PowerSettingsNew
+                                },
+                                contentDescription = if (isConnected) strings.tapToDisconnect else strings.tapToConnect,
+                                tint = if (isConnected) MaterialTheme.colorScheme.onPrimary else coreColor,
+                                modifier = Modifier.size(32.dp)
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = when {
+                                    isConnected -> "ON"
+                                    isConnecting -> "..."
+                                    isPaused -> formatMmSs(vpnState.quickPauseRemainingSeconds)
+                                    else -> "OFF"
+                                },
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = if (isConnected) MaterialTheme.colorScheme.onPrimary else coreColor
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text(
+                    text = when {
+                        isPaused -> strings.quickPausedStatus
+                        isConnected -> strings.statusProtected
+                        isConnecting -> strings.statusConnecting
+                        isError -> strings.statusError
+                        else -> strings.statusUnprotected
+                    },
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = coreColor,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(modifier = Modifier.height(2.dp))
+
+                Text(
+                    text = when {
+                        isPaused -> "${strings.quickPausedSubtitle} ${formatMmSs(vpnState.quickPauseRemainingSeconds)}"
+                        isConnected -> when {
+                            selectedIsLocalDnsOnly -> strings.protectedLocalDnsSubtitle
+                            selectedProtocol == VpnProtocol.OPENVPN.name -> strings.protectedOpenVpnSubtitle
+                            selectedProtocol == VpnProtocol.IKEV2.name -> strings.protectedIkev2Subtitle
+                            else -> strings.protectedSubtitle
+                        }
+                        isConnecting -> strings.connectingSubtitle
+                        isError -> vpnState.errorMessage ?: strings.unprotectedSubtitle
+                        else -> strings.unprotectedSubtitle
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                AnimatedVisibility(visible = isConnected) {
+                    Row(
+                        modifier = Modifier.padding(top = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = veloColors.emeraldDim
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Lock,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = formatElapsed(elapsedSeconds),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onQuickPause5m,
+                            border = BorderStroke(1.dp, veloColors.glassBorder),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.onSurface
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("quick_pause_5m_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PauseCircleOutline,
+                                contentDescription = strings.quickPause5mButton,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = strings.quickPause5mButton,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = isPaused) {
+                    Button(
+                        onClick = onResumeQuickPause,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = veloColors.amber,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier
+                            .padding(top = 12.dp)
                             .heightIn(min = 48.dp)
-                            .testTag("quick_pause_5m_button")
+                            .testTag("resume_quick_pause_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.PauseCircleOutline,
-                            contentDescription = strings.quickPause5mButton,
-                            tint = veloColors.amber,
-                            modifier = Modifier.size(16.dp)
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = strings.resumeNowButton,
+                            modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = strings.quickPause5mButton,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = veloColors.amber,
-                            maxLines = 1,
-                            softWrap = false
+                            text = strings.resumeNowButton,
+                            style = MaterialTheme.typography.labelLarge
                         )
                     }
                 }
-            }
 
-            AnimatedVisibility(visible = isPaused) {
-                Button(
-                    onClick = onResumeQuickPause,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = veloColors.amber,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    modifier = Modifier
-                        .padding(top = 10.dp)
-                        .heightIn(min = 48.dp)
-                        .testTag("resume_quick_pause_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.PlayArrow,
-                        contentDescription = strings.resumeNowButton,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
+                if (!isConnected && !isPaused) {
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = strings.resumeNowButton,
-                        style = MaterialTheme.typography.labelLarge
+                        text = strings.tapToConnect,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isError) veloColors.crimson else MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
                     )
                 }
             }
 
-            if (!isConnected && !isPaused) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = strings.tapToConnect,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (isError) veloColors.crimson else MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-            }
+            HorizontalDivider(color = veloColors.subtleDivider)
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Active node / server switcher pill
+            // Active node / server switcher flat row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.62f))
+                    .heightIn(min = 52.dp)
                     .clickable(onClick = onOpenServers)
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
                     .testTag("selected_server_row"),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = Icons.Filled.Public,
                     contentDescription = strings.selectedNodeLabel,
-                    tint = veloColors.cyan,
-                    modifier = Modifier.size(18.dp)
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
                 )
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = selectedServer?.name ?: vpnState.activeProfileName,
@@ -1136,7 +1130,7 @@ private fun HeroShieldCard(
                     Text(
                         text = "${selectedServer.latencyMs}ms",
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                        color = veloColors.emerald,
+                        color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(end = 4.dp)
                     )
                 }
@@ -1181,7 +1175,7 @@ private fun UnifiedProtectionSwitchesCard(
                 title = strings.trackerBlockerTitle,
                 description = strings.trackerBlockerDesc,
                 checked = preferences.trackerBlockEnabled,
-                accentColor = veloColors.cyan,
+                accentColor = veloColors.emerald,
                 testTag = "toggle_tracker_block",
                 onCheckedChange = onToggleTrackerBlock
             )
@@ -1191,7 +1185,7 @@ private fun UnifiedProtectionSwitchesCard(
                 title = strings.malwareBlockerTitle,
                 description = strings.malwareBlockerDesc,
                 checked = preferences.malwareBlockEnabled,
-                accentColor = veloColors.crimson,
+                accentColor = veloColors.emerald,
                 testTag = "toggle_malware_block",
                 onCheckedChange = onToggleMalwareBlock
             )
@@ -1210,7 +1204,7 @@ private fun UnifiedProtectionSwitchesCard(
                 Text(
                     text = strings.presetBlocklistsToggleLabel,
                     style = MaterialTheme.typography.labelLarge,
-                    color = veloColors.cyan,
+                    color = veloColors.emerald,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -1218,7 +1212,7 @@ private fun UnifiedProtectionSwitchesCard(
                 Icon(
                     imageVector = if (expandedPresets) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
                     contentDescription = strings.presetBlocklistsToggleLabel,
-                    tint = veloColors.cyan
+                    tint = veloColors.emerald
                 )
             }
 
@@ -1230,7 +1224,7 @@ private fun UnifiedProtectionSwitchesCard(
                         title = strings.socialBlockerTitle,
                         description = strings.socialBlockerDesc,
                         checked = preferences.socialBlockEnabled,
-                        accentColor = veloColors.violet,
+                        accentColor = veloColors.emerald,
                         testTag = "toggle_social_block",
                         onCheckedChange = onToggleSocialBlock
                     )
@@ -1240,7 +1234,7 @@ private fun UnifiedProtectionSwitchesCard(
                         title = strings.gamblingBlockerTitle,
                         description = strings.gamblingBlockerDesc,
                         checked = preferences.gamblingBlockEnabled,
-                        accentColor = veloColors.amber,
+                        accentColor = veloColors.emerald,
                         testTag = "toggle_gambling_block",
                         onCheckedChange = onToggleGamblingBlock
                     )
@@ -1265,24 +1259,16 @@ private fun CompactShieldToggleItem(
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(accentColor.copy(alpha = if (checked) 0.16f else 0.08f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = title,
-                tint = if (checked) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(19.dp)
-            )
-        }
-        Spacer(modifier = Modifier.width(12.dp))
+        Icon(
+            imageVector = icon,
+            contentDescription = title,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
@@ -1313,43 +1299,36 @@ private fun CompactShieldToggleItem(
 }
 
 @Composable
-private fun TelemetryStatTile(
+private fun TelemetryStatColumn(
     label: String,
     value: String,
-    accent: Color,
+    valueColor: Color,
     valueFontSizeSp: Float = 16f,
     modifier: Modifier = Modifier
 ) {
-    VeloGlassCard(
-        modifier = modifier,
-        shape = MaterialTheme.shapes.medium
+    Column(
+        modifier = modifier.padding(horizontal = 10.dp),
+        horizontalAlignment = Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = valueFontSizeSp.sp
-                ),
-                color = accent,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(lineHeight = 14.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontFamily = JetBrainsMonoFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = valueFontSizeSp.sp
+            ),
+            color = valueColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(lineHeight = 14.sp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -1358,22 +1337,22 @@ private fun QuickToolTile(
     icon: ImageVector,
     title: String,
     subtitle: String,
-    accent: Color,
     isHighlighted: Boolean,
     testTag: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val veloColors = VeloTheme.colors
+    val primary = MaterialTheme.colorScheme.primary
     VeloGlassCard(
         modifier = modifier.testTag(testTag),
-        borderColor = if (isHighlighted) accent.copy(alpha = 0.55f) else veloColors.glassBorder,
+        borderColor = if (isHighlighted) primary.copy(alpha = 0.45f) else veloColors.glassBorder,
         onClick = onClick
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(12.dp),
+                .padding(14.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
@@ -1381,30 +1360,22 @@ private fun QuickToolTile(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(accent.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = title,
-                        tint = accent,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = if (isHighlighted) primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
                 if (isHighlighted) {
                     Box(
                         modifier = Modifier
-                            .size(8.dp)
+                            .size(7.dp)
                             .clip(CircleShape)
-                            .background(accent)
+                            .background(primary)
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             Column {
                 Text(
                     text = title,

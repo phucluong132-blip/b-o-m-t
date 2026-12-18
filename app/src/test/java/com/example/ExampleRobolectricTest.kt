@@ -104,4 +104,26 @@ class ExampleRobolectricTest {
         assertTrue(com.example.ui.strings.ViStrings.aboutDeviceSectionTitle.isNotBlank())
         assertTrue(com.example.ui.strings.EnStrings.aboutDeviceSectionTitle.isNotBlank())
     }
+
+    @Test
+    fun telemetryMetricsHelper_roundsUsableRamToNominalHardwareTiers() {
+        val gb = 1024L * 1024L * 1024L
+        assertEquals(0, com.example.game.TelemetryMetricsHelper.resolveNominalRamGb(0L))
+        assertEquals(2, com.example.game.TelemetryMetricsHelper.resolveNominalRamGb((1.8 * gb).toLong()))
+        assertEquals(3, com.example.game.TelemetryMetricsHelper.resolveNominalRamGb((2.8 * gb).toLong()))
+        assertEquals(4, com.example.game.TelemetryMetricsHelper.resolveNominalRamGb((3.3 * gb).toLong()))
+        assertEquals(4, com.example.game.TelemetryMetricsHelper.resolveNominalRamGb((3.6 * gb).toLong()))
+        assertEquals(4, com.example.game.TelemetryMetricsHelper.resolveNominalRamGb((4.1 * gb).toLong()))
+        assertEquals(6, com.example.game.TelemetryMetricsHelper.resolveNominalRamGb((5.6 * gb).toLong()))
+        assertEquals(8, com.example.game.TelemetryMetricsHelper.resolveNominalRamGb((7.6 * gb).toLong()))
+        assertEquals(12, com.example.game.TelemetryMetricsHelper.resolveNominalRamGb((11.5 * gb).toLong()))
+        assertEquals(16, com.example.game.TelemetryMetricsHelper.resolveNominalRamGb((15.2 * gb).toLong()))
+
+        val ram36 = com.example.game.TelemetryMetricsHelper.computeRamStats(
+            totalBytesRaw = (3.6 * gb).toLong(),
+            availBytesRaw = (1.6 * gb).toLong(),
+            memInfoValid = true
+        )
+        assertEquals(4, ram36.nominalGb)
+    }
 }

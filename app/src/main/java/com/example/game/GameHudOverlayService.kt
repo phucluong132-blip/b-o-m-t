@@ -11,7 +11,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.PixelFormat
-import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -22,8 +21,8 @@ import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.TouchDelegate
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
@@ -47,7 +46,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -75,13 +73,13 @@ class GameHudOverlayService : Service() {
 
     private var expandedPillContainer: LinearLayout? = null
     private var pillBackground: GradientDrawable? = null
+    private var pillIcon: ImageView? = null
     private var metricsStrip: LinearLayout? = null
     private var fpsValueText: TextView? = null
     private var tempValueText: TextView? = null
     private var ramValueText: TextView? = null
     private var pingValueText: TextView? = null
     private var batteryValueText: TextView? = null
-    private var collapsePillButton: TextView? = null
 
     private var layoutParams: WindowManager.LayoutParams? = null
     private var snapAnimator: ValueAnimator? = null
@@ -97,24 +95,21 @@ class GameHudOverlayService : Service() {
 
     // Preallocated buffers & diff caches to avoid heap/String allocations per HUD tick
     private val fastHudMetrics = GameBoosterSystemController.FastHudMetrics()
-    private val labelSb = StringBuilder(24)
+    private val labelSb = StringBuilder(16)
     private var lastShownNetActive: Boolean? = null
     private var lastShownDotPingColor: Int = 0
     private var lastShownHz: Int = Int.MIN_VALUE
     private var lastShownHzColor: Int = 0
     private var lastShownTempTenths: Int = Int.MIN_VALUE
-    private var lastShownTempSourceCode: Int = Int.MIN_VALUE
     private var lastShownTempColor: Int = 0
     private var lastShownRamPct: Int = Int.MIN_VALUE
     private var lastShownRamUsedTenths: Int = Int.MIN_VALUE
-    private var lastShownRamTotalTenths: Int = Int.MIN_VALUE
     private var lastShownRamValid: Boolean? = null
     private var lastShownRamColor: Int = 0
     private var lastShownPingMs: Int = Int.MIN_VALUE
     private var lastShownPingColor: Int = 0
     private var lastShownBatPct: Int = Int.MIN_VALUE
     private var lastShownCharging: Boolean? = null
-    private var lastShownIsVi: Boolean? = null
     private var lastShownBatColor: Int = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -147,8 +142,15 @@ class GameHudOverlayService : Service() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         cachedRefreshHz = resolveDisplayMaxRefreshHz()
+        val fixedTextPx = hudTextSizePx()
+        fpsValueText?.setTextSize(TypedValue.COMPLEX_UNIT_PX, fixedTextPx)
+        tempValueText?.setTextSize(TypedValue.COMPLEX_UNIT_PX, fixedTextPx)
+        ramValueText?.setTextSize(TypedValue.COMPLEX_UNIT_PX, fixedTextPx)
+        pingValueText?.setTextSize(TypedValue.COMPLEX_UNIT_PX, fixedTextPx)
+        batteryValueText?.setTextSize(TypedValue.COMPLEX_UNIT_PX, fixedTextPx)
         rootContainer?.post {
             if (isExpanded) {
+                expandedPillContainer?.requestLayout()
                 updateExpandedHudLabels()
                 clampWindowInsideScreen()
             } else {
@@ -248,7 +250,7 @@ class GameHudOverlayService : Service() {
         val container = FrameLayout(this)
 
         // 1. Collapsed Circular Floating Dot (docked smoothly to screen edge)
-        val dotSize = dp(44)
+        val dotSize = dp(COLLAPSED_DOT_SIZE_DP)
         val dotBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(COLOR_DOT_BG)
@@ -263,7 +265,7 @@ class GameHudOverlayService : Service() {
         val dotCenterIcon = ImageView(this).apply {
             setImageResource(R.drawable.ic_shield_notification)
             setColorFilter(COLOR_CYAN)
-            val iconSize = dp(20)
+            val iconSize = dp(18)
             layoutParams = FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER)
         }
         val statusDotBg = GradientDrawable().apply {
@@ -272,7 +274,7 @@ class GameHudOverlayService : Service() {
             setStroke(dp(1), COLOR_DOT_STATUS_STROKE)
         }
         val statusDot = View(this).apply {
-            val s = dp(9)
+            val s = dp(8)
             layoutParams = FrameLayout.LayoutParams(s, s, Gravity.TOP or Gravity.END).apply {
                 topMargin = dp(4)
                 marginEnd = dp(4)
@@ -282,20 +284,56 @@ class GameHudOverlayService : Service() {
         dotView.addView(dotCenterIcon)
         dotView.addView(statusDot)
 
-        // 2. Expanded Ultra-Compact Horizontal Pill Bar (FPS • Temp • RAM • Ping • Battery % + Collapse)
+        // 2. Expanded Slim Horizontal Pill Bar (max 32dp height, <= 92% screen width, tap anywhere to collapse)
         val pillBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(999).toFloat()
             setColor(COLOR_PILL_BG)
-            setStroke(dp(1.2f), COLOR_PILL_STROKE_IDLE)
+            setStroke(dp(1f), COLOR_PILL_STROKE_IDLE)
         }
-        val pill = LinearLayout(this).apply {
+        val pill = object : LinearLayout(this) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val maxWidthPx = (resources.displayMetrics.widthPixels * MAX_PILL_WIDTH_RATIO)
+                    .roundToInt()
+                    .coerceAtLeast(1)
+                val maxHeightPx = dp(PILL_MAX_HEIGHT_DP)
+                val boundedWidthSpec = when (MeasureSpec.getMode(widthMeasureSpec)) {
+                    MeasureSpec.UNSPECIFIED -> MeasureSpec.makeMeasureSpec(maxWidthPx, MeasureSpec.AT_MOST)
+                    else -> MeasureSpec.makeMeasureSpec(
+                        MeasureSpec.getSize(widthMeasureSpec).coerceAtMost(maxWidthPx),
+                        MeasureSpec.getMode(widthMeasureSpec)
+                    )
+                }
+                val boundedHeightSpec = when (MeasureSpec.getMode(heightMeasureSpec)) {
+                    MeasureSpec.UNSPECIFIED -> MeasureSpec.makeMeasureSpec(maxHeightPx, MeasureSpec.AT_MOST)
+                    else -> MeasureSpec.makeMeasureSpec(
+                        MeasureSpec.getSize(heightMeasureSpec).coerceAtMost(maxHeightPx),
+                        MeasureSpec.getMode(heightMeasureSpec)
+                    )
+                }
+                super.onMeasure(boundedWidthSpec, boundedHeightSpec)
+            }
+        }.apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = pillBg
-            elevation = dp(8).toFloat()
-            setPadding(dp(7), dp(4), dp(4), dp(4))
+            elevation = dp(6).toFloat()
+            setPadding(dp(PILL_PAD_H_DP), dp(PILL_PAD_V_DP), dp(PILL_PAD_H_DP), dp(PILL_PAD_V_DP))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                dp(PILL_TARGET_HEIGHT_DP)
+            )
+            contentDescription = "Game HUD Bar - Tap to collapse"
             visibility = View.GONE
+        }
+
+        val shieldIconView = ImageView(this).apply {
+            setImageResource(R.drawable.ic_shield_notification)
+            setColorFilter(COLOR_CYAN)
+            val iconSize = dp(PILL_ICON_SIZE_DP)
+            layoutParams = LinearLayout.LayoutParams(iconSize, iconSize).apply {
+                marginEnd = dp(METRIC_GAP_DP)
+            }
         }
 
         val strip = LinearLayout(this).apply {
@@ -305,7 +343,7 @@ class GameHudOverlayService : Service() {
 
         val fpsText = createMetricTextView("--Hz", COLOR_EMERALD)
         val tempText = createMetricTextView("--°C", COLOR_CYAN)
-        val ramText = createMetricTextView("RAM --", COLOR_VIOLET)
+        val ramText = createMetricTextView("--G", COLOR_VIOLET)
         val pingText = createMetricTextView("--", COLOR_EMERALD)
         val batteryText = createMetricTextView("--%", COLOR_EMERALD)
 
@@ -319,25 +357,7 @@ class GameHudOverlayService : Service() {
         strip.addView(createMetricDivider())
         strip.addView(batteryText)
 
-        val collapseBg = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(COLOR_COLLAPSE_BG)
-            setStroke(dp(1), COLOR_COLLAPSE_STROKE)
-        }
-        val btnCollapse = TextView(this).apply {
-            text = "●"
-            setTextColor(COLOR_COLLAPSE_TEXT)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            background = collapseBg
-            contentDescription = "Collapse Game HUD"
-            setOnClickListener {
-                setExpanded(false)
-                container.post { snapToNearestEdge(animate = true) }
-            }
-        }
-        val collapseSize = dp(24)
+        pill.addView(shieldIconView)
         pill.addView(
             strip,
             LinearLayout.LayoutParams(
@@ -345,39 +365,28 @@ class GameHudOverlayService : Service() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         )
-        pill.addView(
-            btnCollapse,
-            LinearLayout.LayoutParams(collapseSize, collapseSize).apply {
-                marginStart = dp(5)
-            }
-        )
-
-        // Expand TouchDelegate around collapse button so touch target reaches ~48dp without bloating the slim pill
-        pill.post {
-            val hitRect = Rect()
-            btnCollapse.getHitRect(hitRect)
-            val pad = dp(12)
-            hitRect.top -= pad
-            hitRect.bottom += pad
-            hitRect.left -= dp(6)
-            hitRect.right += pad
-            pill.touchDelegate = TouchDelegate(hitRect, btnCollapse)
-        }
 
         container.addView(dotView)
         container.addView(pill)
 
-        // Smooth drag & tap on circular edge dot
+        // Tap dot once to expand; drag (> touchSlop) to move & edge-snap
         attachDragTouchListener(
             target = dotView,
             onTap = { setExpanded(true) },
             onDragEnd = { snapToNearestEdge(animate = true) }
         )
 
-        // Smooth drag anywhere along the horizontal pill metrics strip
+        // Tap ANYWHERE on expanded pill to collapse immediately; drag (> touchSlop) to reposition
         attachDragTouchListener(
-            target = strip,
-            onTap = {},
+            target = pill,
+            onTap = {
+                val centerBeforeCollapse = (layoutParams?.x ?: 0) +
+                    (pill.width.takeIf { it > 0 } ?: container.width) / 2
+                setExpanded(false)
+                container.post {
+                    snapToNearestEdge(animate = true, referenceCenterX = centerBeforeCollapse)
+                }
+            },
             onDragEnd = { clampWindowInsideScreen() }
         )
 
@@ -388,13 +397,13 @@ class GameHudOverlayService : Service() {
         dotStatusIndicator = statusDot
         expandedPillContainer = pill
         pillBackground = pillBg
+        pillIcon = shieldIconView
         metricsStrip = strip
         fpsValueText = fpsText
         tempValueText = tempText
         ramValueText = ramText
         pingValueText = pingText
         batteryValueText = batteryText
-        collapsePillButton = btnCollapse
         resetDiffCaches()
 
         runCatching {
@@ -413,26 +422,29 @@ class GameHudOverlayService : Service() {
         lastShownHz = Int.MIN_VALUE
         lastShownHzColor = 0
         lastShownTempTenths = Int.MIN_VALUE
-        lastShownTempSourceCode = Int.MIN_VALUE
         lastShownTempColor = 0
         lastShownRamPct = Int.MIN_VALUE
         lastShownRamUsedTenths = Int.MIN_VALUE
-        lastShownRamTotalTenths = Int.MIN_VALUE
         lastShownRamValid = null
         lastShownRamColor = 0
         lastShownPingMs = Int.MIN_VALUE
         lastShownPingColor = 0
         lastShownBatPct = Int.MIN_VALUE
         lastShownCharging = null
-        lastShownIsVi = null
         lastShownBatColor = 0
+    }
+
+    private fun hudTextSizePx(): Float {
+        val dm = resources.displayMetrics
+        val clampedFontScale = resources.configuration.fontScale.coerceIn(0.9f, 1.0f)
+        return HUD_TEXT_SIZE_SP * dm.density * clampedFontScale
     }
 
     private fun createMetricTextView(initialText: String, colorInt: Int): TextView {
         return TextView(this).apply {
             text = initialText
             setTextColor(colorInt)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, hudTextSizePx())
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             maxLines = 1
             isSingleLine = true
@@ -442,11 +454,12 @@ class GameHudOverlayService : Service() {
     }
 
     private fun createMetricDivider(): View {
+        val sideGap = dp(METRIC_DIVIDER_MARGIN_DP)
         return View(this).apply {
             setBackgroundColor(COLOR_DIVIDER)
             layoutParams = LinearLayout.LayoutParams(dp(1), dp(10)).apply {
-                marginStart = dp(3)
-                marginEnd = dp(3)
+                marginStart = sideGap
+                marginEnd = sideGap
             }
         }
     }
@@ -461,18 +474,19 @@ class GameHudOverlayService : Service() {
         var startY = 0
         var touchStartX = 0f
         var touchStartY = 0f
-        var moved = false
+        var isDragging = false
+        val touchSlopPx = maxOf(ViewConfiguration.get(this).scaledTouchSlop, dp(TOUCH_SLOP_DP))
+        val minY = dp(20)
 
         target.setOnTouchListener { _, event ->
             val wm = windowManager ?: return@setOnTouchListener false
             val container = rootContainer ?: return@setOnTouchListener false
             val params = layoutParams ?: return@setOnTouchListener false
             val dm = resources.displayMetrics
-            val viewWidth = container.width.takeIf { it > 0 } ?: dp(44)
-            val viewHeight = container.height.takeIf { it > 0 } ?: dp(44)
+            val viewWidth = container.width.takeIf { it > 0 } ?: dp(COLLAPSED_DOT_SIZE_DP)
+            val viewHeight = container.height.takeIf { it > 0 } ?: dp(COLLAPSED_DOT_SIZE_DP)
             val maxX = (dm.widthPixels - viewWidth).coerceAtLeast(0)
-            val minY = dp(20)
-            val maxY = (dm.heightPixels - viewHeight - dp(20)).coerceAtLeast(minY)
+            val maxY = (dm.heightPixels - viewHeight - minY).coerceAtLeast(minY)
 
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -481,28 +495,38 @@ class GameHudOverlayService : Service() {
                     startY = params.y
                     touchStartX = event.rawX
                     touchStartY = event.rawY
-                    moved = false
+                    isDragging = false
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = (event.rawX - touchStartX).roundToInt()
-                    val dy = (event.rawY - touchStartY).roundToInt()
-                    if (abs(dx) > dp(4) || abs(dy) > dp(4)) {
-                        moved = true
+                    val rawDx = event.rawX - touchStartX
+                    val rawDy = event.rawY - touchStartY
+                    if (!isDragging && (rawDx * rawDx + rawDy * rawDy) > touchSlopPx * touchSlopPx) {
+                        isDragging = true
                     }
-                    params.x = (startX + dx).coerceIn(0, maxX)
-                    params.y = (startY + dy).coerceIn(minY, maxY)
-                    if (container.isAttachedToWindow) {
-                        runCatching { wm.updateViewLayout(container, params) }
+                    if (isDragging) {
+                        params.x = (startX + rawDx.roundToInt()).coerceIn(0, maxX)
+                        params.y = (startY + rawDy.roundToInt()).coerceIn(minY, maxY)
+                        if (container.isAttachedToWindow) {
+                            runCatching { wm.updateViewLayout(container, params) }
+                        }
                     }
                     true
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (!moved && event.actionMasked == MotionEvent.ACTION_UP) {
+                MotionEvent.ACTION_UP -> {
+                    if (!isDragging) {
                         onTap()
-                    } else if (moved) {
+                    } else {
                         onDragEnd()
                     }
+                    isDragging = false
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    if (isDragging) {
+                        onDragEnd()
+                    }
+                    isDragging = false
                     true
                 }
                 else -> false
@@ -510,7 +534,7 @@ class GameHudOverlayService : Service() {
         }
     }
 
-    private fun snapToNearestEdge(animate: Boolean) {
+    private fun snapToNearestEdge(animate: Boolean, referenceCenterX: Int? = null) {
         val wm = windowManager ?: return
         val container = rootContainer ?: return
         val params = layoutParams ?: return
@@ -519,8 +543,8 @@ class GameHudOverlayService : Service() {
         val screenWidth = resources.displayMetrics.widthPixels
         val dotWidth = minimizedDotContainer?.width?.takeIf { it > 0 }
             ?: container.width.takeIf { it > 0 }
-            ?: dp(44)
-        val centerX = params.x + dotWidth / 2
+            ?: dp(COLLAPSED_DOT_SIZE_DP)
+        val centerX = referenceCenterX ?: (params.x + dotWidth / 2)
         val targetX = if (centerX <= screenWidth / 2) {
             dp(4)
         } else {
@@ -669,9 +693,11 @@ class GameHudOverlayService : Service() {
                 dp(1.5f),
                 if (netActive) COLOR_DOT_STROKE_ACTIVE else COLOR_DOT_STROKE_IDLE
             )
-            dotIcon?.setColorFilter(if (netActive) COLOR_EMERALD else COLOR_CYAN)
+            val iconColor = if (netActive) COLOR_EMERALD else COLOR_CYAN
+            dotIcon?.setColorFilter(iconColor)
+            pillIcon?.setColorFilter(iconColor)
             pillBackground?.setStroke(
-                dp(1.2f),
+                dp(1f),
                 if (netActive) COLOR_PILL_STROKE_ACTIVE else COLOR_PILL_STROKE_IDLE
             )
         }
@@ -699,7 +725,7 @@ class GameHudOverlayService : Service() {
             (dotStatusIndicator?.background as? GradientDrawable)?.setColor(pingColor)
         }
 
-        // 1. Display Refresh Rate (Hz) - honest OS display.refreshRate (non-root Android cannot read foreground game FPS)
+        // 1. Display Refresh Rate (Hz)
         val hz = cachedRefreshHz
         val hzColor = when {
             hz <= 0 -> COLOR_MUTED_LIGHT
@@ -714,7 +740,7 @@ class GameHudOverlayService : Service() {
                 labelSb.append(hz).append("Hz")
                 fpsValueText?.text = labelSb
             } else {
-                fpsValueText?.text = "--"
+                fpsValueText?.text = "--Hz"
             }
         }
         if (hzColor != lastShownHzColor) {
@@ -722,25 +748,19 @@ class GameHudOverlayService : Service() {
             fpsValueText?.setTextColor(hzColor)
         }
 
-        // 2. Temperature (°C) + explicit source tag (thermal_zone 15..95°C or Battery EXTRA_TEMPERATURE / 10.0f)
+        // 2. Temperature (°C) - compact numeric readout
         val tempTenths = fastHudMetrics.batteryTempTenths
-        val tempSourceCode = fastHudMetrics.tempSourceCode
         val tempColor = when {
             tempTenths <= 0 -> COLOR_MUTED_LIGHT
             tempTenths < 380 -> COLOR_CYAN_BRIGHT
             tempTenths < 425 -> COLOR_AMBER
             else -> COLOR_CRIMSON
         }
-        if (tempTenths != lastShownTempTenths || tempSourceCode != lastShownTempSourceCode) {
+        if (tempTenths != lastShownTempTenths) {
             lastShownTempTenths = tempTenths
-            lastShownTempSourceCode = tempSourceCode
             if (tempTenths > 0) {
                 labelSb.clear()
                 labelSb.append(tempTenths / 10).append('.').append(tempTenths % 10).append("°C")
-                when (tempSourceCode) {
-                    TelemetryMetricsHelper.TEMP_SOURCE_THERMAL_ZONE -> labelSb.append("(TZ)")
-                    TelemetryMetricsHelper.TEMP_SOURCE_BATTERY -> labelSb.append("(Pin)")
-                }
                 tempValueText?.text = labelSb
             } else {
                 tempValueText?.text = "--°C"
@@ -751,11 +771,10 @@ class GameHudOverlayService : Service() {
             tempValueText?.setTextColor(tempColor)
         }
 
-        // 3. RAM (used / total GB + % used from fresh ActivityManager.getMemoryInfo)
+        // 3. RAM used (GB) - compact format e.g. 2.1G
         val ramValid = fastHudMetrics.ramValid
         val ramPct = fastHudMetrics.ramUsagePercent
         val ramUsedTenths = fastHudMetrics.ramUsedTenthsGb
-        val ramTotalTenths = fastHudMetrics.ramTotalTenthsGb
         val ramColor = when {
             !ramValid -> COLOR_MUTED_LIGHT
             ramPct < 75 -> COLOR_VIOLET
@@ -764,24 +783,17 @@ class GameHudOverlayService : Service() {
         }
         if (ramValid != lastShownRamValid ||
             ramPct != lastShownRamPct ||
-            ramUsedTenths != lastShownRamUsedTenths ||
-            ramTotalTenths != lastShownRamTotalTenths
+            ramUsedTenths != lastShownRamUsedTenths
         ) {
             lastShownRamValid = ramValid
             lastShownRamPct = ramPct
             lastShownRamUsedTenths = ramUsedTenths
-            lastShownRamTotalTenths = ramTotalTenths
-            if (ramValid && ramTotalTenths > 0) {
+            if (ramValid && ramUsedTenths >= 0) {
                 labelSb.clear()
-                labelSb.append("RAM ")
-                    .append(ramUsedTenths / 10).append('.').append(ramUsedTenths % 10)
-                    .append('/')
-                    .append(ramTotalTenths / 10).append('.').append(ramTotalTenths % 10)
-                    .append("G ")
-                    .append(ramPct).append('%')
+                labelSb.append(ramUsedTenths / 10).append('.').append(ramUsedTenths % 10).append('G')
                 ramValueText?.text = labelSb
             } else {
-                ramValueText?.text = "RAM --"
+                ramValueText?.text = "--G"
             }
         }
         if (ramColor != lastShownRamColor) {
@@ -789,7 +801,7 @@ class GameHudOverlayService : Service() {
             ramValueText?.setTextColor(ramColor)
         }
 
-        // 4. Ping (ms via TCP Socket.connect to 1.1.1.1:53 / 8.8.8.8:53 with 1500ms timeout; '--' when offline)
+        // 4. Ping (ms via TCP Socket.connect to 1.1.1.1:53 / 8.8.8.8:53; '--' when offline)
         val pingMs = currentPingMs
         if (pingMs != lastShownPingMs) {
             lastShownPingMs = pingMs
@@ -806,8 +818,7 @@ class GameHudOverlayService : Service() {
             pingValueText?.setTextColor(pingColor)
         }
 
-        // 5. Battery (%)
-        val isVi = app.currentLanguageSnapshot() == AppLanguage.VI
+        // 5. Battery (%) - compact format e.g. 82% or ⚡82%
         val batPct = fastHudMetrics.batteryLevel
         val charging = fastHudMetrics.isCharging
         val batColor = when {
@@ -815,15 +826,12 @@ class GameHudOverlayService : Service() {
             batPct <= 30 -> COLOR_AMBER
             else -> COLOR_EMERALD
         }
-        if (batPct != lastShownBatPct || charging != lastShownCharging || isVi != lastShownIsVi) {
+        if (batPct != lastShownBatPct || charging != lastShownCharging) {
             lastShownBatPct = batPct
             lastShownCharging = charging
-            lastShownIsVi = isVi
             labelSb.clear()
-            when {
-                charging -> labelSb.append('⚡')
-                isVi -> labelSb.append("Pin ")
-                else -> labelSb.append("Bat ")
+            if (charging) {
+                labelSb.append('⚡')
             }
             labelSb.append(batPct).append('%')
             batteryValueText?.text = labelSb
@@ -849,13 +857,13 @@ class GameHudOverlayService : Service() {
         dotStatusIndicator = null
         expandedPillContainer = null
         pillBackground = null
+        pillIcon = null
         metricsStrip = null
         fpsValueText = null
         tempValueText = null
         ramValueText = null
         pingValueText = null
         batteryValueText = null
-        collapsePillButton = null
         layoutParams = null
         windowManager = null
     }
@@ -903,6 +911,17 @@ class GameHudOverlayService : Service() {
         private const val CHANNEL_ID = "velo_game_hud_channel"
         private const val NOTIFICATION_ID = 1012
         private const val METRICS_POLL_INTERVAL_MS = 1800L
+        private const val COLLAPSED_DOT_SIZE_DP = 40
+        private const val PILL_TARGET_HEIGHT_DP = 30
+        private const val PILL_MAX_HEIGHT_DP = 32
+        private const val PILL_PAD_H_DP = 9
+        private const val PILL_PAD_V_DP = 4
+        private const val PILL_ICON_SIZE_DP = 12
+        private const val METRIC_GAP_DP = 6
+        private const val METRIC_DIVIDER_MARGIN_DP = 3
+        private const val TOUCH_SLOP_DP = 8
+        private const val HUD_TEXT_SIZE_SP = 10.5f
+        private const val MAX_PILL_WIDTH_RATIO = 0.92f
         const val ACTION_START = "com.example.game.ACTION_HUD_START"
         const val ACTION_STOP = "com.example.game.ACTION_HUD_STOP"
 
@@ -923,9 +942,6 @@ class GameHudOverlayService : Service() {
         private const val COLOR_SLATE_MUTED = 0xFF94A3B8.toInt()
         private const val COLOR_MUTED_LIGHT = 0xFFCBD5E1.toInt()
         private const val COLOR_DIVIDER = 0x4D64748B
-        private const val COLOR_COLLAPSE_BG = 0xFF24324A.toInt()
-        private const val COLOR_COLLAPSE_STROKE = 0xFF64748B.toInt()
-        private const val COLOR_COLLAPSE_TEXT = 0xFFE2E8F0.toInt()
 
         @Volatile
         var isRunning: Boolean = false

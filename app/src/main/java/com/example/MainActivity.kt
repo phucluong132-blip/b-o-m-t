@@ -20,7 +20,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,13 +33,16 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -43,7 +50,6 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.VpnKey
-import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Security
@@ -56,9 +62,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
@@ -67,8 +70,10 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -80,9 +85,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -622,115 +629,72 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                 modifier = Modifier.fillMaxSize(),
                 containerColor = MaterialTheme.colorScheme.background,
                 contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
-                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-                bottomBar = {
-                    if (!isWideScreen) {
-                        NavigationBar(
-                            containerColor = veloColors.glassSurfaceElevated,
-                            tonalElevation = 0.dp
-                        ) {
-                            navItems.forEach { item ->
-                                val selected = currentRoute == item.route ||
-                                    (item.route == ROUTE_SERVERS && currentRoute == ROUTE_APPS)
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { navigateTo(item.route) },
-                                    icon = {
-                                        if (item.route == ROUTE_ABOUT && hasPendingUpdate) {
-                                            BadgedBox(badge = { Badge() }) {
-                                                Icon(
-                                                    imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                                    contentDescription = item.label
-                                                )
-                                            }
-                                        } else {
-                                            Icon(
-                                                imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                                contentDescription = item.label
-                                            )
-                                        }
-                                    },
-                                    label = {
-                                        Text(
-                                            text = item.label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    modifier = Modifier.testTag(item.testTag),
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                )
-                            }
-                        }
-                    }
+                snackbarHost = {
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = if (!isWideScreen) Modifier.padding(bottom = 86.dp) else Modifier
+                    )
                 }
             ) { innerPadding ->
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
                         .consumeWindowInsets(innerPadding)
                 ) {
-                    if (isWideScreen) {
-                        NavigationRail(
-                            containerColor = veloColors.glassSurfaceElevated
-                        ) {
-                            navItems.forEach { item ->
-                                val selected = currentRoute == item.route ||
-                                    (item.route == ROUTE_SERVERS && currentRoute == ROUTE_APPS)
-                                NavigationRailItem(
-                                    selected = selected,
-                                    onClick = { navigateTo(item.route) },
-                                    icon = {
-                                        if (item.route == ROUTE_ABOUT && hasPendingUpdate) {
-                                            BadgedBox(badge = { Badge() }) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        if (isWideScreen) {
+                            NavigationRail(
+                                containerColor = veloColors.glassSurfaceElevated
+                            ) {
+                                navItems.forEach { item ->
+                                    val selected = currentRoute == item.route ||
+                                        (item.route == ROUTE_SERVERS && currentRoute == ROUTE_APPS)
+                                    NavigationRailItem(
+                                        selected = selected,
+                                        onClick = { navigateTo(item.route) },
+                                        icon = {
+                                            if (item.route == ROUTE_ABOUT && hasPendingUpdate) {
+                                                BadgedBox(badge = { Badge() }) {
+                                                    Icon(
+                                                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                                        contentDescription = item.label
+                                                    )
+                                                }
+                                            } else {
                                                 Icon(
                                                     imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
                                                     contentDescription = item.label
                                                 )
                                             }
-                                        } else {
-                                            Icon(
-                                                imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                                contentDescription = item.label
+                                        },
+                                        label = {
+                                            Text(
+                                                text = item.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
                                             )
-                                        }
-                                    },
-                                    label = {
-                                        Text(
-                                            text = item.label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
+                                        },
+                                        modifier = Modifier.testTag(item.testTag),
+                                        colors = NavigationRailItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                    },
-                                    modifier = Modifier.testTag(item.testTag),
-                                    colors = NavigationRailItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                )
+                                }
                             }
                         }
-                    }
 
-                    NavHost(
-                        navController = navController,
-                        startDestination = ROUTE_SHIELD,
-                        modifier = Modifier.weight(1f)
-                    ) {
+                        NavHost(
+                            navController = navController,
+                            startDestination = ROUTE_SHIELD,
+                            modifier = Modifier.weight(1f)
+                        ) {
                         composable(ROUTE_SHIELD) {
                             val publicIpInfo by viewModel.publicIpInfo.collectAsStateWithLifecycle()
                             val isFetchingIp by viewModel.isFetchingIp.collectAsStateWithLifecycle()
@@ -940,7 +904,8 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                         onShowMessage = { msg ->
                                             scope.launch { snackbarHostState.showSnackbar(msg) }
                                         },
-                                        onDeleteServer = viewModel::deleteCustomServer
+                                        onDeleteServer = viewModel::deleteCustomServer,
+                                        hasFloatingBottomBar = !isWideScreen
                                     )
                                 },
                                 appsContent = {
@@ -1065,6 +1030,21 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                             )
                         }
                     }
+                    }
+
+                    if (!isWideScreen) {
+                        VeloFloatingBottomBar(
+                            items = navItems,
+                            currentRoute = currentRoute,
+                            hasPendingUpdate = hasPendingUpdate,
+                            onSelectRoute = navigateTo,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .widthIn(max = 520.dp)
+                                .padding(horizontal = 15.dp)
+                                .padding(bottom = 14.dp)
+                        )
+                    }
                 }
             }
         }
@@ -1128,6 +1108,111 @@ fun AegisRootApp(viewModel: AegisViewModel) {
 }
 
 @Composable
+private fun VeloFloatingBottomBar(
+    items: List<NavDestinationItem>,
+    currentRoute: String,
+    hasPendingUpdate: Boolean,
+    onSelectRoute: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val veloColors = VeloTheme.colors
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(28.dp),
+        color = veloColors.floatingBarSurface,
+        border = BorderStroke(1.dp, veloColors.floatingBarBorder),
+        shadowElevation = 10.dp,
+        tonalElevation = 0.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items.forEach { item ->
+                val selected = currentRoute == item.route ||
+                    (item.route == ROUTE_SERVERS && currentRoute == ROUTE_APPS)
+                val showUpdateBadge = item.route == ROUTE_ABOUT && hasPendingUpdate
+
+                if (selected) {
+                    Row(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(veloColors.emeraldDim)
+                            .clickable { onSelectRoute(item.route) }
+                            .padding(horizontal = 11.dp, vertical = 10.dp)
+                            .testTag(item.testTag),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        if (showUpdateBadge) {
+                            BadgedBox(badge = { Badge() }) {
+                                Icon(
+                                    imageVector = item.selectedIcon,
+                                    contentDescription = item.label,
+                                    tint = veloColors.emerald,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = item.selectedIcon,
+                                contentDescription = item.label,
+                                tint = veloColors.emerald,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = item.label,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = veloColors.emerald,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .clickable { onSelectRoute(item.route) }
+                            .testTag(item.testTag),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val mutedTint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f)
+                        if (showUpdateBadge) {
+                            BadgedBox(badge = { Badge() }) {
+                                Icon(
+                                    imageVector = item.unselectedIcon,
+                                    contentDescription = item.label,
+                                    tint = mutedTint,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = item.unselectedIcon,
+                                contentDescription = item.label,
+                                tint = mutedTint,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun PermissionDisclosureDialog(
     onDismiss: () -> Unit,
     onAgree: () -> Unit
@@ -1160,7 +1245,7 @@ private fun PermissionDisclosureDialog(
                     Icon(
                         imageVector = Icons.Filled.VpnKey,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
                             .padding(top = 2.dp)
                             .size(18.dp)
@@ -1183,7 +1268,7 @@ private fun PermissionDisclosureDialog(
                     Icon(
                         imageVector = Icons.Filled.NotificationsActive,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
                             .padding(top = 2.dp)
                             .size(18.dp)

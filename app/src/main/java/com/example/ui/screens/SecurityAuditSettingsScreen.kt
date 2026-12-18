@@ -44,6 +44,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -98,9 +99,14 @@ fun SecurityAuditSettingsScreen(
 
     VeloAmbientBackdrop(
         accentColor = veloColors.emerald,
-        intensity = 0.5f,
+        intensity = 0f,
         modifier = modifier
     ) {
+        val emeraldChipColors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = veloColors.emeraldDim,
+            selectedLabelColor = veloColors.emerald,
+            selectedLeadingIconColor = veloColors.emerald
+        )
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.TopCenter
@@ -109,7 +115,7 @@ fun SecurityAuditSettingsScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 680.dp),
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 // Section 1: DNS / IP Leak & Wi-Fi Security Audit
@@ -132,8 +138,8 @@ fun SecurityAuditSettingsScreen(
                                     Icon(
                                         imageVector = Icons.Filled.NetworkCheck,
                                         contentDescription = null,
-                                        tint = veloColors.cyan,
-                                        modifier = Modifier.size(28.dp)
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(26.dp)
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Text(
@@ -203,12 +209,12 @@ fun SecurityAuditSettingsScreen(
                     )
                 }
 
-                // Theme Mode Switcher Card (System / Dark / Light)
+                // Appearance & Language (Grouped)
                 item {
                     VeloGlassCard {
                         Column(
                             modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
@@ -218,7 +224,7 @@ fun SecurityAuditSettingsScreen(
                                         AppThemeMode.SYSTEM -> Icons.Filled.Tonality
                                     },
                                     contentDescription = strings.themeModeTitle,
-                                    tint = veloColors.violet
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column {
@@ -230,7 +236,9 @@ fun SecurityAuditSettingsScreen(
                                     Text(
                                         text = strings.themeModeSubtitle,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -247,6 +255,7 @@ fun SecurityAuditSettingsScreen(
                                     FilterChip(
                                         selected = preferences.themeMode == mode,
                                         onClick = { onSelectThemeMode(mode) },
+                                        colors = emeraldChipColors,
                                         label = {
                                             Text(
                                                 text = label,
@@ -259,6 +268,45 @@ fun SecurityAuditSettingsScreen(
                                             .weight(1f)
                                             .heightIn(min = 48.dp)
                                             .testTag("theme_chip_${mode.name}")
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider(color = veloColors.subtleDivider)
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Language,
+                                    contentDescription = strings.languageSettingTitle,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = strings.languageSettingTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                AppLanguage.entries.forEach { lang ->
+                                    FilterChip(
+                                        selected = preferences.language == lang,
+                                        onClick = { onSelectLanguage(lang) },
+                                        colors = emeraldChipColors,
+                                        label = {
+                                            Text(
+                                                text = lang.label,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("lang_chip_${lang.code}")
                                     )
                                 }
                             }
@@ -277,7 +325,7 @@ fun SecurityAuditSettingsScreen(
                                 Icon(
                                     imageVector = Icons.Filled.Wifi,
                                     contentDescription = strings.publicWifiModeTitle,
-                                    tint = veloColors.amber
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column {
@@ -289,7 +337,9 @@ fun SecurityAuditSettingsScreen(
                                     Text(
                                         text = strings.publicWifiModeSubtitle,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -306,6 +356,7 @@ fun SecurityAuditSettingsScreen(
                                     FilterChip(
                                         selected = preferences.publicWifiMode == mode,
                                         onClick = { onSelectPublicWifiMode(mode) },
+                                        colors = emeraldChipColors,
                                         label = {
                                             Text(
                                                 text = label,
@@ -325,52 +376,6 @@ fun SecurityAuditSettingsScreen(
                     }
                 }
 
-                // Language Switcher Card (VI / EN)
-                item {
-                    VeloGlassCard {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Language,
-                                    contentDescription = strings.languageSettingTitle,
-                                    tint = veloColors.cyan
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = strings.languageSettingTitle,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                AppLanguage.entries.forEach { lang ->
-                                    FilterChip(
-                                        selected = preferences.language == lang,
-                                        onClick = { onSelectLanguage(lang) },
-                                        label = {
-                                            Text(
-                                                text = lang.label,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .testTag("lang_chip_${lang.code}")
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
                 // Encrypted DNS Provider Selection
                 item {
                     VeloGlassCard {
@@ -382,7 +387,7 @@ fun SecurityAuditSettingsScreen(
                                 Icon(
                                     imageVector = Icons.Outlined.Dns,
                                     contentDescription = strings.dnsProviderTitle,
-                                    tint = veloColors.emerald
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
@@ -391,51 +396,57 @@ fun SecurityAuditSettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
-                            DnsProvider.entries.forEach { provider ->
-                                val selected = preferences.dnsProvider == provider
-                                val providerLabel = if (provider == DnsProvider.DEFAULT) {
-                                    strings.dnsDefaultLabel
-                                } else {
-                                    provider.label
-                                }
-                                val providerSubtitle = if (provider == DnsProvider.DEFAULT) {
-                                    strings.dnsDefaultDesc
-                                } else {
-                                    provider.dohUrl
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(
-                                            if (selected) veloColors.emeraldDim
-                                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                                        )
-                                        .clickable { onSelectDnsProvider(provider) }
-                                        .padding(horizontal = 14.dp, vertical = 12.dp)
-                                        .testTag("dns_provider_${provider.name}"),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = providerLabel,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = if (selected) veloColors.emerald else MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = providerSubtitle,
-                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                                DnsProvider.entries.forEachIndexed { index, provider ->
+                                    if (index > 0) {
+                                        HorizontalDivider(color = veloColors.subtleDivider)
                                     }
-                                    if (selected) {
-                                        Icon(
-                                            imageVector = Icons.Filled.CheckCircle,
-                                            contentDescription = null,
-                                            tint = veloColors.emerald
-                                        )
+                                    val selected = preferences.dnsProvider == provider
+                                    val providerLabel = if (provider == DnsProvider.DEFAULT) {
+                                        strings.dnsDefaultLabel
+                                    } else {
+                                        provider.label
+                                    }
+                                    val providerSubtitle = if (provider == DnsProvider.DEFAULT) {
+                                        strings.dnsDefaultDesc
+                                    } else {
+                                        provider.ipAddress
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(
+                                                if (selected) veloColors.emeraldDim
+                                                else androidx.compose.ui.graphics.Color.Transparent
+                                            )
+                                            .clickable { onSelectDnsProvider(provider) }
+                                            .padding(horizontal = 10.dp, vertical = 10.dp)
+                                            .testTag("dns_provider_${provider.name}"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = providerLabel,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = if (selected) veloColors.emerald else MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = providerSubtitle,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (selected) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CheckCircle,
+                                                contentDescription = null,
+                                                tint = veloColors.emerald
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -448,7 +459,7 @@ fun SecurityAuditSettingsScreen(
                     VeloGlassCard {
                         Column(
                             modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Row(
                                 modifier = Modifier
@@ -460,7 +471,7 @@ fun SecurityAuditSettingsScreen(
                                 Icon(
                                     imageVector = Icons.Filled.NotificationsActive,
                                     contentDescription = strings.killSwitchTitle,
-                                    tint = veloColors.amber
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
@@ -472,16 +483,23 @@ fun SecurityAuditSettingsScreen(
                                     Text(
                                         text = strings.killSwitchDesc,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 Switch(
                                     checked = preferences.killSwitchAlertEnabled,
                                     onCheckedChange = onToggleKillSwitchAlert,
                                     modifier = Modifier.testTag("toggle_kill_switch"),
-                                    colors = SwitchDefaults.colors(checkedTrackColor = veloColors.amber)
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                        checkedTrackColor = veloColors.emerald
+                                    )
                                 )
                             }
+
+                            HorizontalDivider(color = veloColors.subtleDivider)
 
                             Row(
                                 modifier = Modifier
@@ -493,7 +511,7 @@ fun SecurityAuditSettingsScreen(
                                 Icon(
                                     imageVector = Icons.Filled.PublicOff,
                                     contentDescription = strings.ipv6ShieldTitle,
-                                    tint = veloColors.cyan
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
@@ -505,14 +523,19 @@ fun SecurityAuditSettingsScreen(
                                     Text(
                                         text = strings.ipv6ShieldDesc,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 Switch(
                                     checked = preferences.ipv6LeakProtection,
                                     onCheckedChange = onToggleIpv6Protection,
                                     modifier = Modifier.testTag("toggle_ipv6_protection"),
-                                    colors = SwitchDefaults.colors(checkedTrackColor = veloColors.cyan)
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                        checkedTrackColor = veloColors.emerald
+                                    )
                                 )
                             }
                         }
@@ -539,8 +562,6 @@ fun SecurityAuditSettingsScreen(
                         modifier = Modifier.padding(horizontal = 4.dp)
                     )
                 }
-
-                item { Spacer(modifier = Modifier.height(12.dp)) }
             }
         }
     }
@@ -557,10 +578,9 @@ private fun BatteryOptimizationCard(
 ) {
     val strings = LocalAppStrings.current
     val veloColors = VeloTheme.colors
-    val accent = if (isIgnoringBatteryOptimizations) veloColors.emerald else veloColors.amber
+    val statusAccent = if (isIgnoringBatteryOptimizations) veloColors.emerald else veloColors.amber
 
     VeloGlassCard(
-        borderColor = accent.copy(alpha = 0.55f),
         modifier = Modifier.testTag("battery_optimization_card")
     ) {
         Column(
@@ -579,7 +599,7 @@ private fun BatteryOptimizationCard(
                     Icon(
                         imageVector = Icons.Filled.BatteryChargingFull,
                         contentDescription = strings.batteryOptTitle,
-                        tint = accent
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
@@ -591,12 +611,12 @@ private fun BatteryOptimizationCard(
                 Spacer(modifier = Modifier.width(8.dp))
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = accent.copy(alpha = 0.14f)
+                    color = statusAccent.copy(alpha = 0.14f)
                 ) {
                     Text(
                         text = if (isIgnoringBatteryOptimizations) strings.batteryOptGrantedBadge else strings.batteryOptNeedsBadge,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = accent,
+                        color = statusAccent,
                         maxLines = 1,
                         softWrap = false,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -607,22 +627,25 @@ private fun BatteryOptimizationCard(
             Text(
                 text = strings.batteryOptDesc,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
+
+            HorizontalDivider(color = veloColors.subtleDivider)
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                    .heightIn(min = 48.dp)
                     .clickable { onToggleAutoReconnect(!autoReconnectEnabled) }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = Icons.Filled.Autorenew,
                     contentDescription = strings.autoReconnectTitle,
-                    tint = veloColors.emerald
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -634,7 +657,9 @@ private fun BatteryOptimizationCard(
                     Text(
                         text = strings.autoReconnectDesc,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
@@ -642,7 +667,10 @@ private fun BatteryOptimizationCard(
                     checked = autoReconnectEnabled,
                     onCheckedChange = onToggleAutoReconnect,
                     modifier = Modifier.testTag("toggle_auto_reconnect"),
-                    colors = SwitchDefaults.colors(checkedTrackColor = veloColors.emerald)
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                        checkedTrackColor = veloColors.emerald
+                    )
                 )
             }
 
@@ -650,6 +678,10 @@ private fun BatteryOptimizationCard(
                 OutlinedButton(
                     onClick = onRequestIgnoreBatteryOptimization,
                     border = BorderStroke(1.dp, veloColors.glassBorder),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
@@ -672,7 +704,7 @@ private fun BatteryOptimizationCard(
                 Button(
                     onClick = onRequestIgnoreBatteryOptimization,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = veloColors.amber,
+                        containerColor = veloColors.emerald,
                         contentColor = MaterialTheme.colorScheme.onPrimary
                     ),
                     modifier = Modifier
@@ -696,7 +728,11 @@ private fun BatteryOptimizationCard(
 
             OutlinedButton(
                 onClick = onOpenAlwaysOnVpnSettings,
-                border = BorderStroke(1.dp, veloColors.cyan.copy(alpha = 0.55f)),
+                border = BorderStroke(1.dp, veloColors.glassBorder),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
@@ -705,13 +741,11 @@ private fun BatteryOptimizationCard(
                 Icon(
                     imageVector = Icons.Filled.VpnKey,
                     contentDescription = strings.alwaysOnVpnButton,
-                    tint = veloColors.cyan,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = strings.alwaysOnVpnButton,
-                    color = veloColors.cyan,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -720,6 +754,10 @@ private fun BatteryOptimizationCard(
             OutlinedButton(
                 onClick = onOpenAutoStartSettings,
                 border = BorderStroke(1.dp, veloColors.glassBorder),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
@@ -728,7 +766,6 @@ private fun BatteryOptimizationCard(
                 Icon(
                     imageVector = Icons.Filled.Tune,
                     contentDescription = strings.autostartSettingsButton,
-                    tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -743,14 +780,14 @@ private fun BatteryOptimizationCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
-                    .background(veloColors.cyanDim)
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
                     .padding(10.dp),
                 verticalAlignment = Alignment.Top
             ) {
                 Icon(
                     imageVector = Icons.Filled.Lock,
                     contentDescription = null,
-                    tint = veloColors.cyan,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .padding(top = 2.dp)
                         .size(16.dp)
@@ -838,7 +875,7 @@ private fun AuditCheckCard(item: AuditCheckItem) {
     val (color, icon, badge) = when (item.severity) {
         AuditSeverity.SECURE -> Triple(veloColors.emerald, Icons.Filled.CheckCircle, strings.secureStatus)
         AuditSeverity.WARNING -> Triple(veloColors.amber, Icons.Filled.WarningAmber, strings.warningStatus)
-        AuditSeverity.INFO -> Triple(veloColors.cyan, Icons.Filled.Info, strings.infoStatus)
+        AuditSeverity.INFO -> Triple(MaterialTheme.colorScheme.primary, Icons.Filled.Info, strings.infoStatus)
     }
 
     Row(

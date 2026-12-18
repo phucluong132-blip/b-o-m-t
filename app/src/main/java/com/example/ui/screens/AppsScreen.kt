@@ -36,6 +36,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -93,10 +95,15 @@ fun AppsScreen(
     var selectedInsight by remember { mutableStateOf<AppTrackerInsight?>(null) }
 
     VeloAmbientBackdrop(
-        accentColor = veloColors.cyan,
-        intensity = 0.55f,
+        accentColor = veloColors.emerald,
+        intensity = 0f,
         modifier = modifier
     ) {
+        val emeraldChipColors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = veloColors.emeraldDim,
+            selectedLabelColor = veloColors.emerald,
+            selectedLeadingIconColor = veloColors.emerald
+        )
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.TopCenter
@@ -106,21 +113,22 @@ fun AppsScreen(
                     .fillMaxSize()
                     .widthIn(max = 680.dp)
                     .imePadding(),
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 item {
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = strings.splitTunnelTitle,
                             style = MaterialTheme.typography.headlineMedium,
                             color = MaterialTheme.colorScheme.onBackground
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = strings.splitTunnelSubtitle,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -128,9 +136,7 @@ fun AppsScreen(
                 // Top Tracking Apps Insights strip
                 if (topTrackingApps.isNotEmpty()) {
                     item {
-                        VeloGlassCard(
-                            borderColor = veloColors.amber.copy(alpha = 0.4f)
-                        ) {
+                        VeloGlassCard {
                             Column(
                                 modifier = Modifier.padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -139,7 +145,7 @@ fun AppsScreen(
                                     Icon(
                                         imageVector = Icons.Filled.WarningAmber,
                                         contentDescription = strings.topTrackingAppsTitle,
-                                        tint = veloColors.amber,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -152,7 +158,9 @@ fun AppsScreen(
                                         Text(
                                             text = strings.topTrackingAppsSubtitle,
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
@@ -166,7 +174,6 @@ fun AppsScreen(
                                     ) { idx, insight ->
                                         VeloGlassCard(
                                             elevated = true,
-                                            borderColor = veloColors.amber.copy(alpha = 0.35f),
                                             onClick = { selectedInsight = insight },
                                             modifier = Modifier
                                                 .width(134.dp)
@@ -221,7 +228,7 @@ fun AppsScreen(
                 if (activeBoostedGameName.isNotBlank()) {
                     item {
                         VeloGlassCard(
-                            borderColor = veloColors.cyan.copy(alpha = 0.55f)
+                            borderColor = veloColors.emerald.copy(alpha = 0.45f)
                         ) {
                             Column(
                                 modifier = Modifier
@@ -232,12 +239,15 @@ fun AppsScreen(
                                 Text(
                                     text = String.format(strings.gameAppsOverrideBannerFormat, activeBoostedGameName),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = veloColors.cyan
+                                    color = veloColors.emerald
                                 )
                                 OutlinedButton(
                                     onClick = onStopGameBooster,
-                                    border = BorderStroke(1.dp, veloColors.amber.copy(alpha = 0.7f)),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = veloColors.amber),
+                                    border = BorderStroke(1.dp, veloColors.glassBorder),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                        contentColor = veloColors.crimson
+                                    ),
                                     modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
                                     Text(strings.gameStopBoostButton)
@@ -277,6 +287,7 @@ fun AppsScreen(
                                     FilterChip(
                                         selected = splitMode == SplitTunnelMode.FIREWALL_BLOCK_SELECTED,
                                         onClick = { onModeChange(SplitTunnelMode.FIREWALL_BLOCK_SELECTED) },
+                                        colors = emeraldChipColors,
                                         label = {
                                             Text(
                                                 text = strings.firewallBlockMode,
@@ -293,6 +304,7 @@ fun AppsScreen(
                                     FilterChip(
                                         selected = splitMode == SplitTunnelMode.EXCLUDE_SELECTED,
                                         onClick = { onModeChange(SplitTunnelMode.EXCLUDE_SELECTED) },
+                                        colors = emeraldChipColors,
                                         label = {
                                             Text(
                                                 text = strings.excludeSelectedMode,
@@ -309,6 +321,7 @@ fun AppsScreen(
                                     FilterChip(
                                         selected = splitMode == SplitTunnelMode.INCLUDE_ONLY_SELECTED,
                                         onClick = { onModeChange(SplitTunnelMode.INCLUDE_ONLY_SELECTED) },
+                                        colors = emeraldChipColors,
                                         label = {
                                             Text(
                                                 text = strings.includeOnlyMode,
@@ -329,7 +342,9 @@ fun AppsScreen(
                                     SplitTunnelMode.INCLUDE_ONLY_SELECTED -> strings.includeModeDesc
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
 
                             // Quick Secure DNS Selection (Default / AdGuard / Cloudflare / Google)
@@ -361,6 +376,7 @@ fun AppsScreen(
                                     FilterChip(
                                         selected = selectedDnsProvider == provider,
                                         onClick = { onSelectDnsProvider(provider) },
+                                        colors = emeraldChipColors,
                                         label = { Text(chipLabel, maxLines = 1) },
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
@@ -374,7 +390,7 @@ fun AppsScreen(
                                 color = if (splitMode == SplitTunnelMode.FIREWALL_BLOCK_SELECTED) {
                                     veloColors.crimsonDim
                                 } else {
-                                    veloColors.cyanDim
+                                    veloColors.emeraldDim
                                 }
                             ) {
                                 Text(
@@ -383,7 +399,7 @@ fun AppsScreen(
                                     color = if (splitMode == SplitTunnelMode.FIREWALL_BLOCK_SELECTED) {
                                         veloColors.crimson
                                     } else {
-                                        veloColors.cyan
+                                        veloColors.emerald
                                     },
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
@@ -482,16 +498,19 @@ fun AppsScreen(
                         }
                     }
                 } else {
-                    items(apps, key = { it.packageName }) { appItem ->
-                        AppSplitRow(
-                            item = appItem,
-                            isFirewallMode = (splitMode == SplitTunnelMode.FIREWALL_BLOCK_SELECTED),
-                            onToggle = { checked -> onToggleApp(appItem.packageName, checked) }
-                        )
+                    itemsIndexed(apps, key = { _, item -> item.packageName }) { index, appItem ->
+                        Column {
+                            if (index > 0) {
+                                HorizontalDivider(color = veloColors.subtleDivider)
+                            }
+                            AppSplitRow(
+                                item = appItem,
+                                isFirewallMode = (splitMode == SplitTunnelMode.FIREWALL_BLOCK_SELECTED),
+                                onToggle = { checked -> onToggleApp(appItem.packageName, checked) }
+                            )
+                        }
                     }
                 }
-
-                item { Spacer(modifier = Modifier.height(12.dp)) }
             }
         }
     }
@@ -527,40 +546,41 @@ fun AppsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     insight.uniqueDomains.forEachIndexed { idx, domain ->
-                        VeloGlassCard(elevated = true) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Shield,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = domain,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    onWhitelistDomain(domain)
+                                    selectedInsight = null
+                                },
+                                modifier = Modifier.testTag("whitelist_insight_domain_$idx")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Shield,
-                                    contentDescription = null,
-                                    tint = veloColors.amber,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = domain,
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontFamily = JetBrainsMonoFontFamily
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                TextButton(
-                                    onClick = {
-                                        onWhitelistDomain(domain)
-                                        selectedInsight = null
-                                    },
-                                    modifier = Modifier.testTag("whitelist_insight_domain_$idx")
-                                ) {
-                                    Text(strings.tapToAllowHint, color = veloColors.emerald)
-                                }
+                                Text(strings.tapToAllowHint, color = veloColors.emerald)
                             }
+                        }
+                        if (idx < insight.uniqueDomains.lastIndex) {
+                            HorizontalDivider(color = veloColors.subtleDivider)
                         }
                     }
                 }
@@ -582,102 +602,98 @@ private fun AppSplitRow(
 ) {
     val strings = LocalAppStrings.current
     val veloColors = VeloTheme.colors
-    val activeAccent = if (isFirewallMode) veloColors.crimson else veloColors.cyan
-    VeloGlassCard(
-        borderColor = if (item.isSelectedForSplit) activeAccent.copy(alpha = 0.5f) else veloColors.glassBorder,
-        shape = MaterialTheme.shapes.medium,
-        onClick = { onToggle(!item.isSelectedForSplit) }
+    val activeAccent = if (isFirewallMode) veloColors.crimson else veloColors.emerald
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable { onToggle(!item.isSelectedForSplit) }
+            .padding(horizontal = 6.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            AsyncAppIcon(
-                packageName = item.packageName,
-                contentDescription = item.appName,
-                size = 40.dp,
-                cornerRadius = 10.dp
+        AsyncAppIcon(
+            packageName = item.packageName,
+            contentDescription = item.appName,
+            size = 40.dp,
+            cornerRadius = 10.dp
+        )
+
+        Spacer(modifier = Modifier.width(12.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.appName,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-
-            Spacer(modifier = Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = item.appName,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = item.packageName,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (isFirewallMode) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = if (item.isSelectedForSplit) veloColors.crimsonDim else veloColors.emeraldDim
+            Text(
+                text = item.packageName,
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (isFirewallMode) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = if (item.isSelectedForSplit) veloColors.crimsonDim else veloColors.emeraldDim
+                ) {
+                    Text(
+                        text = if (item.isSelectedForSplit) {
+                            strings.appFirewallBlockedBadge
+                        } else {
+                            strings.appFirewallAllowedBadge
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (item.isSelectedForSplit) veloColors.crimson else veloColors.emerald,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            if (item.blockedTrackerCount > 0) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = veloColors.amberDim
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Icon(
+                            imageVector = Icons.Filled.WarningAmber,
+                            contentDescription = null,
+                            tint = veloColors.amber,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = if (item.isSelectedForSplit) {
-                                strings.appFirewallBlockedBadge
-                            } else {
-                                strings.appFirewallAllowedBadge
-                            },
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (item.isSelectedForSplit) veloColors.crimson else veloColors.emerald,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            text = String.format(
+                                strings.appTrackersBlockedFormat,
+                                item.blockedTrackerCount
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = veloColors.amber,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                if (item.blockedTrackerCount > 0) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = veloColors.amberDim
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.WarningAmber,
-                                contentDescription = null,
-                                tint = veloColors.amber,
-                                modifier = Modifier.size(12.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = String.format(
-                                    strings.appTrackersBlockedFormat,
-                                    item.blockedTrackerCount
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = veloColors.amber,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
             }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            Switch(
-                checked = item.isSelectedForSplit,
-                onCheckedChange = onToggle,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = MaterialTheme.colorScheme.onSecondary,
-                    checkedTrackColor = activeAccent
-                )
-            )
         }
+
+        Spacer(modifier = Modifier.width(8.dp))
+
+        Switch(
+            checked = item.isSelectedForSplit,
+            onCheckedChange = onToggle,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                checkedTrackColor = activeAccent
+            )
+        )
     }
 }

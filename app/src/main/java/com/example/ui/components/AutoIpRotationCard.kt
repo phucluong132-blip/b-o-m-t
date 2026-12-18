@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -76,19 +77,29 @@ fun AutoIpRotationCard(
     val isRotating = vpnState.isRotatingIp
     val hasPool = wireGuardPoolCount > 0
 
-    val spinTransition = rememberInfiniteTransition(label = "autoRotateIcon")
-    val iconAngle by spinTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isRotating) 900 else 3600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "iconAngle"
-    )
+    val shouldAnimateSpin = (autoRotateEnabled && isConnected && hasPool) || isRotating
+    val iconAngle = if (shouldAnimateSpin) {
+        val spinTransition = rememberInfiniteTransition(label = "autoRotateIcon")
+        val animatedAngle by spinTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = if (isRotating) 900 else 3600, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "iconAngle"
+        )
+        animatedAngle
+    } else {
+        0f
+    }
 
     VeloGlassCard(
-        borderColor = if (autoRotateEnabled && hasPool) veloColors.cyan.copy(alpha = 0.55f) else veloColors.glassBorder,
+        borderColor = if (autoRotateEnabled && hasPool) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+        } else {
+            veloColors.glassBorder
+        },
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
@@ -99,25 +110,18 @@ fun AutoIpRotationCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
+                Icon(
+                    imageVector = Icons.Filled.Autorenew,
+                    contentDescription = strings.autoRotateTitle,
+                    tint = if (shouldAnimateSpin) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            if (autoRotateEnabled && hasPool) veloColors.cyanDim
-                            else MaterialTheme.colorScheme.surfaceVariant
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Autorenew,
-                        contentDescription = strings.autoRotateTitle,
-                        tint = if (autoRotateEnabled && hasPool) veloColors.cyan else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .size(22.dp)
-                            .rotate(if ((autoRotateEnabled && isConnected && hasPool) || isRotating) iconAngle else 0f)
-                    )
-                }
+                        .size(22.dp)
+                        .rotate(iconAngle)
+                )
 
                 Spacer(modifier = Modifier.width(12.dp))
 
@@ -125,7 +129,9 @@ fun AutoIpRotationCard(
                     Text(
                         text = strings.autoRotateTitle,
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = if (hasPool) {
@@ -134,7 +140,9 @@ fun AutoIpRotationCard(
                             strings.autoRotateEmptyHint
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (hasPool) MaterialTheme.colorScheme.onSurfaceVariant else veloColors.amber
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -145,26 +153,18 @@ fun AutoIpRotationCard(
                     onCheckedChange = onToggleAutoRotate,
                     enabled = hasPool,
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = MaterialTheme.colorScheme.onSecondary,
-                        checkedTrackColor = veloColors.cyan
+                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                        checkedTrackColor = MaterialTheme.colorScheme.primary
                     ),
                     modifier = Modifier.testTag("auto_rotate_switch")
                 )
             }
 
             AnimatedVisibility(visible = hasPool && (autoRotateEnabled || isRotating)) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-                    border = BorderStroke(
-                        1.dp,
-                        if (isRotating) veloColors.cyan.copy(alpha = 0.5f) else veloColors.emerald.copy(alpha = 0.35f)
-                    )
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    HorizontalDivider(color = veloColors.subtleDivider)
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -176,13 +176,13 @@ fun AutoIpRotationCard(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(16.dp),
                                     strokeWidth = 2.dp,
-                                    color = veloColors.cyan
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             } else {
                                 Icon(
                                     imageVector = Icons.Filled.Timer,
                                     contentDescription = null,
-                                    tint = if (isConnected) veloColors.emerald else veloColors.amber,
+                                    tint = if (isConnected) MaterialTheme.colorScheme.primary else veloColors.amber,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -196,7 +196,7 @@ fun AutoIpRotationCard(
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 2,
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 if (nextServer != null && !isRotating) {
@@ -223,7 +223,7 @@ fun AutoIpRotationCard(
                                         fontFamily = JetBrainsMonoFontFamily,
                                         fontWeight = FontWeight.Bold
                                     ),
-                                    color = veloColors.emerald,
+                                    color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier
                                         .padding(horizontal = 10.dp, vertical = 4.dp)
                                         .testTag("rotation_countdown_text")
@@ -233,6 +233,8 @@ fun AutoIpRotationCard(
                     }
                 }
             }
+
+            HorizontalDivider(color = veloColors.subtleDivider)
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -248,10 +250,14 @@ fun AutoIpRotationCard(
                         val selected = intervalMinutes == minutes
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = if (selected) veloColors.cyanDim else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                            color = if (selected) {
+                                veloColors.emeraldDim
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                            },
                             border = BorderStroke(
                                 width = 1.dp,
-                                color = if (selected) veloColors.cyan else veloColors.glassBorder
+                                color = if (selected) MaterialTheme.colorScheme.primary else veloColors.glassBorder
                             ),
                             modifier = Modifier
                                 .weight(1f)
@@ -273,7 +279,11 @@ fun AutoIpRotationCard(
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                                     ),
-                                    color = if (selected) veloColors.cyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                     maxLines = 1,
                                     softWrap = false,
                                     textAlign = TextAlign.Center
@@ -288,7 +298,9 @@ fun AutoIpRotationCard(
                 Text(
                     text = strings.autoRotateNeedMoreHint,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -297,8 +309,8 @@ fun AutoIpRotationCard(
                 enabled = hasPool && !isRotating,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.secondary,
-                    contentColor = MaterialTheme.colorScheme.onSecondary
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -310,7 +322,7 @@ fun AutoIpRotationCard(
                     CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),
                         strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onSecondary
+                        color = MaterialTheme.colorScheme.onPrimary
                     )
                 } else {
                     Icon(
@@ -323,7 +335,7 @@ fun AutoIpRotationCard(
                 Text(
                     text = if (isRotating) strings.rotateIpNowInProgressButton else strings.rotateIpNowButton,
                     style = MaterialTheme.typography.labelLarge,
-                    maxLines = 2,
+                    maxLines = 1,
                     textAlign = TextAlign.Center,
                     overflow = TextOverflow.Ellipsis
                 )
