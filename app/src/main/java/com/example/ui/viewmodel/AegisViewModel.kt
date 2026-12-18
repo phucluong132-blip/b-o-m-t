@@ -994,7 +994,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         _pendingLaunchGamePackage.value = null
     }
 
-    fun resolveGameItemForPackage(packageName: String): InstalledAppItem? {
+    suspend fun resolveGameItemForPackage(packageName: String): InstalledAppItem? {
         val clean = packageName.trim()
         if (clean.isEmpty()) return null
         _allApps.value.firstOrNull { it.packageName == clean }?.let { return it }
@@ -1011,14 +1011,15 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         return InstalledAppItem(
             packageName = clean,
             appName = appLabel,
-            isSystemApp = false,
+            icon = null,
+            isSelectedForSplit = clean in repository.getSplitTunnelPackages(),
             isGame = true
         )
     }
 
     fun handleGameShortcutLaunch(packageName: String, activity: Activity?) {
-        val item = resolveGameItemForPackage(packageName) ?: return
         viewModelScope.launch {
+            val item = resolveGameItemForPackage(packageName) ?: return@launch
             runCatching { repository.setSelectedGameApp(item.packageName, item.appName) }
             activateGameNetworkBoost(item, activity = activity, launchAfter = true)
         }
