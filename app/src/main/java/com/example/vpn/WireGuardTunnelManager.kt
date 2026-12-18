@@ -1,6 +1,8 @@
 package com.example.vpn
 
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 import com.example.data.local.VpnServerProfile
 import com.example.data.preferences.SplitTunnelMode
@@ -86,10 +88,11 @@ class WireGuardTunnelManager(
                     delay(450L)
                 }
 
+                val installedSplitPackages = filterInstalledPackages(splitPackages)
                 val preparedRaw = buildRoutedConfigText(
                     rawConfig = profile.rawConfig,
                     splitMode = splitMode,
-                    splitPackages = splitPackages,
+                    splitPackages = installedSplitPackages,
                     appPackageName = context.packageName,
                     adBlockDnsServers = adBlockDnsServers
                 )
@@ -185,6 +188,31 @@ class WireGuardTunnelManager(
                 delay(2000L)
             }
         }
+    }
+
+    private fun filterInstalledPackages(packages: List<String>): List<String> {
+        if (packages.isEmpty()) return emptyList()
+        val pm = context.packageManager
+        return packages.asSequence()
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it != context.packageName }
+            .distinct()
+            .filter { pkg ->
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0L))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        pm.getPackageInfo(pkg, 0)
+                    }
+                    true
+                } catch (_: PackageManager.NameNotFoundException) {
+                    false
+                } catch (_: Throwable) {
+                    false
+                }
+            }
+            .toList()
     }
 
     private fun sanitizeTunnelName(name: String): String {

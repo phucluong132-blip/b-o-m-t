@@ -13,6 +13,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -104,6 +105,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.local.VpnProtocol
+import com.example.game.GameBoosterShortcutHelper
 import com.example.ui.components.QuickStartOnboardingDialog
 import com.example.ui.components.RollbackVersionDialog
 import com.example.ui.screens.AboutScreen
@@ -123,6 +125,8 @@ import com.example.ui.viewmodel.AegisViewModel
 import com.example.update.ApkInstallLaunchResult
 import com.example.update.AppUpdateStatus
 import com.example.vpn.VpnConnectionState
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -143,9 +147,11 @@ private data class NavDestinationItem(
 
 class MainActivity : ComponentActivity() {
     private val viewModel: AegisViewModel by viewModels()
+    private val pendingShortcutGamePackage = MutableStateFlow<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        captureShortcutIntent(intent)
         enableEdgeToEdge()
         setContent {
             val prefs by viewModel.preferences.collectAsStateWithLifecycle()
@@ -172,14 +178,39 @@ class MainActivity : ComponentActivity() {
                 onDispose {}
             }
             AegisGuardTheme(themeMode = prefs.themeMode) {
-                AegisRootApp(viewModel = viewModel)
+                AegisRootApp(
+                    viewModel = viewModel,
+                    pendingShortcutPackageFlow = pendingShortcutGamePackage,
+                    onConsumeShortcutPackage = { pendingShortcutGamePackage.value = null }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureShortcutIntent(intent)
+    }
+
+    private fun captureShortcutIntent(intent: Intent?) {
+        if (intent?.action == GameBoosterShortcutHelper.ACTION_LAUNCH_GAME_SHORTCUT) {
+            val pkg = intent.getStringExtra(GameBoosterShortcutHelper.EXTRA_SHORTCUT_GAME_PACKAGE)
+                ?.trim()
+                .orEmpty()
+            if (pkg.isNotEmpty()) {
+                pendingShortcutGamePackage.value = pkg
             }
         }
     }
 }
 
 @Composable
-fun AegisRootApp(viewModel: AegisViewModel) {
+fun AegisRootApp(
+    viewModel: AegisViewModel,
+    pendingShortcutPackageFlow: StateFlow<String?> = MutableStateFlow(null),
+    onConsumeShortcutPackage: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -198,6 +229,7 @@ fun AegisRootApp(viewModel: AegisViewModel) {
     val pendingIkev2ConsentIntent by viewModel.pendingIkev2ConsentIntent.collectAsStateWithLifecycle()
     val pendingOpenVpnAuthProfile by viewModel.pendingOpenVpnAuthProfile.collectAsStateWithLifecycle()
     val pendingLaunchGamePackage by viewModel.pendingLaunchGamePackage.collectAsStateWithLifecycle()
+    val pendingShortcutPackage by pendingShortcutPackageFlow.collectAsStateWithLifecycle()
     var pendingGameBoostItem by remember { mutableStateOf<com.example.data.repository.InstalledAppItem?>(null) }
     var pendingNetworkFirewallToggle by remember { mutableStateOf(false) }
     var pendingExportRulePackJson by remember { mutableStateOf<String?>(null) }
@@ -206,6 +238,21 @@ fun AegisRootApp(viewModel: AegisViewModel) {
     }
     val selectedServer = remember(servers) {
         servers.firstOrNull { it.isSelected } ?: servers.firstOrNull()
+    }
+
+    val keepScreenOnActive = (vpnState.isGameBoosterActive || vpnState.isGameNetworkFirewallActive) &&
+        vpnState.boostedGamePackage.isNotBlank() &&
+        preferences.perGameProfiles[vpnState.boostedGamePackage]?.keepScreenOn == true
+    DisposableEffect(keepScreenOnActive) {
+        val hostWindow = context.findHostActivity()?.window
+        if (keepScreenOnActive) {
+            hostWindow?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            hostWindow?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            hostWindow?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -555,6 +602,23 @@ fun AegisRootApp(viewModel: AegisViewModel) {
         requestBoostAndPlayGameWithActivity(game, context.findHostActivity())
     }
 
+    LaunchedEffect(pendingShortcutPackage) {
+        val shortcutPkg = pendingShortcutPackage ?: return@LaunchedEffect
+        onConsumeShortcutPackage()
+        val item = viewModel.resolveGameItemForPackage(shortcutPkg) ?: return@LaunchedEffect
+        val needsVpnPrepare = runCatching { VpnService.prepare(context) }.getOrNull() != null
+        val needsNotifPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        if (!preferences.hasAcceptedDisclosure || needsVpnPrepare || needsNotifPermission) {
+            requestBoostAndPlayGameWithActivity(item, context.findHostActivity())
+        } else {
+            viewModel.handleGameShortcutLaunch(shortcutPkg, context.findHostActivity())
+        }
+    }
+
     val requestToggleGameNetworkFirewall: (Boolean) -> Unit = { enable ->
         if (!enable) {
             viewModel.setGameNetworkFirewallEnabled(false, selectedGameApp)
@@ -739,6 +803,8 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
                                 onToggleVpn = requestToggleVpn,
                                 onQuickPause5m = viewModel::quickPause5Minutes,
+                                onSelectSnoozeDuration = viewModel::setSnoozeDurationMinutes,
+                                onQuickPauseMinutes = viewModel::quickPauseSelectedDuration,
                                 onResumeQuickPause = viewModel::resumeQuickPause,
                                 onDismissPublicWifiWarning = viewModel::dismissPublicWifiWarning,
                                 onRefreshIp = { viewModel.refreshPublicIp() },
@@ -809,6 +875,8 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                             val livePingMs by viewModel.livePingMs.collectAsStateWithLifecycle()
                             val isMeasuringGamingLatency by viewModel.isMeasuringGamingLatency.collectAsStateWithLifecycle()
                             val isActivatingGameBooster by viewModel.isActivatingGameBooster.collectAsStateWithLifecycle()
+                            val preGameCheckResult by viewModel.preGameCheckResult.collectAsStateWithLifecycle()
+                            val isRunningPreGameCheck by viewModel.isRunningPreGameCheck.collectAsStateWithLifecycle()
 
                             GameBoosterScreen(
                                 preferences = preferences,
@@ -822,6 +890,17 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                                 livePingMs = livePingMs,
                                 isMeasuringLatency = isMeasuringGamingLatency,
                                 isActivatingBooster = isActivatingGameBooster,
+                                preGameCheckResult = preGameCheckResult,
+                                isRunningPreGameCheck = isRunningPreGameCheck,
+                                onRunPreGameCheck = viewModel::runPreGameNetworkCheck,
+                                onUpdatePerGameProfile = viewModel::updatePerGameProfile,
+                                onToggleHudPositionLocked = viewModel::setHudPositionLocked,
+                                onToggleHudAutoFade = viewModel::setHudAutoFadeEnabled,
+                                onSelectThermalAlertThreshold = viewModel::setThermalAlertThresholdC,
+                                onClearSessionHistory = viewModel::clearGameSessionHistory,
+                                onShowMessage = { msg ->
+                                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                                },
                                 onScreenActiveChanged = viewModel::setGameBoosterScreenVisible,
                                 onSelectGame = viewModel::selectGameForBooster,
                                 onAddManualGame = { pkg ->
@@ -995,12 +1074,17 @@ fun AegisRootApp(viewModel: AegisViewModel) {
                         composable(ROUTE_SECURITY) {
                             val auditReport by viewModel.auditReport.collectAsStateWithLifecycle()
                             val isAuditing by viewModel.isAuditing.collectAsStateWithLifecycle()
+                            val quickDnsCheckResult by viewModel.quickDnsCheckResult.collectAsStateWithLifecycle()
+                            val isCheckingQuickDns by viewModel.isCheckingQuickDns.collectAsStateWithLifecycle()
 
                             SecurityAuditSettingsScreen(
                                 preferences = preferences,
                                 auditReport = auditReport,
                                 isAuditing = isAuditing,
                                 isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
+                                quickDnsResult = quickDnsCheckResult,
+                                isCheckingQuickDns = isCheckingQuickDns,
+                                onRunQuickDnsCheck = viewModel::runQuickDnsLatencyCheck,
                                 onRunAudit = viewModel::runNetworkAudit,
                                 onSelectLanguage = viewModel::setLanguage,
                                 onSelectThemeMode = viewModel::setThemeMode,

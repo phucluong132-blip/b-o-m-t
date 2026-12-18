@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.net.wifi.WifiManager
@@ -126,12 +127,17 @@ class GameNetworkVpnService : VpnService() {
             .distinct()
 
         for (pkg in allowedPackages) {
-            runCatching { builder.addDisallowedApplication(pkg) }
-                .onFailure { err ->
-                    if (pkg == gamePackage) {
-                        Log.w(TAG, "Could not disallow game package $gamePackage", err)
-                    }
+            try {
+                builder.addDisallowedApplication(pkg)
+            } catch (_: PackageManager.NameNotFoundException) {
+                // Skip uninstalled package (e.g. alternate TikTok package ID) without interrupting others
+            } catch (_: IllegalArgumentException) {
+                // Ignore conflicting rule
+            } catch (err: Throwable) {
+                if (pkg == gamePackage) {
+                    Log.w(TAG, "Could not disallow game package $gamePackage", err)
                 }
+            }
         }
 
         val established = runCatching { builder.establish() }.getOrNull()

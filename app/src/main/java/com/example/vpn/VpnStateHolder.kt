@@ -269,6 +269,12 @@ class VpnStateHolder {
         }
     }
 
+    fun clearSplitTunnelDirty() {
+        _state.update {
+            if (it.splitTunnelPendingApply) it.copy(splitTunnelPendingApply = false) else it
+        }
+    }
+
     fun setGameBoosterState(
         active: Boolean,
         gamePackage: String = "",

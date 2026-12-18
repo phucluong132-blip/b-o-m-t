@@ -160,6 +160,8 @@ fun ShieldScreen(
     isIgnoringBatteryOptimizations: Boolean = true,
     onToggleVpn: () -> Unit,
     onQuickPause5m: () -> Unit,
+    onSelectSnoozeDuration: (Int) -> Unit = {},
+    onQuickPauseMinutes: (Int) -> Unit = { onQuickPause5m() },
     onResumeQuickPause: () -> Unit,
     onDismissPublicWifiWarning: () -> Unit = {},
     onRefreshIp: () -> Unit,
@@ -199,6 +201,7 @@ fun ShieldScreen(
 
     var activeSheet by remember { mutableStateOf<ShieldSheetType?>(null) }
     var showAddRuleDialog by remember { mutableStateOf(false) }
+    var showSnoozePickerDialog by remember { mutableStateOf(false) }
     var pendingWhitelistLog by remember { mutableStateOf<ThreatLogEntity?>(null) }
     var showExtendedFilters by remember { mutableStateOf(false) }
 
@@ -505,13 +508,14 @@ fun ShieldScreen(
                         selectedServer = selectedServer,
                         selectedIsLocalDnsOnly = isLocalDns,
                         elapsedSeconds = elapsedSeconds,
+                        snoozeMinutes = preferences.snoozeDurationMinutes,
                         onToggle = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             onToggleVpn()
                         },
                         onQuickPause5m = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onQuickPause5m()
+                            showSnoozePickerDialog = true
                         },
                         onResumeQuickPause = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -791,6 +795,54 @@ fun ShieldScreen(
             }
         )
     }
+
+    if (showSnoozePickerDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showSnoozePickerDialog = false },
+            title = { Text(strings.snoozeDialogTitle) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(5, 15, 30).forEach { minutes ->
+                        val selected = preferences.snoozeDurationMinutes == minutes
+                        OutlinedButton(
+                            onClick = {
+                                showSnoozePickerDialog = false
+                                onSelectSnoozeDuration(minutes)
+                                onQuickPauseMinutes(minutes)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) MaterialTheme.colorScheme.primary else veloColors.glassBorder
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (selected) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                } else {
+                                    Color.Transparent
+                                },
+                                contentColor = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                }
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("snooze_option_${minutes}m")
+                        ) {
+                            Text(String.format(strings.snoozeMinuteOptionFormat, minutes))
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSnoozePickerDialog = false }) {
+                    Text(strings.cancelAction)
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -799,6 +851,7 @@ private fun HeroShieldCard(
     selectedServer: VpnServerProfile?,
     selectedIsLocalDnsOnly: Boolean,
     elapsedSeconds: Long,
+    snoozeMinutes: Int,
     onToggle: () -> Unit,
     onQuickPause5m: () -> Unit,
     onResumeQuickPause: () -> Unit,
@@ -1027,6 +1080,7 @@ private fun HeroShieldCard(
                             }
                         }
 
+                        val pauseLabel = String.format(strings.quickPauseFormat, snoozeMinutes)
                         OutlinedButton(
                             onClick = onQuickPause5m,
                             border = BorderStroke(1.dp, veloColors.glassBorder),
@@ -1040,13 +1094,13 @@ private fun HeroShieldCard(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.PauseCircleOutline,
-                                contentDescription = strings.quickPause5mButton,
+                                contentDescription = pauseLabel,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = strings.quickPause5mButton,
+                                text = pauseLabel,
                                 style = MaterialTheme.typography.labelMedium,
                                 maxLines = 1,
                                 softWrap = false

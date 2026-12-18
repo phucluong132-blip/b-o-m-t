@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">Velo VPN</string>
     <string name="quick_tile_label">Velo VPN</string>
+    <string name="quick_hud_tile_label">Game HUD</string>
 </resources>

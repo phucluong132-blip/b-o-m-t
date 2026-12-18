@@ -21,6 +21,7 @@ import com.example.data.local.VpnServerProfile
 import com.example.data.preferences.AppLanguage
 import com.example.data.preferences.AppThemeMode
 import com.example.data.preferences.DnsProvider
+import com.example.data.preferences.PerGameProfile
 import com.example.data.preferences.PublicWifiProtectionMode
 import com.example.data.preferences.SplitTunnelMode
 import com.example.data.preferences.UserSecurityPreferences
@@ -48,6 +49,7 @@ import com.example.vpn.Ikev2ConfigCodec
 import com.example.vpn.Ikev2ConnectOutcome
 import com.example.vpn.NetworkAuditReport
 import com.example.vpn.OpenVpnConfigParser
+import com.example.vpn.PreGameNetworkCheckResult
 import com.example.vpn.PublicIpInfo
 import com.example.vpn.QuickDnsLatencyResult
 import com.example.vpn.TunnelSpeedResult
@@ -200,6 +202,12 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isActivatingGameBooster = MutableStateFlow(false)
     val isActivatingGameBooster: StateFlow<Boolean> = _isActivatingGameBooster.asStateFlow()
+
+    private val _preGameCheckResult = MutableStateFlow<PreGameNetworkCheckResult?>(null)
+    val preGameCheckResult: StateFlow<PreGameNetworkCheckResult?> = _preGameCheckResult.asStateFlow()
+
+    private val _isRunningPreGameCheck = MutableStateFlow(false)
+    val isRunningPreGameCheck: StateFlow<Boolean> = _isRunningPreGameCheck.asStateFlow()
 
     private val _systemTelemetry = MutableStateFlow(GameSystemTelemetry())
     val systemTelemetry: StateFlow<GameSystemTelemetry> = _systemTelemetry.asStateFlow()
@@ -559,6 +567,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             if (initialPrefs.gameBoosterEnabled || initialPrefs.gameNetworkFirewallEnabled ||
                 GameNetworkVpnService.isRunning || GameNetworkVpnService.isWifiLocked
             ) {
+                runCatching { app.finishAndSaveGameSessionSummary() }
                 runCatching { repository.disableGameBoosterAndRestore() }
                 runCatching { repository.setGameNetworkFirewallEnabled(false) }
                 stateHolder.clearGameBoosterState()
@@ -787,6 +796,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             pendingIkev2Profile = null
             _pendingIkev2ConsentIntent.value = null
             runCatching { repository.setVpnDesiredActive(false) }
+            runCatching { app.finishAndSaveGameSessionSummary() }
             runCatching { repository.disableGameBoosterAndRestore() }
             stateHolder.clearGameBoosterState()
             app.syncKeepAliveForRemoteVpn(false)
@@ -819,6 +829,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (GameNetworkVpnService.isRunning || vpnState.value.isGameNetworkFirewallActive) {
                 vpnControlMutex.withLock {
+                    runCatching { app.finishAndSaveGameSessionSummary() }
                     if (preferences.value.gameBoosterEnabled) {
                         runCatching {
                             repository.enableGameBooster(
@@ -838,6 +849,11 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                     app.startGameNetworkFirewallLocked(appItem.packageName, appItem.appName)
+                    app.beginGameSessionTracking(
+                        packageName = appItem.packageName,
+                        gameName = appItem.appName,
+                        initialPingMs = vpnState.value.gamePingMs
+                    )
                 }
             } else if (preferences.value.gameBoosterEnabled) {
                 activateGameNetworkBoost(appItem, launchAfter = false)
@@ -866,6 +882,26 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun runPreGameNetworkCheck() {
+        viewModelScope.launch {
+            if (_isRunningPreGameCheck.value) return@launch
+            _isRunningPreGameCheck.value = true
+            try {
+                val result = auditEngine.runPreGameNetworkCheck()
+                _preGameCheckResult.value = result
+                if (result.avgPingMs > 0) {
+                    _livePingMs.value = result.avgPingMs
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Keep UI responsive
+            } finally {
+                _isRunningPreGameCheck.value = false
+            }
+        }
+    }
+
     fun activateGameNetworkBoost(
         game: InstalledAppItem,
         activity: Activity? = null,
@@ -875,15 +911,25 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             _isActivatingGameBooster.value = true
             try {
                 val latestPrefs = preferences.value
+                val profile = latestPrefs.perGameProfiles[game.packageName]
+                val effectiveRotationLock = (profile?.rotationLock ?: latestPrefs.gameOptimizeRotationLockEnabled) &&
+                    gameBoosterSystemController.hasWriteSettingsPermission()
+                val effectiveBrightnessLock = (profile?.brightnessLock ?: false) &&
+                    gameBoosterSystemController.hasWriteSettingsPermission()
+                val effectiveAutoHud = (profile?.autoHud ?: latestPrefs.gameFloatingHudEnabled) &&
+                    gameBoosterSystemController.hasOverlayPermission()
+
                 val boostExec = gameBoosterSystemController.performSystemBoost(
                     enableDnd = latestPrefs.gameOptimizeDndEnabled && gameBoosterSystemController.hasDndPermission(),
-                    lockLandscape = latestPrefs.gameOptimizeRotationLockEnabled && gameBoosterSystemController.hasWriteSettingsPermission(),
-                    activity = activity
+                    lockLandscape = effectiveRotationLock,
+                    activity = activity,
+                    lockBrightness = effectiveBrightnessLock,
+                    targetBrightness = profile?.lockedBrightnessValue?.takeIf { it > 0 }
                 )
                 _lastBoostExecution.value = boostExec
                 refreshSystemTelemetry()
 
-                if (latestPrefs.gameFloatingHudEnabled && gameBoosterSystemController.hasOverlayPermission()) {
+                if (effectiveAutoHud) {
                     GameHudOverlayService.start(app)
                 }
 
@@ -918,6 +964,11 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                         gamePackage = game.packageName,
                         gameName = game.appName
                     )
+                    app.beginGameSessionTracking(
+                        packageName = game.packageName,
+                        gameName = game.appName,
+                        initialPingMs = measurement.pingMs
+                    )
                 }
                 if (launchAfter) {
                     delay(300L)
@@ -941,6 +992,36 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     fun consumePendingLaunchGame() {
         _pendingLaunchGamePackage.value = null
+    }
+
+    fun resolveGameItemForPackage(packageName: String): InstalledAppItem? {
+        val clean = packageName.trim()
+        if (clean.isEmpty()) return null
+        _allApps.value.firstOrNull { it.packageName == clean }?.let { return it }
+        val pm = app.packageManager
+        val appLabel = runCatching {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getApplicationInfo(clean, android.content.pm.PackageManager.ApplicationInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getApplicationInfo(clean, 0)
+            }
+            pm.getApplicationLabel(info).toString()
+        }.getOrDefault(clean)
+        return InstalledAppItem(
+            packageName = clean,
+            appName = appLabel,
+            isSystemApp = false,
+            isGame = true
+        )
+    }
+
+    fun handleGameShortcutLaunch(packageName: String, activity: Activity?) {
+        val item = resolveGameItemForPackage(packageName) ?: return
+        viewModelScope.launch {
+            runCatching { repository.setSelectedGameApp(item.packageName, item.appName) }
+            activateGameNetworkBoost(item, activity = activity, launchAfter = true)
+        }
     }
 
     fun deactivateGameBooster(activity: Activity? = null) {
@@ -1067,12 +1148,69 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                         ?: preferences.value.gameBoosterAppName.ifBlank { pkg }
                     val started = app.startGameNetworkFirewallLocked(pkg, name)
                     if (started) {
+                        if (pkg.isNotBlank()) {
+                            app.beginGameSessionTracking(
+                                packageName = pkg,
+                                gameName = name.ifBlank { pkg },
+                                initialPingMs = _livePingMs.value
+                            )
+                        }
                         measureGamingPingAndJitter()
                     }
                 } else {
+                    runCatching { app.finishAndSaveGameSessionSummary() }
                     app.stopGameNetworkFirewallLocked(restoreDesiredShieldIfNeeded = false)
                 }
             }
+        }
+    }
+
+    fun setHudPositionLocked(locked: Boolean) {
+        viewModelScope.launch {
+            runCatching { repository.setHudPositionLocked(locked) }
+        }
+    }
+
+    fun setHudAutoFadeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching { repository.setHudAutoFadeEnabled(enabled) }
+        }
+    }
+
+    fun setThermalAlertThresholdC(thresholdC: Int) {
+        viewModelScope.launch {
+            runCatching { repository.setThermalAlertThresholdC(thresholdC) }
+        }
+    }
+
+    fun updatePerGameProfile(profile: PerGameProfile, activity: Activity? = null) {
+        viewModelScope.launch {
+            runCatching { repository.upsertPerGameProfile(profile) }
+            val state = vpnState.value
+            val isActiveForGame = (state.isGameBoosterActive || state.isGameNetworkFirewallActive) &&
+                state.boostedGamePackage == profile.packageName
+            if (isActiveForGame) {
+                if (gameBoosterSystemController.hasWriteSettingsPermission()) {
+                    gameBoosterSystemController.applyRotationLock(profile.rotationLock, activity)
+                    gameBoosterSystemController.applyBrightnessLock(
+                        lockBrightness = profile.brightnessLock,
+                        targetBrightness = profile.lockedBrightnessValue.takeIf { it > 0 }
+                    )
+                }
+                if (gameBoosterSystemController.hasOverlayPermission()) {
+                    if (profile.autoHud) {
+                        GameHudOverlayService.start(app)
+                    } else {
+                        GameHudOverlayService.stop(app)
+                    }
+                }
+            }
+        }
+    }
+
+    fun clearGameSessionHistory() {
+        viewModelScope.launch {
+            runCatching { repository.clearGameSessionSummaries() }
         }
     }
 
@@ -1091,9 +1229,19 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun quickPause5Minutes() {
+    fun setSnoozeDurationMinutes(minutes: Int) {
+        viewModelScope.launch {
+            runCatching { repository.setSnoozeDurationMinutes(minutes) }
+        }
+    }
+
+    fun quickPauseSelectedDuration(minutes: Int = preferences.value.snoozeDurationMinutes) {
         ipRefreshJob?.cancel()
-        app.quickPause5MinutesAsync()
+        app.quickPauseMinutesAsync(minutes)
+    }
+
+    fun quickPause5Minutes() {
+        quickPauseSelectedDuration(preferences.value.snoozeDurationMinutes)
     }
 
     fun resumeQuickPause() {
@@ -1638,17 +1786,32 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleSplitApp(packageName: String, selected: Boolean) {
         viewModelScope.launch {
             runCatching { repository.setSplitAppSelected(packageName, selected) }
-            if (!ikev2Manager.isTunnelRunning) {
-                stateHolder.markSplitTunnelDirty()
-            }
+            rebuildActiveTunnelForSplitTunnelChange()
         }
     }
 
     fun setSplitTunnelMode(mode: SplitTunnelMode) {
         viewModelScope.launch {
             runCatching { repository.setSplitTunnelMode(mode) }
-            if (!ikev2Manager.isTunnelRunning) {
-                stateHolder.markSplitTunnelDirty()
+            rebuildActiveTunnelForSplitTunnelChange()
+        }
+    }
+
+    private suspend fun rebuildActiveTunnelForSplitTunnelChange() {
+        vpnControlMutex.withLock {
+            if (ikev2Manager.isTunnelRunning) {
+                return@withLock
+            }
+            if (GameNetworkVpnService.isRunning || vpnState.value.isGameNetworkFirewallActive) {
+                val pkg = vpnState.value.boostedGamePackage
+                    .ifBlank { preferences.value.gameBoosterPackage }
+                val name = vpnState.value.boostedGameName
+                    .ifBlank { preferences.value.gameBoosterAppName.ifBlank { pkg } }
+                app.startGameNetworkFirewallLocked(pkg, name)
+                stateHolder.clearSplitTunnelDirty()
+            } else if (vpnState.value.connectionState == VpnConnectionState.CONNECTED) {
+                startVpnServiceLocked()
+                stateHolder.clearSplitTunnelDirty()
             }
         }
     }

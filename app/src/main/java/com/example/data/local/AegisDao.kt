@@ -105,6 +105,9 @@ interface SplitTunnelDao {
     @Query("SELECT * FROM split_tunnel_apps")
     fun observeSplitApps(): Flow<List<SplitTunnelAppEntity>>
 
+    @Query("SELECT * FROM split_tunnel_apps")
+    suspend fun getAllSplitApps(): List<SplitTunnelAppEntity>
+
     @Query("SELECT packageName FROM split_tunnel_apps WHERE isBypassed = 1")
     suspend fun getSelectedPackages(): List<String>
 

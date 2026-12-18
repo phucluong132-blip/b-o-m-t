@@ -82,6 +82,21 @@ data class GamingLatencyMeasurement(
     val pingReductionMs: Int
 )
 
+enum class NetworkStability {
+    STABLE,
+    MODERATE,
+    UNSTABLE
+}
+
+data class PreGameNetworkCheckResult(
+    val avgPingMs: Int,
+    val jitterMs: Int,
+    val packetLossPercent: Int,
+    val stability: NetworkStability,
+    val online: Boolean,
+    val samplesCount: Int = 5
+)
+
 data class TunnelSpeedResult(
     val downloadMbps: Double,
     val pingMs: Int,
@@ -393,6 +408,55 @@ class NetworkAuditEngine(private val context: Context) {
     }
 
     suspend fun measureDirectTcpPing8888(): Int = measureRealNetworkLatencyMs(timeoutMs = 1500)
+
+    /**
+     * Performs 5 consecutive TCP DNS connect probes to 1.1.1.1:53 (falling back to 8.8.8.8:53 if
+     * 1.1.1.1 is unreachable) to compute genuine avg ping, jitter, packet loss %, and stability.
+     */
+    suspend fun runPreGameNetworkCheck(timeoutMs: Int = 1500): PreGameNetworkCheckResult = withContext(Dispatchers.IO) {
+        if (!hasActiveInternetConnection()) {
+            return@withContext PreGameNetworkCheckResult(
+                avgPingMs = -1,
+                jitterMs = -1,
+                packetLossPercent = 100,
+                stability = NetworkStability.UNSTABLE,
+                online = false,
+                samplesCount = 5
+            )
+        }
+        val physicalNet = findUnderlyingPhysicalNetwork()
+        fun probeOnce(host: String): Int? {
+            if (!hasActiveInternetConnection()) return null
+            var socket: Socket? = null
+            val startElapsedMs = SystemClock.elapsedRealtime()
+            return try {
+                socket = physicalNet?.socketFactory?.createSocket() ?: Socket()
+                socket.soTimeout = timeoutMs
+                socket.connect(InetSocketAddress(host, 53), timeoutMs)
+                TelemetryMetricsHelper.formatElapsedPingMs(startElapsedMs)
+            } catch (_: Exception) {
+                null
+            } finally {
+                if (socket != null) {
+                    runCatching { socket.close() }
+                }
+            }
+        }
+
+        val samples = ArrayList<Int?>(5)
+        var targetHost = "1.1.1.1"
+        val firstProbe = probeOnce("1.1.1.1") ?: run {
+            val fallbackProbe = probeOnce("8.8.8.8")
+            if (fallbackProbe != null) targetHost = "8.8.8.8"
+            fallbackProbe
+        }
+        samples.add(firstProbe)
+        repeat(4) {
+            delay(60L)
+            samples.add(probeOnce(targetHost))
+        }
+        computePreGameCheckMetrics(samples)
+    }
 
     suspend fun pingDnsProvider(provider: DnsProvider): Int = withContext(Dispatchers.IO) {
         if (!hasActiveInternetConnection()) return@withContext -1
@@ -917,6 +981,38 @@ class NetworkAuditEngine(private val context: Context) {
                 diffSum += kotlin.math.abs(samples[i] - samples[i - 1])
             }
             return (diffSum.toFloat() / (samples.size - 1)).toInt().coerceAtLeast(1)
+        }
+
+        fun computePreGameCheckMetrics(samples: List<Int?>): PreGameNetworkCheckResult {
+            val total = samples.size.coerceAtLeast(1)
+            val valid = samples.filterNotNull().filter { it > 0 }
+            if (valid.isEmpty()) {
+                return PreGameNetworkCheckResult(
+                    avgPingMs = -1,
+                    jitterMs = -1,
+                    packetLossPercent = 100,
+                    stability = NetworkStability.UNSTABLE,
+                    online = false,
+                    samplesCount = total
+                )
+            }
+            val lost = (total - valid.size).coerceAtLeast(0)
+            val lossPercent = ((lost * 100f) / total).toInt().coerceIn(0, 100)
+            val avgPing = valid.average().toInt().coerceAtLeast(1)
+            val jitter = computeJitterMs(valid).coerceAtLeast(0)
+            val stability = when {
+                lossPercent == 0 && avgPing <= 85 && jitter <= 20 -> NetworkStability.STABLE
+                lossPercent <= 20 && avgPing <= 150 && jitter <= 45 -> NetworkStability.MODERATE
+                else -> NetworkStability.UNSTABLE
+            }
+            return PreGameNetworkCheckResult(
+                avgPingMs = avgPing,
+                jitterMs = jitter,
+                packetLossPercent = lossPercent,
+                stability = stability,
+                online = true,
+                samplesCount = total
+            )
         }
     }
 }

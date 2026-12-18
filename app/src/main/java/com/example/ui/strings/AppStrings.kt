@@ -425,6 +425,36 @@ interface AppStrings {
     val gameTempSourceThermalZone: String
     val gameTempSourceBattery: String
     val aboutRamNominalFormat: String
+    val quickPauseFormat: String
+    val snoozeDialogTitle: String
+    val snoozeMinuteOptionFormat: String
+    val hudPositionLockTitle: String
+    val hudPositionLockDesc: String
+    val hudAutoFadeTitle: String
+    val hudAutoFadeDesc: String
+    val thermalAlertTitle: String
+    val preGameCheckTitle: String
+    val preGameCheckButton: String
+    val preGameCheckRunning: String
+    val preGameStabilityStable: String
+    val preGameStabilityModerate: String
+    val preGameStabilityUnstable: String
+    val preGameAvgPingFormat: String
+    val preGameJitterFormat: String
+    val preGameLossFormat: String
+    val perGameProfileTitleFormat: String
+    val profileAutoHudLabel: String
+    val profileKeepScreenOnLabel: String
+    val profileRotationLockLabel: String
+    val profileBrightnessLockLabel: String
+    val pinShortcutButton: String
+    val pinShortcutSuccess: String
+    val pinShortcutUnsupported: String
+    val sessionHistoryTitleFormat: String
+    val sessionHistoryEmpty: String
+    val sessionHistoryClear: String
+    val sessionDurationMinutesFormat: String
+    val sessionDurationSecondsFormat: String
 }
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

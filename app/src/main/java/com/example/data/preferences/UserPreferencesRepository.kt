@@ -12,6 +12,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.update.AppUpdateManager
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val Context.aegisDataStore: DataStore<Preferences> by preferencesDataStore(name = "aegis_prefs")
 
@@ -55,6 +57,27 @@ enum class PublicWifiProtectionMode {
     AUTO_PROTECT
 }
 
+data class PerGameProfile(
+    val packageName: String,
+    val autoHud: Boolean = true,
+    val keepScreenOn: Boolean = false,
+    val rotationLock: Boolean = true,
+    val brightnessLock: Boolean = false,
+    val lockedBrightnessValue: Int = -1
+)
+
+data class GameSessionSummary(
+    val packageName: String,
+    val gameName: String,
+    val startedAtMillis: Long,
+    val endedAtMillis: Long,
+    val durationSeconds: Long,
+    val batteryStartPercent: Int,
+    val batteryEndPercent: Int,
+    val maxTempCelsius: Float,
+    val avgPingMs: Int
+)
+
 data class UserSecurityPreferences(
     val language: AppLanguage = AppLanguage.VI,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
@@ -71,10 +94,12 @@ data class UserSecurityPreferences(
     val hasAcceptedDisclosure: Boolean = false,
     val hasCompletedOnboarding: Boolean = false,
     val filterSeedVersion: Int = 0,
+    val splitTunnelSeedVersion: Int = 0,
     val vpnDesiredActive: Boolean = false,
     val autoReconnectEnabled: Boolean = true,
     val autoIpRotationEnabled: Boolean = false,
     val autoIpRotationIntervalMinutes: Int = 5,
+    val snoozeDurationMinutes: Int = 5,
     val gameBoosterEnabled: Boolean = false,
     val gameBoosterPackage: String = "",
     val gameBoosterAppName: String = "",
@@ -86,6 +111,11 @@ data class UserSecurityPreferences(
     val gameFloatingHudEnabled: Boolean = false,
     val gameNetworkFirewallEnabled: Boolean = false,
     val gameWhitelistPackages: Set<String> = emptySet(),
+    val hudPositionLocked: Boolean = false,
+    val hudAutoFadeEnabled: Boolean = true,
+    val thermalAlertThresholdC: Int = 42,
+    val perGameProfiles: Map<String, PerGameProfile> = emptyMap(),
+    val gameSessionSummaries: List<GameSessionSummary> = emptyList(),
     val updateRepo: String = AppUpdateManager.DEFAULT_UPDATE_REPO
 )
 
@@ -106,10 +136,12 @@ class UserPreferencesRepository(private val context: Context) {
         val ACCEPTED_DISCLOSURE = booleanPreferencesKey("accepted_disclosure")
         val COMPLETED_ONBOARDING = booleanPreferencesKey("completed_onboarding")
         val FILTER_SEED_VERSION = intPreferencesKey("filter_seed_version")
+        val SPLIT_TUNNEL_SEED_VERSION = intPreferencesKey("split_tunnel_seed_version")
         val VPN_DESIRED_ACTIVE = booleanPreferencesKey("vpn_desired_active")
         val AUTO_RECONNECT = booleanPreferencesKey("auto_reconnect_enabled")
         val AUTO_IP_ROTATION_ENABLED = booleanPreferencesKey("auto_ip_rotation_enabled")
         val AUTO_IP_ROTATION_INTERVAL = intPreferencesKey("auto_ip_rotation_interval_min")
+        val SNOOZE_DURATION_MINUTES = intPreferencesKey("snooze_duration_minutes")
         val GAME_BOOSTER_ENABLED = booleanPreferencesKey("game_booster_enabled")
         val GAME_BOOSTER_PACKAGE = stringPreferencesKey("game_booster_package")
         val GAME_BOOSTER_APP_NAME = stringPreferencesKey("game_booster_app_name")
@@ -121,11 +153,20 @@ class UserPreferencesRepository(private val context: Context) {
         val GAME_FLOATING_HUD = booleanPreferencesKey("game_floating_hud_enabled")
         val GAME_NETWORK_FIREWALL = booleanPreferencesKey("game_network_firewall_enabled")
         val GAME_WHITELIST_PACKAGES = stringSetPreferencesKey("game_whitelist_packages")
+        val HUD_POSITION_LOCKED = booleanPreferencesKey("hud_position_locked")
+        val HUD_AUTO_FADE_ENABLED = booleanPreferencesKey("hud_auto_fade_enabled")
+        val THERMAL_ALERT_THRESHOLD_C = intPreferencesKey("thermal_alert_threshold_c")
+        val PER_GAME_PROFILES_JSON = stringPreferencesKey("per_game_profiles_json")
+        val GAME_SESSION_SUMMARIES_JSON = stringPreferencesKey("game_session_summaries_json")
     }
 
     val preferencesFlow: Flow<UserSecurityPreferences> = context.aegisDataStore.data.map { prefs ->
         val savedInterval = prefs[Keys.AUTO_IP_ROTATION_INTERVAL] ?: 5
         val validInterval = if (savedInterval in listOf(1, 3, 5, 15)) savedInterval else 5
+        val savedSnooze = prefs[Keys.SNOOZE_DURATION_MINUTES] ?: 5
+        val validSnooze = if (savedSnooze in listOf(5, 15, 30)) savedSnooze else 5
+        val savedThermal = prefs[Keys.THERMAL_ALERT_THRESHOLD_C] ?: 42
+        val validThermal = if (savedThermal in listOf(40, 42, 44)) savedThermal else 42
         UserSecurityPreferences(
             language = AppLanguage.fromCode(prefs[Keys.LANGUAGE]),
             themeMode = AppThemeMode.fromCode(prefs[Keys.THEME_MODE]),
@@ -148,10 +189,12 @@ class UserPreferencesRepository(private val context: Context) {
             hasAcceptedDisclosure = prefs[Keys.ACCEPTED_DISCLOSURE] ?: false,
             hasCompletedOnboarding = prefs[Keys.COMPLETED_ONBOARDING] ?: false,
             filterSeedVersion = prefs[Keys.FILTER_SEED_VERSION] ?: 0,
+            splitTunnelSeedVersion = prefs[Keys.SPLIT_TUNNEL_SEED_VERSION] ?: 0,
             vpnDesiredActive = prefs[Keys.VPN_DESIRED_ACTIVE] ?: false,
             autoReconnectEnabled = prefs[Keys.AUTO_RECONNECT] ?: true,
             autoIpRotationEnabled = prefs[Keys.AUTO_IP_ROTATION_ENABLED] ?: false,
             autoIpRotationIntervalMinutes = validInterval,
+            snoozeDurationMinutes = validSnooze,
             gameBoosterEnabled = prefs[Keys.GAME_BOOSTER_ENABLED] ?: false,
             gameBoosterPackage = prefs[Keys.GAME_BOOSTER_PACKAGE].orEmpty(),
             gameBoosterAppName = prefs[Keys.GAME_BOOSTER_APP_NAME].orEmpty(),
@@ -167,6 +210,11 @@ class UserPreferencesRepository(private val context: Context) {
             gameFloatingHudEnabled = prefs[Keys.GAME_FLOATING_HUD] ?: false,
             gameNetworkFirewallEnabled = prefs[Keys.GAME_NETWORK_FIREWALL] ?: false,
             gameWhitelistPackages = prefs[Keys.GAME_WHITELIST_PACKAGES] ?: emptySet(),
+            hudPositionLocked = prefs[Keys.HUD_POSITION_LOCKED] ?: false,
+            hudAutoFadeEnabled = prefs[Keys.HUD_AUTO_FADE_ENABLED] ?: true,
+            thermalAlertThresholdC = validThermal,
+            perGameProfiles = decodePerGameProfiles(prefs[Keys.PER_GAME_PROFILES_JSON]),
+            gameSessionSummaries = decodeGameSessions(prefs[Keys.GAME_SESSION_SUMMARIES_JSON]),
             updateRepo = AppUpdateManager.DEFAULT_UPDATE_REPO
         )
     }
@@ -236,8 +284,17 @@ class UserPreferencesRepository(private val context: Context) {
         context.aegisDataStore.edit { it[Keys.AUTO_IP_ROTATION_INTERVAL] = valid }
     }
 
+    suspend fun setSnoozeDurationMinutes(minutes: Int) {
+        val valid = if (minutes in listOf(5, 15, 30)) minutes else 5
+        context.aegisDataStore.edit { it[Keys.SNOOZE_DURATION_MINUTES] = valid }
+    }
+
     suspend fun setFilterSeedVersion(version: Int) {
         context.aegisDataStore.edit { it[Keys.FILTER_SEED_VERSION] = version }
+    }
+
+    suspend fun setSplitTunnelSeedVersion(version: Int) {
+        context.aegisDataStore.edit { it[Keys.SPLIT_TUNNEL_SEED_VERSION] = version }
     }
 
     suspend fun setVpnDesiredActive(desired: Boolean) {
@@ -299,6 +356,41 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setHudPositionLocked(locked: Boolean) {
+        context.aegisDataStore.edit { it[Keys.HUD_POSITION_LOCKED] = locked }
+    }
+
+    suspend fun setHudAutoFadeEnabled(enabled: Boolean) {
+        context.aegisDataStore.edit { it[Keys.HUD_AUTO_FADE_ENABLED] = enabled }
+    }
+
+    suspend fun setThermalAlertThresholdC(thresholdC: Int) {
+        val valid = if (thresholdC in listOf(40, 42, 44)) thresholdC else 42
+        context.aegisDataStore.edit { it[Keys.THERMAL_ALERT_THRESHOLD_C] = valid }
+    }
+
+    suspend fun upsertPerGameProfile(profile: PerGameProfile) {
+        val pkg = profile.packageName.trim()
+        if (pkg.isEmpty()) return
+        context.aegisDataStore.edit { prefs ->
+            val current = decodePerGameProfiles(prefs[Keys.PER_GAME_PROFILES_JSON]).toMutableMap()
+            current[pkg] = profile.copy(packageName = pkg)
+            prefs[Keys.PER_GAME_PROFILES_JSON] = encodePerGameProfiles(current)
+        }
+    }
+
+    suspend fun recordGameSessionSummary(summary: GameSessionSummary) {
+        context.aegisDataStore.edit { prefs ->
+            val current = decodeGameSessions(prefs[Keys.GAME_SESSION_SUMMARIES_JSON])
+            val updated = (listOf(summary) + current).take(MAX_GAME_SESSIONS)
+            prefs[Keys.GAME_SESSION_SUMMARIES_JSON] = encodeGameSessions(updated)
+        }
+    }
+
+    suspend fun clearGameSessionSummaries() {
+        context.aegisDataStore.edit { it.remove(Keys.GAME_SESSION_SUMMARIES_JSON) }
+    }
+
     suspend fun enableGameBooster(
         packageName: String,
         appName: String,
@@ -333,6 +425,94 @@ class UserPreferencesRepository(private val context: Context) {
             }
             prefs.remove(Keys.GAME_BOOSTER_BACKUP_SPLIT)
             prefs.remove(Keys.GAME_BOOSTER_BACKUP_DNS)
+        }
+    }
+
+    companion object {
+        const val MAX_GAME_SESSIONS = 15
+
+        fun encodePerGameProfiles(profiles: Map<String, PerGameProfile>): String {
+            val array = JSONArray()
+            profiles.values.forEach { profile ->
+                val obj = JSONObject()
+                obj.put("packageName", profile.packageName)
+                obj.put("autoHud", profile.autoHud)
+                obj.put("keepScreenOn", profile.keepScreenOn)
+                obj.put("rotationLock", profile.rotationLock)
+                obj.put("brightnessLock", profile.brightnessLock)
+                obj.put("lockedBrightnessValue", profile.lockedBrightnessValue)
+                array.put(obj)
+            }
+            return array.toString()
+        }
+
+        fun decodePerGameProfiles(raw: String?): Map<String, PerGameProfile> {
+            if (raw.isNullOrBlank()) return emptyMap()
+            return runCatching {
+                val array = JSONArray(raw)
+                val map = LinkedHashMap<String, PerGameProfile>(array.length())
+                for (i in 0 until array.length()) {
+                    val obj = array.optJSONObject(i) ?: continue
+                    val pkg = obj.optString("packageName", "").trim()
+                    if (pkg.isEmpty()) continue
+                    map[pkg] = PerGameProfile(
+                        packageName = pkg,
+                        autoHud = obj.optBoolean("autoHud", true),
+                        keepScreenOn = obj.optBoolean("keepScreenOn", false),
+                        rotationLock = obj.optBoolean("rotationLock", true),
+                        brightnessLock = obj.optBoolean("brightnessLock", false),
+                        lockedBrightnessValue = obj.optInt("lockedBrightnessValue", -1)
+                    )
+                }
+                map.toMap()
+            }.getOrDefault(emptyMap())
+        }
+
+        fun encodeGameSessions(sessions: List<GameSessionSummary>): String {
+            val array = JSONArray()
+            sessions.take(MAX_GAME_SESSIONS).forEach { s ->
+                val obj = JSONObject()
+                obj.put("packageName", s.packageName)
+                obj.put("gameName", s.gameName)
+                obj.put("startedAtMillis", s.startedAtMillis)
+                obj.put("endedAtMillis", s.endedAtMillis)
+                obj.put("durationSeconds", s.durationSeconds)
+                obj.put("batteryStartPercent", s.batteryStartPercent)
+                obj.put("batteryEndPercent", s.batteryEndPercent)
+                obj.put("maxTempCelsius", s.maxTempCelsius.toDouble())
+                obj.put("avgPingMs", s.avgPingMs)
+                array.put(obj)
+            }
+            return array.toString()
+        }
+
+        fun decodeGameSessions(raw: String?): List<GameSessionSummary> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return runCatching {
+                val array = JSONArray(raw)
+                val limit = minOf(array.length(), MAX_GAME_SESSIONS)
+                val list = ArrayList<GameSessionSummary>(limit)
+                for (i in 0 until limit) {
+                    val obj = array.optJSONObject(i) ?: continue
+                    val pkg = obj.optString("packageName", "").trim()
+                    val name = obj.optString("gameName", "").trim()
+                    if (pkg.isEmpty() && name.isEmpty()) continue
+                    list.add(
+                        GameSessionSummary(
+                            packageName = pkg,
+                            gameName = name.ifBlank { pkg },
+                            startedAtMillis = obj.optLong("startedAtMillis", 0L),
+                            endedAtMillis = obj.optLong("endedAtMillis", 0L),
+                            durationSeconds = obj.optLong("durationSeconds", 0L),
+                            batteryStartPercent = obj.optInt("batteryStartPercent", -1),
+                            batteryEndPercent = obj.optInt("batteryEndPercent", -1),
+                            maxTempCelsius = obj.optDouble("maxTempCelsius", 0.0).toFloat(),
+                            avgPingMs = obj.optInt("avgPingMs", -1)
+                        )
+                    )
+                }
+                list
+            }.getOrDefault(emptyList())
         }
     }
 }

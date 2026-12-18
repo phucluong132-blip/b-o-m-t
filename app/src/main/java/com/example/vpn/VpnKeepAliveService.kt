@@ -62,7 +62,17 @@ class VpnKeepAliveService : Service() {
                 }
                 isRunning = true
                 observeVpnStateUpdates(app)
-                app.quickPause5MinutesAsync()
+                val requestedMin = intent.getIntExtra(EXTRA_PAUSE_MINUTES, -1)
+                if (requestedMin in listOf(5, 15, 30)) {
+                    app.quickPauseMinutesAsync(requestedMin)
+                } else {
+                    serviceScope.launch {
+                        val snoozeMin = runCatching {
+                            app.repository.preferencesFlow.first().snoozeDurationMinutes
+                        }.getOrDefault(5)
+                        app.quickPauseMinutesAsync(snoozeMin)
+                    }
+                }
                 return START_STICKY
             }
             ACTION_RESUME_PAUSE -> {
@@ -234,7 +244,8 @@ class VpnKeepAliveService : Service() {
             }
         }
 
-        val pauseLabel = if (isVi) "Tạm dừng 5p" else "Pause 5m"
+        val snoozeMin = app.currentSnoozeMinutesSnapshot()
+        val pauseLabel = if (isVi) "Tạm dừng ${snoozeMin}p" else "Pause ${snoozeMin}m"
         val disconnectLabel = if (isVi) "Ngắt VPN" else "Disconnect"
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_shield_notification)
@@ -354,6 +365,7 @@ class VpnKeepAliveService : Service() {
         const val ACTION_RESUME_PAUSE = "com.example.vpn.ACTION_RESUME_PAUSE"
         const val ACTION_START_QUICK_PAUSE = "com.example.vpn.ACTION_START_QUICK_PAUSE"
         const val ACTION_STOP_GAME_BOOSTER = "com.example.vpn.ACTION_KEEPALIVE_STOP_GAME_BOOSTER"
+        const val EXTRA_PAUSE_MINUTES = "extra_pause_minutes"
 
         @Volatile
         var isRunning: Boolean = false

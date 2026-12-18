@@ -36,7 +36,8 @@ data class GameBoostExecutionResult(
     val ramFreedMb: Long,
     val availRamAfterMb: Long,
     val dndActivated: Boolean,
-    val orientationLocked: Boolean
+    val orientationLocked: Boolean,
+    val brightnessLocked: Boolean = false
 )
 
 class GameBoosterSystemController(
@@ -47,6 +48,7 @@ class GameBoosterSystemController(
         @JvmField var ramUsagePercent: Int = 0,
         @JvmField var ramUsedTenthsGb: Int = 0,
         @JvmField var ramTotalTenthsGb: Int = 0,
+        @JvmField var ramAvailMb: Long = 0L,
         @JvmField var batteryLevel: Int = 0,
         @JvmField var batteryTempTenths: Int = -1,
         @JvmField var tempSourceCode: Int = TelemetryMetricsHelper.TEMP_SOURCE_NONE,
@@ -69,6 +71,12 @@ class GameBoosterSystemController(
 
     @Volatile
     private var previousUserRotation: Int? = null
+
+    @Volatile
+    private var previousBrightnessMode: Int? = null
+
+    @Volatile
+    private var previousBrightnessValue: Int? = null
 
     @Volatile
     private var cachedBatteryLevel: Int = -1
@@ -158,6 +166,13 @@ class GameBoosterSystemController(
         }
     }
 
+    fun readAvailMemoryMb(): Long = readAvailMemoryBytes() / (1024L * 1024L)
+
+    fun readBatteryLevelSnapshot(): Int {
+        refreshBatteryFromStickyIntent()
+        return cachedBatteryLevel
+    }
+
     /** Zero-allocation telemetry read for Game HUD overlay ticks. */
     fun readFastHudMetrics(out: FastHudMetrics) {
         synchronized(memInfoLock) {
@@ -169,6 +184,11 @@ class GameBoosterSystemController(
             out.ramUsagePercent = pct.coerceAtLeast(0)
             out.ramUsedTenthsGb = usedTenths
             out.ramTotalTenthsGb = totalTenths
+            out.ramAvailMb = if (out.ramValid) {
+                (reusableMemInfo.availMem.coerceAtLeast(0L) / (1024L * 1024L))
+            } else {
+                0L
+            }
         }
 
         // Always re-read sticky ACTION_BATTERY_CHANGED so EXTRA_TEMPERATURE and level stay current
@@ -316,20 +336,80 @@ class GameBoosterSystemController(
         return sysWritten
     }
 
+    fun applyBrightnessLock(lockBrightness: Boolean, targetBrightness: Int? = null): Boolean {
+        if (!hasWriteSettingsPermission()) {
+            return false
+        }
+        return runCatching {
+            val resolver = appContext.contentResolver
+            if (lockBrightness) {
+                if (previousBrightnessMode == null) {
+                    previousBrightnessMode = Settings.System.getInt(
+                        resolver,
+                        Settings.System.SCREEN_BRIGHTNESS_MODE,
+                        Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+                    )
+                }
+                if (previousBrightnessValue == null) {
+                    previousBrightnessValue = Settings.System.getInt(
+                        resolver,
+                        Settings.System.SCREEN_BRIGHTNESS,
+                        128
+                    )
+                }
+                val modeOk = Settings.System.putInt(
+                    resolver,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+                )
+                val level = (targetBrightness?.takeIf { it in 1..255 }
+                    ?: previousBrightnessValue?.coerceIn(10, 255)
+                    ?: 128)
+                val valOk = Settings.System.putInt(
+                    resolver,
+                    Settings.System.SCREEN_BRIGHTNESS,
+                    level
+                )
+                modeOk && valOk
+            } else {
+                val prevMode = previousBrightnessMode
+                    ?: Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+                val prevVal = previousBrightnessValue ?: 128
+                Settings.System.putInt(
+                    resolver,
+                    Settings.System.SCREEN_BRIGHTNESS,
+                    prevVal.coerceIn(1, 255)
+                )
+                val modeOk = Settings.System.putInt(
+                    resolver,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE,
+                    prevMode
+                )
+                previousBrightnessMode = null
+                previousBrightnessValue = null
+                modeOk
+            }
+        }.getOrDefault(false)
+    }
+
     fun performSystemBoost(
         enableDnd: Boolean,
         lockLandscape: Boolean,
-        activity: Activity?
+        activity: Activity?,
+        lockBrightness: Boolean = false,
+        targetBrightness: Int? = null
     ): GameBoostExecutionResult {
         val ramFreedMb = cleanRam()
         val afterAvail = readSystemTelemetry().ramAvailMb
         val dndOk = if (enableDnd) setDndEnabled(true) else false
         val rotOk = if (lockLandscape) applyRotationLock(true, activity) else false
+        val brightOk = if (lockBrightness) applyBrightnessLock(true, targetBrightness) else false
         return GameBoostExecutionResult(
             ramFreedMb = ramFreedMb,
             availRamAfterMb = afterAvail,
             dndActivated = dndOk,
-            orientationLocked = rotOk
+            orientationLocked = rotOk,
+            brightnessLocked = brightOk
         )
     }
 
@@ -341,6 +421,9 @@ class GameBoosterSystemController(
             applyRotationLock(false, activity)
         } else if (activity != null) {
             runCatching { activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+        }
+        if ((previousBrightnessMode != null || previousBrightnessValue != null) && hasWriteSettingsPermission()) {
+            applyBrightnessLock(false, null)
         }
     }
 
@@ -362,5 +445,63 @@ class GameBoosterSystemController(
                 android.net.Uri.parse("package:${context.packageName}")
             )
         }
+    }
+}
+
+class HudAlertTracker(
+    private val thermalCooldownMs: Long = 5 * 60_000L,
+    private val lowRamCooldownMs: Long = 3 * 60_000L,
+    private val lowRamThresholdMb: Long = 450L
+) {
+    var consecutiveThermalHits: Int = 0
+        private set
+    var lastThermalAlertMs: Long = 0L
+        private set
+    var consecutiveLowRamHits: Int = 0
+        private set
+    var lastLowRamAlertMs: Long = 0L
+        private set
+
+    fun onThermalSample(tempCelsius: Float, thresholdC: Int, nowMs: Long): Boolean {
+        if (tempCelsius <= 0f || thresholdC <= 0) {
+            consecutiveThermalHits = 0
+            return false
+        }
+        if (tempCelsius > thresholdC.toFloat()) {
+            consecutiveThermalHits++
+            if (consecutiveThermalHits >= 2 &&
+                (lastThermalAlertMs == 0L || nowMs - lastThermalAlertMs >= thermalCooldownMs)
+            ) {
+                lastThermalAlertMs = nowMs
+                return true
+            }
+        } else {
+            consecutiveThermalHits = 0
+        }
+        return false
+    }
+
+    fun onLowRamSample(availRamMb: Long, ramValid: Boolean, nowMs: Long): Boolean {
+        if (!ramValid || availRamMb <= 0L) {
+            consecutiveLowRamHits = 0
+            return false
+        }
+        if (availRamMb < lowRamThresholdMb) {
+            consecutiveLowRamHits++
+            if (consecutiveLowRamHits >= 2 &&
+                (lastLowRamAlertMs == 0L || nowMs - lastLowRamAlertMs >= lowRamCooldownMs)
+            ) {
+                lastLowRamAlertMs = nowMs
+                return true
+            }
+        } else {
+            consecutiveLowRamHits = 0
+        }
+        return false
+    }
+
+    fun reset() {
+        consecutiveThermalHits = 0
+        consecutiveLowRamHits = 0
     }
 }

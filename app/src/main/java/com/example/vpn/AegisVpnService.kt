@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -21,6 +22,7 @@ import com.example.data.local.VpnProtocol
 import com.example.data.preferences.AppLanguage
 import com.example.data.preferences.DnsProvider
 import com.example.data.preferences.SplitTunnelMode
+import com.example.data.repository.SecurityDataRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -255,7 +257,8 @@ class AegisVpnService : VpnService() {
             },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val pauseLabel = if (isVi) "Tạm dừng 5p" else "Pause 5m"
+        val snoozeMin = app.currentSnoozeMinutesSnapshot()
+        val pauseLabel = if (isVi) "Tạm dừng ${snoozeMin}p" else "Pause ${snoozeMin}m"
         val shieldTag = if (isVi) "Lá chắn DoH & Mối đe dọa" else "DoH & Threat Shield"
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_shield_notification)
@@ -328,6 +331,7 @@ class AegisVpnService : VpnService() {
             try {
                 val repo = app.repository
                 val stateHolder = app.vpnStateHolder
+                repo.ensureSeeded()
                 val prefs = repo.preferencesFlow.first()
                 val profile = repo.getSelectedServer()
                 if (profile != null && !profile.isLocalDnsOnly && profile.rawConfig.isNotBlank()) {
@@ -403,17 +407,22 @@ class AegisVpnService : VpnService() {
                     val blockedSet = splitApps.toSet()
                     val installedApps = runCatching {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            packageManager.getInstalledApplications(android.content.pm.PackageManager.ApplicationInfoFlags.of(0L))
+                            packageManager.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0L))
                         } else {
                             @Suppress("DEPRECATION")
                             packageManager.getInstalledApplications(0)
                         }
                     }.getOrDefault(emptyList())
-                    runCatching { builder.addDisallowedApplication(packageName) }
+                    safeDisallowPackage(builder, packageName)
                     for (appInfo in installedApps) {
                         val pkg = appInfo.packageName
                         if (pkg != packageName && !blockedSet.contains(pkg)) {
-                            runCatching { builder.addDisallowedApplication(pkg) }
+                            safeDisallowPackage(builder, pkg)
+                        }
+                    }
+                    for (commPkg in SecurityDataRepository.DEFAULT_BYPASS_COMM_PACKAGES) {
+                        if (commPkg != packageName && !blockedSet.contains(commPkg)) {
+                            safeDisallowPackage(builder, commPkg)
                         }
                     }
                 } else {
@@ -437,13 +446,15 @@ class AegisVpnService : VpnService() {
                         externalAllowedApps.isNotEmpty()
                     ) {
                         for (pkg in externalAllowedApps) {
-                            runCatching { builder.addAllowedApplication(pkg) }
+                            safeAllowPackage(builder, pkg)
                         }
                     } else {
-                        runCatching { builder.addDisallowedApplication(packageName) }
+                        safeDisallowPackage(builder, packageName)
                         if (effectiveSplitMode == SplitTunnelMode.EXCLUDE_SELECTED) {
                             for (pkg in splitApps) {
-                                runCatching { builder.addDisallowedApplication(pkg) }
+                                if (pkg != packageName) {
+                                    safeDisallowPackage(builder, pkg)
+                                }
                             }
                         }
                     }
@@ -479,6 +490,28 @@ class AegisVpnService : VpnService() {
                 app.vpnStateHolder.setError(t.message ?: "VPN tunnel error")
                 stopSelf()
             }
+        }
+    }
+
+    private fun safeDisallowPackage(builder: Builder, pkg: String) {
+        if (pkg.isBlank()) return
+        try {
+            builder.addDisallowedApplication(pkg)
+        } catch (_: PackageManager.NameNotFoundException) {
+            // App not installed on this device; continue remaining exclusions
+        } catch (_: IllegalArgumentException) {
+            // Invalid or conflicting package rule; skip safely
+        }
+    }
+
+    private fun safeAllowPackage(builder: Builder, pkg: String) {
+        if (pkg.isBlank()) return
+        try {
+            builder.addAllowedApplication(pkg)
+        } catch (_: PackageManager.NameNotFoundException) {
+            // App not installed on this device; continue remaining rules
+        } catch (_: IllegalArgumentException) {
+            // Invalid or conflicting package rule; skip safely
         }
     }
 

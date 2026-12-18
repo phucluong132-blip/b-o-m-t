@@ -18,6 +18,8 @@ import com.example.data.local.VpnServerProfile
 import com.example.data.preferences.AppLanguage
 import com.example.data.preferences.AppThemeMode
 import com.example.data.preferences.DnsProvider
+import com.example.data.preferences.GameSessionSummary
+import com.example.data.preferences.PerGameProfile
 import com.example.data.preferences.PublicWifiProtectionMode
 import com.example.data.preferences.SplitTunnelMode
 import com.example.data.preferences.UserPreferencesRepository
@@ -110,6 +112,18 @@ class SecurityDataRepository(
                         ruleDao.insertAll(missingRules)
                     }
                     prefsRepo.setFilterSeedVersion(currentFilterVersion)
+                }
+                val currentSplitSeedVersion = 1
+                if (prefs.splitTunnelSeedVersion < currentSplitSeedVersion) {
+                    val existingSplitPkgs = splitTunnelDao.getAllSplitApps()
+                        .map { it.packageName }
+                        .toHashSet()
+                    for (pkg in DEFAULT_BYPASS_COMM_PACKAGES) {
+                        if (!existingSplitPkgs.contains(pkg)) {
+                            splitTunnelDao.upsert(SplitTunnelAppEntity(packageName = pkg, isBypassed = true))
+                        }
+                    }
+                    prefsRepo.setSplitTunnelSeedVersion(currentSplitSeedVersion)
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -363,8 +377,22 @@ class SecurityDataRepository(
     suspend fun enableGameBooster(packageName: String, appName: String, fastestDnsProvider: DnsProvider) =
         prefsRepo.enableGameBooster(packageName, appName, fastestDnsProvider)
     suspend fun disableGameBoosterAndRestore() = prefsRepo.disableGameBoosterAndRestore()
+    suspend fun setSnoozeDurationMinutes(minutes: Int) = prefsRepo.setSnoozeDurationMinutes(minutes)
+    suspend fun setHudPositionLocked(locked: Boolean) = prefsRepo.setHudPositionLocked(locked)
+    suspend fun setHudAutoFadeEnabled(enabled: Boolean) = prefsRepo.setHudAutoFadeEnabled(enabled)
+    suspend fun setThermalAlertThresholdC(thresholdC: Int) = prefsRepo.setThermalAlertThresholdC(thresholdC)
+    suspend fun upsertPerGameProfile(profile: PerGameProfile) = prefsRepo.upsertPerGameProfile(profile)
+    suspend fun recordGameSessionSummary(summary: GameSessionSummary) = prefsRepo.recordGameSessionSummary(summary)
+    suspend fun clearGameSessionSummaries() = prefsRepo.clearGameSessionSummaries()
 
     companion object {
+        val DEFAULT_BYPASS_COMM_PACKAGES = listOf(
+            "com.zing.zalo",
+            "com.facebook.orca",
+            "com.ss.android.ugc.trill",
+            "com.zhiliaoapp.musically"
+        )
+
         val GAME_CORE_SYSTEM_PACKAGES = listOf(
             "com.google.android.gms",
             "com.google.android.gsf",
@@ -425,6 +453,27 @@ class SecurityDataRepository(
             } else {
                 storedSplitPackages
             }
+        }
+
+        fun resolveGameFirewallBypassPackages(
+            prefs: UserSecurityPreferences,
+            storedSplitPackages: List<String>
+        ): List<String> {
+            val base = buildGameFocusWhitelist(prefs.gameBoosterPackage, prefs.gameWhitelistPackages)
+            val effectiveUserMode = prefs.gameBoosterBackupSplitMode ?: prefs.splitTunnelMode
+            val splitClean = storedSplitPackages.map { it.trim() }.filter { it.isNotBlank() }
+            val extraBypassed = when (effectiveUserMode) {
+                SplitTunnelMode.EXCLUDE_SELECTED -> (splitClean + DEFAULT_BYPASS_COMM_PACKAGES).distinct()
+                SplitTunnelMode.FIREWALL_BLOCK_SELECTED -> {
+                    val blockedSet = splitClean.toSet()
+                    DEFAULT_BYPASS_COMM_PACKAGES.filter { !blockedSet.contains(it) }
+                }
+                SplitTunnelMode.INCLUDE_ONLY_SELECTED -> {
+                    val includedSet = splitClean.toSet()
+                    DEFAULT_BYPASS_COMM_PACKAGES.filter { !includedSet.contains(it) }
+                }
+            }
+            return (base + extraBypassed).distinct()
         }
 
         fun isLikelyGameApp(packageName: String, appInfo: ApplicationInfo?): Boolean {

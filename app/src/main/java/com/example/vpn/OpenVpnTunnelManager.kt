@@ -310,7 +310,7 @@ class OpenVpnTunnelManager(
         splitPackages: List<String>
     ): Set<String> {
         val selectedSet = splitPackages.map { it.trim() }.filter { it.isNotBlank() }.toSet()
-        return when (splitMode) {
+        val candidateSet = when (splitMode) {
             SplitTunnelMode.EXCLUDE_SELECTED,
             SplitTunnelMode.FIREWALL_BLOCK_SELECTED -> selectedSet - context.packageName
             SplitTunnelMode.INCLUDE_ONLY_SELECTED -> {
@@ -329,6 +329,22 @@ class OpenVpnTunnelManager(
                         .filter { pkg -> pkg != context.packageName && pkg !in selectedSet }
                         .toSet()
                 }
+            }
+        }
+        val pm = context.packageManager
+        return candidateSet.filterTo(HashSet()) { pkg ->
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0L))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(pkg, 0)
+                }
+                true
+            } catch (_: PackageManager.NameNotFoundException) {
+                false
+            } catch (_: Throwable) {
+                false
             }
         }
     }

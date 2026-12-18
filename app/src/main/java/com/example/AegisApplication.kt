@@ -17,11 +17,13 @@ import androidx.core.app.NotificationCompat
 import com.example.data.local.AegisDatabase
 import com.example.data.local.VpnProtocol
 import com.example.data.preferences.AppLanguage
+import com.example.data.preferences.GameSessionSummary
 import com.example.data.preferences.PublicWifiProtectionMode
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.SecurityDataRepository
 import com.example.game.GameBoosterSystemController
 import com.example.game.GameNetworkVpnService
+import com.example.game.TelemetryMetricsHelper
 import com.example.update.AppUpdateManager
 import com.example.vpn.AegisVpnService
 import com.example.vpn.Ikev2ConnectOutcome
@@ -67,6 +69,8 @@ class AegisApplication : Application() {
 
     @Volatile
     private var latestLanguage: AppLanguage = AppLanguage.VI
+    @Volatile
+    private var latestSnoozeMinutes: Int = 5
     private var networkRecoveryJob: Job? = null
     private var unexpectedDropJob: Job? = null
     private var speedSamplerJob: Job? = null
@@ -74,6 +78,15 @@ class AegisApplication : Application() {
     private var networkCallbackRegistered: Boolean = false
     @Volatile
     private var lastPublicWifiAlertMillis: Long = 0L
+
+    private val sessionTrackLock = Any()
+    private var activeGameSessionPkg: String = ""
+    private var activeGameSessionName: String = ""
+    private var activeGameSessionStartMs: Long = 0L
+    private var activeGameSessionStartBattery: Int = -1
+    private var activeGameSessionMaxTempC: Float = 0f
+    private var activeGameSessionPingSum: Long = 0L
+    private var activeGameSessionPingCount: Int = 0
 
     private val _networkChangeSignal = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 8)
     val networkChangeSignal: kotlinx.coroutines.flow.SharedFlow<Unit> = _networkChangeSignal
@@ -135,6 +148,7 @@ class AegisApplication : Application() {
         appScope.launch {
             repository.preferencesFlow.collect { prefs ->
                 latestLanguage = prefs.language
+                latestSnoozeMinutes = prefs.snoozeDurationMinutes
             }
         }
 
@@ -213,6 +227,77 @@ class AegisApplication : Application() {
 
     fun currentLanguageSnapshot(): AppLanguage = latestLanguage
 
+    fun currentSnoozeMinutesSnapshot(): Int = latestSnoozeMinutes
+
+    fun beginGameSessionTracking(
+        packageName: String,
+        gameName: String,
+        initialPingMs: Int = -1
+    ) {
+        if (!::gameBoosterSystemController.isInitialized) return
+        val startBattery = gameBoosterSystemController.readBatteryLevelSnapshot()
+        val initialTemp = TelemetryMetricsHelper.resolveBestTemperature(-1, readSystemThermalZone = true).celsius
+        synchronized(sessionTrackLock) {
+            activeGameSessionPkg = packageName.trim()
+            activeGameSessionName = gameName.trim().ifBlank { packageName.trim() }
+            activeGameSessionStartMs = System.currentTimeMillis()
+            activeGameSessionStartBattery = startBattery
+            activeGameSessionMaxTempC = initialTemp
+            activeGameSessionPingSum = if (initialPingMs > 0) initialPingMs.toLong() else 0L
+            activeGameSessionPingCount = if (initialPingMs > 0) 1 else 0
+        }
+    }
+
+    fun recordGameSessionTelemetrySample(tempCelsius: Float, pingMs: Int) {
+        synchronized(sessionTrackLock) {
+            if (activeGameSessionStartMs <= 0L) return
+            if (tempCelsius > activeGameSessionMaxTempC) {
+                activeGameSessionMaxTempC = tempCelsius
+            }
+            if (pingMs > 0) {
+                activeGameSessionPingSum += pingMs.toLong()
+                activeGameSessionPingCount += 1
+            }
+        }
+    }
+
+    suspend fun finishAndSaveGameSessionSummary() {
+        if (!::repository.isInitialized || !::gameBoosterSystemController.isInitialized) return
+        val snapshot = synchronized(sessionTrackLock) {
+            if (activeGameSessionStartMs <= 0L || activeGameSessionPkg.isBlank()) {
+                return
+            }
+            val endMs = System.currentTimeMillis()
+            val durationSec = ((endMs - activeGameSessionStartMs) / 1000L).coerceAtLeast(1L)
+            val endBattery = gameBoosterSystemController.readBatteryLevelSnapshot()
+            val avgPing = if (activeGameSessionPingCount > 0) {
+                (activeGameSessionPingSum / activeGameSessionPingCount).toInt().coerceAtLeast(1)
+            } else {
+                -1
+            }
+            val summary = GameSessionSummary(
+                packageName = activeGameSessionPkg,
+                gameName = activeGameSessionName,
+                startedAtMillis = activeGameSessionStartMs,
+                endedAtMillis = endMs,
+                durationSeconds = durationSec,
+                batteryStartPercent = activeGameSessionStartBattery,
+                batteryEndPercent = endBattery,
+                maxTempCelsius = activeGameSessionMaxTempC,
+                avgPingMs = avgPing
+            )
+            activeGameSessionPkg = ""
+            activeGameSessionName = ""
+            activeGameSessionStartMs = 0L
+            activeGameSessionStartBattery = -1
+            activeGameSessionMaxTempC = 0f
+            activeGameSessionPingSum = 0L
+            activeGameSessionPingCount = 0
+            summary
+        }
+        runCatching { repository.recordGameSessionSummary(snapshot) }
+    }
+
     fun isAnyTunnelCurrentlyRunning(): Boolean {
         if (!::wireGuardTunnelManager.isInitialized) {
             return AegisVpnService.isRunning || GameNetworkVpnService.isRunning
@@ -242,10 +327,16 @@ class AegisApplication : Application() {
     }
 
     fun quickPause5MinutesAsync(onFinished: () -> Unit = {}) {
+        quickPauseMinutesAsync(5, onFinished)
+    }
+
+    fun quickPauseMinutesAsync(minutes: Int = 5, onFinished: () -> Unit = {}) {
         if (!::repository.isInitialized) {
             onFinished()
             return
         }
+        val clampedMin = if (minutes in listOf(5, 15, 30)) minutes else 5
+        val totalSeconds = clampedMin * 60
         appScope.launch {
             try {
                 vpnControlMutex.withLock {
@@ -253,14 +344,14 @@ class AegisApplication : Application() {
                     VpnKeepAliveService.cancelQuickPauseResumeAlarm(this@AegisApplication)
                     runCatching { repository.setVpnDesiredActive(false) }
                     disconnectAllActiveTunnelsOnlyLocked()
-                    vpnStateHolder.setQuickPaused(QUICK_PAUSE_DURATION_SECONDS)
+                    vpnStateHolder.setQuickPaused(totalSeconds)
                     VpnKeepAliveService.startQuickPauseMonitor(this@AegisApplication)
                     VpnKeepAliveService.scheduleQuickPauseResumeAlarm(
                         this@AegisApplication,
-                        QUICK_PAUSE_DURATION_SECONDS * 1000L
+                        totalSeconds * 1000L
                     )
                     quickPauseJob = appScope.launch {
-                        var remaining = QUICK_PAUSE_DURATION_SECONDS
+                        var remaining = totalSeconds
                         while (remaining > 0) {
                             delay(1000L)
                             remaining -= 1
@@ -307,6 +398,7 @@ class AegisApplication : Application() {
         if (!::repository.isInitialized) return
         appScope.launch {
             vpnControlMutex.withLock {
+                finishAndSaveGameSessionSummary()
                 runCatching { repository.setGameNetworkFirewallEnabled(false) }
                 runCatching { repository.disableGameBoosterAndRestore() }
                 vpnStateHolder.clearGameBoosterState()
@@ -336,8 +428,14 @@ class AegisApplication : Application() {
         disconnectAllNonGameVpnTunnelsLocked()
         delay(250L)
         syncKeepAliveForRemoteVpn(false)
+        repository.ensureSeeded()
         val prefs = runCatching { repository.preferencesFlow.first() }.getOrNull()
-        val whitelist = prefs?.gameWhitelistPackages?.toList().orEmpty()
+        val storedSplitApps = runCatching { repository.getSplitTunnelPackages() }.getOrDefault(emptyList())
+        val whitelist = if (prefs != null) {
+            SecurityDataRepository.resolveGameFirewallBypassPackages(prefs, storedSplitApps)
+        } else {
+            SecurityDataRepository.DEFAULT_BYPASS_COMM_PACKAGES
+        }
         val prevGeneration = GameNetworkVpnService.configGeneration
         GameNetworkVpnService.start(this, gamePackage, gameName, whitelist)
         var waited = 0
@@ -421,6 +519,7 @@ class AegisApplication : Application() {
         appScope.launch {
             try {
                 vpnControlMutex.withLock {
+                    finishAndSaveGameSessionSummary()
                     runCatching { repository.disableGameBoosterAndRestore() }
                     runCatching { repository.setGameNetworkFirewallEnabled(false) }
                     vpnStateHolder.clearGameBoosterState()

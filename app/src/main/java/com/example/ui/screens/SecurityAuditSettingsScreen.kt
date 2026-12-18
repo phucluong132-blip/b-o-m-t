@@ -74,6 +74,7 @@ import com.example.ui.theme.VeloTheme
 import com.example.vpn.AuditCheckItem
 import com.example.vpn.AuditSeverity
 import com.example.vpn.NetworkAuditReport
+import com.example.vpn.QuickDnsLatencyResult
 
 @Composable
 fun SecurityAuditSettingsScreen(
@@ -81,6 +82,9 @@ fun SecurityAuditSettingsScreen(
     auditReport: NetworkAuditReport?,
     isAuditing: Boolean,
     isIgnoringBatteryOptimizations: Boolean,
+    quickDnsResult: QuickDnsLatencyResult? = null,
+    isCheckingQuickDns: Boolean = false,
+    onRunQuickDnsCheck: () -> Unit = {},
     onRunAudit: () -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
     onSelectThemeMode: (AppThemeMode) -> Unit = {},
@@ -192,6 +196,72 @@ fun SecurityAuditSettingsScreen(
                                         text = strings.runAuditButton,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            OutlinedButton(
+                                onClick = onRunQuickDnsCheck,
+                                enabled = !isCheckingQuickDns,
+                                border = BorderStroke(1.dp, veloColors.glassBorder),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                    contentColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("quick_dns_leak_check_button")
+                            ) {
+                                if (isCheckingQuickDns) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(strings.quickDnsChecking, maxLines = 1)
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Dns,
+                                        contentDescription = strings.quickDnsTestButton,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = strings.quickDnsTestButton,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            quickDnsResult?.let { dnsRes ->
+                                val statusTint = if (dnsRes.dnsLeakFree) veloColors.emerald else veloColors.amber
+                                val statusText = if (dnsRes.dnsLeakFree) {
+                                    String.format(strings.quickDnsLeakFreeFormat, dnsRes.latencyMs, dnsRes.activeDnsDisplay)
+                                } else {
+                                    String.format(strings.quickDnsLeakWarningFormat, dnsRes.latencyMs, dnsRes.activeDnsDisplay)
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(statusTint.copy(alpha = 0.12f))
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = if (dnsRes.dnsLeakFree) Icons.Filled.CheckCircle else Icons.Filled.WarningAmber,
+                                        contentDescription = null,
+                                        tint = statusTint,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = statusText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = statusTint
                                     )
                                 }
                             }
