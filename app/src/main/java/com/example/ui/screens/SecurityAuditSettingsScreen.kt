@@ -63,9 +63,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.preferences.AppLanguage
 import com.example.data.preferences.AppThemeMode
-import com.example.data.preferences.DnsProvider
 import com.example.data.preferences.PublicWifiProtectionMode
 import com.example.data.preferences.UserSecurityPreferences
+import com.example.ui.components.OfflineMockLocationCard
 import com.example.ui.components.VeloAmbientBackdrop
 import com.example.ui.components.VeloGlassCard
 import com.example.ui.strings.LocalAppStrings
@@ -89,13 +89,14 @@ fun SecurityAuditSettingsScreen(
     onSelectLanguage: (AppLanguage) -> Unit,
     onSelectThemeMode: (AppThemeMode) -> Unit = {},
     onSelectPublicWifiMode: (PublicWifiProtectionMode) -> Unit = {},
-    onSelectDnsProvider: (DnsProvider) -> Unit,
     onToggleKillSwitchAlert: (Boolean) -> Unit,
     onToggleAutoReconnect: (Boolean) -> Unit,
     onToggleIpv6Protection: (Boolean) -> Unit,
     onRequestIgnoreBatteryOptimization: () -> Unit,
     onOpenAlwaysOnVpnSettings: () -> Unit,
     onOpenAutoStartSettings: () -> Unit,
+    onSaveMockLocationCoordinates: (String, String) -> Unit = { _, _ -> },
+    onSaveMockLocationFavorites: (List<com.example.location.MockLocationPreset>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -446,84 +447,6 @@ fun SecurityAuditSettingsScreen(
                     }
                 }
 
-                // Encrypted DNS Provider Selection
-                item {
-                    VeloGlassCard {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Dns,
-                                    contentDescription = strings.dnsProviderTitle,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = strings.dnsProviderTitle,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                                DnsProvider.entries.forEachIndexed { index, provider ->
-                                    if (index > 0) {
-                                        HorizontalDivider(color = veloColors.subtleDivider)
-                                    }
-                                    val selected = preferences.dnsProvider == provider
-                                    val providerLabel = if (provider == DnsProvider.DEFAULT) {
-                                        strings.dnsDefaultLabel
-                                    } else {
-                                        provider.label
-                                    }
-                                    val providerSubtitle = if (provider == DnsProvider.DEFAULT) {
-                                        strings.dnsDefaultDesc
-                                    } else {
-                                        provider.ipAddress
-                                    }
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(
-                                                if (selected) veloColors.emeraldDim
-                                                else androidx.compose.ui.graphics.Color.Transparent
-                                            )
-                                            .clickable { onSelectDnsProvider(provider) }
-                                            .padding(horizontal = 10.dp, vertical = 10.dp)
-                                            .testTag("dns_provider_${provider.name}"),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = providerLabel,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                color = if (selected) veloColors.emerald else MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = providerSubtitle,
-                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        if (selected) {
-                                            Icon(
-                                                imageVector = Icons.Filled.CheckCircle,
-                                                contentDescription = null,
-                                                tint = veloColors.emerald
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
                 // Kill Switch & IPv6 Leak Protection Toggles
                 item {
                     VeloGlassCard {
@@ -621,6 +544,17 @@ fun SecurityAuditSettingsScreen(
                         onRequestIgnoreBatteryOptimization = onRequestIgnoreBatteryOptimization,
                         onOpenAlwaysOnVpnSettings = onOpenAlwaysOnVpnSettings,
                         onOpenAutoStartSettings = onOpenAutoStartSettings
+                    )
+                }
+
+                // Offline Mock Location (non-root TestProvider, independent of internet)
+                item {
+                    OfflineMockLocationCard(
+                        savedLat = preferences.mockLocationLat,
+                        savedLng = preferences.mockLocationLng,
+                        savedFavorites = preferences.mockLocationFavorites,
+                        onSaveCoordinates = onSaveMockLocationCoordinates,
+                        onSaveFavorites = onSaveMockLocationFavorites
                     )
                 }
 
@@ -820,6 +754,13 @@ private fun BatteryOptimizationCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+
+            Text(
+                text = strings.alwaysOnVpnGuideNote,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
 
             OutlinedButton(
                 onClick = onOpenAutoStartSettings,

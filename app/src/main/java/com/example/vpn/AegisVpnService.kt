@@ -12,6 +12,7 @@ import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import android.util.Log
 import com.example.AegisApplication
@@ -92,6 +93,9 @@ class AegisVpnService : VpnService() {
     private var activeWorkersJob: Job? = null
     private var rulesObserverJob: Job? = null
     private var stateObserverJob: Job? = null
+    private var networkRestartJob: Job? = null
+    private var physicalNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    private val networkTransitionTracker = NetworkTransitionTracker(debounceMs = 600L)
 
     private var tunReadBuffer: ByteArray? = null
     private var writePacketBuffer: ByteArray? = null
@@ -192,8 +196,9 @@ class AegisVpnService : VpnService() {
                     return START_NOT_STICKY
                 }
                 isRunning = true
+                registerPhysicalNetworkMonitor()
                 observeStateForNotification()
-                startVpnTunnel()
+                startVpnTunnel(makeBeforeBreak = false)
                 return START_STICKY
             }
         }
@@ -321,10 +326,58 @@ class AegisVpnService : VpnService() {
         }
     }
 
-    private fun startVpnTunnel() {
+    private fun registerPhysicalNetworkMonitor() {
+        if (physicalNetworkCallback != null) return
+        physicalNetworkCallback = VpnNetworkMonitor.registerPhysicalNetworkCallback(
+            context = this,
+            onNetworkReady = { network, transport ->
+                if (!isRunning) return@registerPhysicalNetworkCallback
+                runCatching { setUnderlyingNetworks(arrayOf(network)) }
+                systemDnsServers = resolveUnderlyingSystemDnsServers()
+                if (networkTransitionTracker.onPhysicalNetworkAvailable(transport, SystemClock.elapsedRealtime())) {
+                    scheduleTunnelRestartForNetworkChange()
+                }
+            },
+            onNetworkLost = { _, remainingNetwork ->
+                if (!isRunning) return@registerPhysicalNetworkCallback
+                // Keep tun0 UP on disconnect so apps do not fall back to direct/unprotected routes
+                if (remainingNetwork != null) {
+                    runCatching { setUnderlyingNetworks(arrayOf(remainingNetwork)) }
+                } else {
+                    networkTransitionTracker.onAllPhysicalNetworksLost()
+                    runCatching { setUnderlyingNetworks(emptyArray()) }
+                }
+            }
+        )
+    }
+
+    private fun unregisterPhysicalNetworkMonitor() {
+        VpnNetworkMonitor.unregister(this, physicalNetworkCallback)
+        physicalNetworkCallback = null
+        networkTransitionTracker.reset()
+        networkRestartJob?.cancel()
+        networkRestartJob = null
+    }
+
+    private fun scheduleTunnelRestartForNetworkChange() {
+        networkRestartJob?.cancel()
+        networkRestartJob = serviceScope.launch {
+            kotlinx.coroutines.delay(250L)
+            if (!isRunning) return@launch
+            Log.i("AegisVpnService", "Physical network switched; rebuilding VPN tunnel seamlessly")
+            startVpnTunnel(makeBeforeBreak = true)
+        }
+    }
+
+    private fun startVpnTunnel(makeBeforeBreak: Boolean = false) {
         tunnelJob?.cancel()
         rulesObserverJob?.cancel()
-        closeTunnelDescriptor()
+        val previousPfd: ParcelFileDescriptor? = if (makeBeforeBreak) {
+            vpnInterface
+        } else {
+            closeTunnelDescriptor()
+            null
+        }
 
         val app = application as AegisApplication
         tunnelJob = serviceScope.launch {
@@ -437,7 +490,13 @@ class AegisVpnService : VpnService() {
                     if (ipv6Ready) {
                         runCatching {
                             builder.addDnsServer(VIRTUAL_DNS_V6)
-                            builder.addRoute(VIRTUAL_DNS_V6, 128)
+                            if (prefs.ipv6LeakProtection) {
+                                // Capture all IPv6 traffic (::/0) inside local TUN to prevent carrier IPv6 leaks
+                                // during network loss or Wi-Fi <-> Cellular transitions.
+                                builder.addRoute("::", 0)
+                            } else {
+                                builder.addRoute(VIRTUAL_DNS_V6, 128)
+                            }
                         }
                     }
 
@@ -462,12 +521,20 @@ class AegisVpnService : VpnService() {
 
                 val pfd = builder.establish()
                 if (pfd == null) {
+                    if (previousPfd != null) {
+                        // Keep existing TUN alive rather than dropping to unprotected direct connection
+                        Log.w("AegisVpnService", "Replacement TUN establish() returned null; preserving existing tunnel")
+                        return@launch
+                    }
                     isRunning = false
                     stateHolder.setError("VPN interface could not be established.")
                     stopSelf()
                     return@launch
                 }
                 vpnInterface = pfd
+                if (previousPfd != null && previousPfd !== pfd) {
+                    runCatching { previousPfd.close() }
+                }
                 isRunning = true
                 val activeDnsBadge = if (isPerAppFirewallMode) {
                     if (prefs.dnsProvider == DnsProvider.DEFAULT) "System DNS" else prefs.dnsProvider.ipAddress
@@ -846,6 +913,7 @@ class AegisVpnService : VpnService() {
 
     private fun stopVpnTunnel() {
         isRunning = false
+        unregisterPhysicalNetworkMonitor()
         activeWorkersJob?.cancel()
         activeWorkersJob = null
         tunnelJob?.cancel()
@@ -890,6 +958,7 @@ class AegisVpnService : VpnService() {
     override fun onDestroy() {
         val wasUnexpectedStop = isRunning
         isRunning = false
+        unregisterPhysicalNetworkMonitor()
         activeWorkersJob?.cancel()
         activeWorkersJob = null
         tunnelJob?.cancel()

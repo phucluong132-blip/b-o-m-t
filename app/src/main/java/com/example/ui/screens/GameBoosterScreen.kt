@@ -136,6 +136,9 @@ fun GameBoosterScreen(
     onToggleRotationLock: (Boolean, Activity?) -> Unit,
     onToggleFloatingHud: (Boolean) -> Unit,
     onToggleNetworkFirewall: (Boolean) -> Unit,
+    onToggleGameTurboCompat: (Boolean) -> Unit = {},
+    isIgnoringBatteryOptimizations: Boolean = true,
+    onFixBatteryOptimization: () -> Unit = {},
     onBoostAndPlay: (InstalledAppItem, Activity?) -> Unit,
     onRelaunchGame: (InstalledAppItem) -> Unit = {},
     onStopBooster: (Activity?) -> Unit,
@@ -249,6 +252,51 @@ fun GameBoosterScreen(
                                     color = veloColors.emerald,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
+                            }
+                        }
+                    }
+                }
+
+                // Battery Optimization Warning Banner (opens app battery optimization settings directly)
+                if (!isIgnoringBatteryOptimizations) {
+                    item {
+                        VeloGlassCard(
+                            borderColor = veloColors.amber.copy(alpha = 0.55f),
+                            shape = MaterialTheme.shapes.medium,
+                            onClick = onFixBatteryOptimization,
+                            modifier = Modifier.testTag("game_battery_warning_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(veloColors.amberDim.copy(alpha = 0.45f))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.BatteryChargingFull,
+                                    contentDescription = strings.shieldBatteryWarningTitle,
+                                    tint = veloColors.amber,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = strings.shieldBatteryWarningTitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                TextButton(
+                                    onClick = onFixBatteryOptimization,
+                                    modifier = Modifier.testTag("game_battery_fix_button")
+                                ) {
+                                    Text(
+                                        text = strings.shieldBatteryWarningAction,
+                                        color = veloColors.amber,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }
@@ -597,7 +645,8 @@ fun GameBoosterScreen(
                                     icon = Icons.Filled.PictureInPictureAlt,
                                     title = strings.profileAutoHudLabel,
                                     subtitle = strings.gameOptHudDesc,
-                                    checked = currentProfile.autoHud && systemTelemetry.hasOverlayPermission,
+                                    checked = !preferences.gameTurboCompatMode && currentProfile.autoHud && systemTelemetry.hasOverlayPermission,
+                                    enabled = !preferences.gameTurboCompatMode,
                                     testTag = "profile_auto_hud_switch",
                                     onCheckedChange = { enable ->
                                         if (enable && !systemTelemetry.hasOverlayPermission) {
@@ -612,7 +661,8 @@ fun GameBoosterScreen(
                                     icon = Icons.Filled.LightMode,
                                     title = strings.profileKeepScreenOnLabel,
                                     subtitle = currentGame.appName,
-                                    checked = currentProfile.keepScreenOn,
+                                    checked = !preferences.gameTurboCompatMode && currentProfile.keepScreenOn,
+                                    enabled = !preferences.gameTurboCompatMode,
                                     testTag = "profile_keep_screen_on_switch",
                                     onCheckedChange = { enable ->
                                         onUpdatePerGameProfile(currentProfile.copy(keepScreenOn = enable), activity)
@@ -623,7 +673,8 @@ fun GameBoosterScreen(
                                     icon = Icons.Filled.ScreenLockLandscape,
                                     title = strings.profileRotationLockLabel,
                                     subtitle = strings.gameOptRotationLockDesc,
-                                    checked = currentProfile.rotationLock && systemTelemetry.hasWriteSettingsPermission,
+                                    checked = !preferences.gameTurboCompatMode && currentProfile.rotationLock && systemTelemetry.hasWriteSettingsPermission,
+                                    enabled = !preferences.gameTurboCompatMode,
                                     testTag = "profile_rotation_lock_switch",
                                     onCheckedChange = { enable ->
                                         if (enable && !systemTelemetry.hasWriteSettingsPermission) {
@@ -646,7 +697,8 @@ fun GameBoosterScreen(
                                     icon = Icons.Filled.Lock,
                                     title = strings.profileBrightnessLockLabel,
                                     subtitle = strings.gamePermissionRotationBody,
-                                    checked = currentProfile.brightnessLock && systemTelemetry.hasWriteSettingsPermission,
+                                    checked = !preferences.gameTurboCompatMode && currentProfile.brightnessLock && systemTelemetry.hasWriteSettingsPermission,
+                                    enabled = !preferences.gameTurboCompatMode,
                                     testTag = "profile_brightness_lock_switch",
                                     onCheckedChange = { enable ->
                                         if (enable && !systemTelemetry.hasWriteSettingsPermission) {
@@ -712,6 +764,31 @@ fun GameBoosterScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
 
+                            // 0. Game Turbo / OEM Booster Compatibility Mode
+                            GameOptimizerToggleRow(
+                                icon = Icons.Filled.SportsEsports,
+                                title = strings.gameTurboCompatTitle,
+                                subtitle = strings.gameTurboCompatDesc,
+                                checked = preferences.gameTurboCompatMode,
+                                testTag = "game_turbo_compat_switch",
+                                onCheckedChange = onToggleGameTurboCompat
+                            )
+                            if (preferences.gameTurboCompatMode) {
+                                Text(
+                                    text = strings.gameTurboCompatActiveNote,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = veloColors.emerald,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(veloColors.emeraldDim)
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                        .testTag("game_turbo_compat_note")
+                                )
+                            }
+
+                            HorizontalDivider(color = veloColors.subtleDivider)
+
                             // 1. Background RAM Cache Cleaner
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -764,7 +841,8 @@ fun GameBoosterScreen(
                                 icon = Icons.Filled.DoNotDisturbOn,
                                 title = strings.gameOptDndTitle,
                                 subtitle = strings.gameOptDndDesc,
-                                checked = preferences.gameOptimizeDndEnabled && systemTelemetry.hasDndPermission,
+                                checked = !preferences.gameTurboCompatMode && preferences.gameOptimizeDndEnabled && systemTelemetry.hasDndPermission,
+                                enabled = !preferences.gameTurboCompatMode,
                                 testTag = "game_opt_dnd_switch",
                                 onCheckedChange = { wantEnable ->
                                     if (wantEnable && !systemTelemetry.hasDndPermission) {
@@ -790,7 +868,8 @@ fun GameBoosterScreen(
                                 icon = Icons.Filled.ScreenLockLandscape,
                                 title = strings.gameOptRotationLockTitle,
                                 subtitle = strings.gameOptRotationLockDesc,
-                                checked = preferences.gameOptimizeRotationLockEnabled && systemTelemetry.hasWriteSettingsPermission,
+                                checked = !preferences.gameTurboCompatMode && preferences.gameOptimizeRotationLockEnabled && systemTelemetry.hasWriteSettingsPermission,
+                                enabled = !preferences.gameTurboCompatMode,
                                 testTag = "game_opt_rotation_switch",
                                 onCheckedChange = { wantEnable ->
                                     if (wantEnable && !systemTelemetry.hasWriteSettingsPermission) {
@@ -816,7 +895,8 @@ fun GameBoosterScreen(
                                 icon = Icons.Filled.PictureInPictureAlt,
                                 title = strings.gameOptHudTitle,
                                 subtitle = strings.gameOptHudDesc,
-                                checked = preferences.gameFloatingHudEnabled && systemTelemetry.hasOverlayPermission,
+                                checked = !preferences.gameTurboCompatMode && preferences.gameFloatingHudEnabled && systemTelemetry.hasOverlayPermission,
+                                enabled = !preferences.gameTurboCompatMode,
                                 testTag = "game_opt_hud_switch",
                                 onCheckedChange = { wantEnable ->
                                     if (wantEnable && !systemTelemetry.hasOverlayPermission) {
@@ -1363,30 +1443,37 @@ private fun GameOptimizerToggleRow(
     subtitle: String,
     checked: Boolean,
     testTag: String,
+    enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit
 ) {
     val veloColors = VeloTheme.colors
+    val titleColor = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+    val subtitleColor = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clickable { onCheckedChange(!checked) },
+            .clickable(enabled = enabled) { onCheckedChange(!checked) },
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, contentDescription = title, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(
+            icon,
+            contentDescription = title,
+            tint = subtitleColor
+        )
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = titleColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = subtitleColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1394,6 +1481,7 @@ private fun GameOptimizerToggleRow(
         Spacer(modifier = Modifier.width(8.dp))
         Switch(
             checked = checked,
+            enabled = enabled,
             onCheckedChange = onCheckedChange,
             modifier = Modifier.testTag(testTag),
             colors = SwitchDefaults.colors(

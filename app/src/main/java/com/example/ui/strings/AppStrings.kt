@@ -455,6 +455,36 @@ interface AppStrings {
     val sessionHistoryClear: String
     val sessionDurationMinutesFormat: String
     val sessionDurationSecondsFormat: String
+    val gameTurboCompatTitle: String
+    val gameTurboCompatDesc: String
+    val gameTurboCompatActiveNote: String
+    val alwaysOnVpnGuideNote: String
+    val mockLocationTitle: String
+    val mockLocationSubtitle: String
+    val mockLocationLatLabel: String
+    val mockLocationLngLabel: String
+    val mockLocationStartButton: String
+    val mockLocationStopButton: String
+    val mockLocationActiveBadge: String
+    val mockLocationDevOptionsHint: String
+    val mockLocationOpenDevOptionsButton: String
+    val mockLocationPermissionDenied: String
+    val mockLocationInvalidCoords: String
+    val mockLocationNonRootNote: String
+    val mockLocationPresetsLabel: String
+    val mockLocationSaveFavoriteButton: String
+    val mockLocationSaveDialogTitle: String
+    val mockLocationSaveNameHint: String
+    val mockLocationSaveConfirmButton: String
+    val mockLocationModeLabel: String
+    val mockLocationModeStationary: String
+    val mockLocationModeWalk: String
+    val mockLocationModeDrive: String
+    val mockLocationAccuracyFormat: String
+    val mockLocationIntervalLabel: String
+    val mockLocationJoystickLabel: String
+    val mockLocationStepFormat: String
+    val mockLocationTicksFormat: String
 }
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

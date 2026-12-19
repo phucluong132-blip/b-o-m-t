@@ -372,6 +372,12 @@ class SecurityDataRepository(
     suspend fun setGameFloatingHudEnabled(enabled: Boolean) = prefsRepo.setGameFloatingHudEnabled(enabled)
     suspend fun setGameNetworkFirewallEnabled(enabled: Boolean) =
         prefsRepo.setGameNetworkFirewallEnabled(enabled)
+    suspend fun setGameTurboCompatMode(enabled: Boolean) =
+        prefsRepo.setGameTurboCompatMode(enabled)
+    suspend fun setMockLocationCoordinates(lat: String, lng: String) =
+        prefsRepo.setMockLocationCoordinates(lat, lng)
+    suspend fun setMockLocationFavorites(favorites: List<com.example.location.MockLocationPreset>) =
+        prefsRepo.setMockLocationFavorites(favorites)
     suspend fun setGameWhitelistPackage(packageName: String, allowed: Boolean) =
         prefsRepo.setGameWhitelistPackage(packageName, allowed)
     suspend fun enableGameBooster(packageName: String, appName: String, fastestDnsProvider: DnsProvider) =

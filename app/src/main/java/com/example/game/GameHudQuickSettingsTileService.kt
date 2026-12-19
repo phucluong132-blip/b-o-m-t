@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class GameHudQuickSettingsTileService : TileService() {
@@ -48,16 +49,26 @@ class GameHudQuickSettingsTileService : TileService() {
             return
         }
 
-        if (!Settings.canDrawOverlays(this)) {
-            openOverlayPermissionScreen()
-            return
+        scope.launch {
+            val isCompat = if (app?.repository != null) {
+                runCatching { app.repository.preferencesFlow.first().gameTurboCompatMode }.getOrDefault(false)
+            } else {
+                false
+            }
+            if (isCompat) {
+                updateTile(forceActive = false)
+                return@launch
+            }
+            if (!Settings.canDrawOverlays(this@GameHudQuickSettingsTileService)) {
+                openOverlayPermissionScreen()
+                return@launch
+            }
+            GameHudOverlayService.start(this@GameHudQuickSettingsTileService)
+            scope.launch(Dispatchers.IO) {
+                runCatching { app?.repository?.setGameFloatingHudEnabled(true) }
+            }
+            updateTile(forceActive = true)
         }
-
-        GameHudOverlayService.start(this)
-        scope.launch(Dispatchers.IO) {
-            runCatching { app?.repository?.setGameFloatingHudEnabled(true) }
-        }
-        updateTile(forceActive = true)
     }
 
     @SuppressLint("StartActivityAndCollapseDeprecated")

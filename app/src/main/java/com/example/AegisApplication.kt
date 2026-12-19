@@ -437,7 +437,8 @@ class AegisApplication : Application() {
             SecurityDataRepository.DEFAULT_BYPASS_COMM_PACKAGES
         }
         val prevGeneration = GameNetworkVpnService.configGeneration
-        GameNetworkVpnService.start(this, gamePackage, gameName, whitelist)
+        val blockIpv6 = prefs?.ipv6LeakProtection ?: true
+        GameNetworkVpnService.start(this, gamePackage, gameName, whitelist, blockIpv6 = blockIpv6)
         var waited = 0
         while ((!GameNetworkVpnService.isRunning || GameNetworkVpnService.configGeneration <= prevGeneration) &&
             waited < 1500

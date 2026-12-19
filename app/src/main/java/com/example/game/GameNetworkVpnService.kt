@@ -7,10 +7,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
 import android.net.VpnService
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -18,7 +20,10 @@ import com.example.AegisApplication
 import com.example.MainActivity
 import com.example.R
 import com.example.data.preferences.AppLanguage
+import com.example.vpn.NetworkTransitionTracker
+import com.example.vpn.VpnNetworkMonitor
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,9 +57,14 @@ class GameNetworkVpnService : VpnService() {
     private var wifiLock: WifiManager.WifiLock? = null
 
     private var drainJob: Job? = null
+    private var networkRestartJob: Job? = null
+    private var physicalNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    private val networkTransitionTracker = NetworkTransitionTracker(debounceMs = 600L)
     private var blackholeReadBuffer: ByteArray? = null
     private var activeGamePackage: String = ""
     private var activeGameName: String = ""
+    private var activeWhitelistPackages: List<String> = emptyList()
+    private var activeBlockIpv6: Boolean = true
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -73,8 +83,11 @@ class GameNetworkVpnService : VpnService() {
         val whitelistPackages = intent?.getStringArrayListExtra(EXTRA_WHITELIST_PACKAGES).orEmpty()
             .map { it.trim() }
             .filter { it.isNotBlank() }
+        val blockIpv6 = intent?.getBooleanExtra(EXTRA_BLOCK_IPV6, true) ?: true
         activeGamePackage = gamePackage
         activeGameName = gameName.ifBlank { gamePackage }
+        activeWhitelistPackages = whitelistPackages
+        activeBlockIpv6 = blockIpv6
 
         val promoted = promoteForegroundNotification(activeGameName)
         if (!promoted) {
@@ -89,16 +102,74 @@ class GameNetworkVpnService : VpnService() {
             return START_NOT_STICKY
         }
 
-        startFirewall(gamePackage, activeGameName, whitelistPackages)
+        registerPhysicalNetworkMonitor()
+        startFirewall(gamePackage, activeGameName, whitelistPackages, blockIpv6, makeBeforeBreak = false)
         return START_STICKY
+    }
+
+    private fun registerPhysicalNetworkMonitor() {
+        if (physicalNetworkCallback != null) return
+        physicalNetworkCallback = VpnNetworkMonitor.registerPhysicalNetworkCallback(
+            context = this,
+            onNetworkReady = { network, transport ->
+                if (!isRunning) return@registerPhysicalNetworkCallback
+                runCatching { setUnderlyingNetworks(arrayOf(network)) }
+                if (networkTransitionTracker.onPhysicalNetworkAvailable(transport, SystemClock.elapsedRealtime())) {
+                    scheduleFirewallRestartForNetworkChange()
+                }
+            },
+            onNetworkLost = { _, remainingNetwork ->
+                if (!isRunning) return@registerPhysicalNetworkCallback
+                // Keep blackhole TUN active on disconnect so background apps cannot leak
+                if (remainingNetwork != null) {
+                    runCatching { setUnderlyingNetworks(arrayOf(remainingNetwork)) }
+                } else {
+                    networkTransitionTracker.onAllPhysicalNetworksLost()
+                    runCatching { setUnderlyingNetworks(emptyArray()) }
+                }
+            }
+        )
+    }
+
+    private fun unregisterPhysicalNetworkMonitor() {
+        VpnNetworkMonitor.unregister(this, physicalNetworkCallback)
+        physicalNetworkCallback = null
+        networkTransitionTracker.reset()
+        networkRestartJob?.cancel()
+        networkRestartJob = null
+    }
+
+    private fun scheduleFirewallRestartForNetworkChange() {
+        networkRestartJob?.cancel()
+        networkRestartJob = serviceScope.launch {
+            delay(250L)
+            if (!isRunning) return@launch
+            Log.i(TAG, "Physical network switched; rebuilding Game firewall TUN seamlessly")
+            startFirewall(
+                gamePackage = activeGamePackage,
+                gameLabel = activeGameName,
+                whitelistPackages = activeWhitelistPackages,
+                blockIpv6 = activeBlockIpv6,
+                makeBeforeBreak = true
+            )
+        }
     }
 
     private fun startFirewall(
         gamePackage: String,
         gameLabel: String,
-        whitelistPackages: List<String> = emptyList()
+        whitelistPackages: List<String> = emptyList(),
+        blockIpv6: Boolean = true,
+        makeBeforeBreak: Boolean = false
     ) {
-        tearDownTunOnly()
+        val previousPfd: ParcelFileDescriptor? = if (makeBeforeBreak) {
+            drainJob?.cancel()
+            drainJob = null
+            vpnInterface
+        } else {
+            tearDownTunOnly()
+            null
+        }
 
         val builder = Builder()
             .setSession("Velo Game Network Booster")
@@ -108,9 +179,11 @@ class GameNetworkVpnService : VpnService() {
             .addDnsServer("1.1.1.1")
             .addDnsServer("8.8.8.8")
 
-        runCatching {
-            builder.addAddress("fd00:10::2", 128)
-            builder.addRoute("::", 0)
+        if (blockIpv6) {
+            runCatching {
+                builder.addAddress("fd00:10::2", 128)
+                builder.addRoute("::", 0)
+            }
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -142,12 +215,20 @@ class GameNetworkVpnService : VpnService() {
 
         val established = runCatching { builder.establish() }.getOrNull()
         if (established == null) {
+            if (previousPfd != null) {
+                Log.w(TAG, "Replacement Game TUN establish() returned null; preserving existing tunnel")
+                startBlackholeDrainLoop(previousPfd)
+                return
+            }
             Log.w(TAG, "VpnService.Builder.establish() returned null")
             stopFirewallInternal(notifyBoosterStopped = false)
             return
         }
 
         vpnInterface = established
+        if (previousPfd != null && previousPfd !== established) {
+            runCatching { previousPfd.close() }
+        }
         isRunning = true
         currentGamePackage = gamePackage
         configGeneration++
@@ -321,6 +402,7 @@ class GameNetworkVpnService : VpnService() {
     private fun stopFirewallInternal(notifyBoosterStopped: Boolean) {
         isRunning = false
         currentGamePackage = ""
+        unregisterPhysicalNetworkMonitor()
         tearDownTunOnly()
         releaseLowLatencyWifiLock()
         updateStateHolder(active = false, wifiLocked = false, blockedPackets = 0L)
@@ -352,6 +434,7 @@ class GameNetworkVpnService : VpnService() {
     override fun onDestroy() {
         isRunning = false
         currentGamePackage = ""
+        unregisterPhysicalNetworkMonitor()
         tearDownTunOnly()
         releaseLowLatencyWifiLock()
         updateStateHolder(active = false, wifiLocked = false, blockedPackets = 0L)
@@ -370,6 +453,7 @@ class GameNetworkVpnService : VpnService() {
         const val EXTRA_GAME_PACKAGE = "extra_game_package"
         const val EXTRA_GAME_NAME = "extra_game_name"
         const val EXTRA_WHITELIST_PACKAGES = "extra_whitelist_packages"
+        const val EXTRA_BLOCK_IPV6 = "extra_block_ipv6"
 
         @Volatile
         var isRunning: Boolean = false
@@ -391,7 +475,8 @@ class GameNetworkVpnService : VpnService() {
             context: Context,
             gamePackage: String,
             gameName: String,
-            whitelistPackages: List<String> = emptyList()
+            whitelistPackages: List<String> = emptyList(),
+            blockIpv6: Boolean = true
         ) {
             if (prepare(context) != null) return
             val appCtx = context.applicationContext
@@ -400,6 +485,7 @@ class GameNetworkVpnService : VpnService() {
                 putExtra(EXTRA_GAME_PACKAGE, gamePackage)
                 putExtra(EXTRA_GAME_NAME, gameName)
                 putStringArrayListExtra(EXTRA_WHITELIST_PACKAGES, ArrayList(whitelistPackages.distinct()))
+                putExtra(EXTRA_BLOCK_IPV6, blockIpv6)
             }
             runCatching {
                 ContextCompat.startForegroundService(appCtx, intent)

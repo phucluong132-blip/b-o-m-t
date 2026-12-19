@@ -154,4 +154,260 @@ class VeloFeaturesTest {
         assertEquals(2560L, telemetry.ramUsedMb)
         assertEquals(63, telemetry.ramUsagePercent)
     }
+
+    @Test
+    fun vpnStateHolder_markAndClearSplitTunnelDirty() {
+        val stateHolder = com.example.vpn.VpnStateHolder()
+        assertEquals(false, stateHolder.state.value.splitTunnelPendingApply)
+
+        // Disconnected: marking dirty is a no-op
+        stateHolder.markSplitTunnelDirty()
+        assertEquals(false, stateHolder.state.value.splitTunnelPendingApply)
+
+        // Connected: marking dirty sets pending flag, clearing resets it
+        stateHolder.setConnected("10.88.0.1")
+        stateHolder.markSplitTunnelDirty()
+        assertTrue(stateHolder.state.value.splitTunnelPendingApply)
+
+        stateHolder.clearSplitTunnelDirty()
+        assertEquals(false, stateHolder.state.value.splitTunnelPendingApply)
+    }
+
+    @Test
+    fun hudAlertTracker_enforcesConsecutiveHitsAndCooldowns() {
+        val tracker = com.example.game.HudAlertTracker(
+            thermalCooldownMs = 300_000L,
+            lowRamCooldownMs = 180_000L,
+            lowRamThresholdMb = 450L
+        )
+
+        // Thermal alert requires 2 consecutive samples above threshold
+        assertEquals(false, tracker.onThermalSample(43.5f, 42, nowMs = 1_000L))
+        assertTrue(tracker.onThermalSample(44.0f, 42, nowMs = 2_000L))
+        // Cooldown suppresses repeated alert
+        assertEquals(false, tracker.onThermalSample(45.0f, 42, nowMs = 10_000L))
+        // Below threshold resets counter
+        assertEquals(false, tracker.onThermalSample(40.0f, 42, nowMs = 20_000L))
+        assertEquals(0, tracker.consecutiveThermalHits)
+        // After cooldown expires, still needs 2 consecutive hits
+        assertEquals(false, tracker.onThermalSample(43.0f, 42, nowMs = 310_000L))
+        assertTrue(tracker.onThermalSample(43.2f, 42, nowMs = 312_000L))
+
+        // Low RAM alert requires 2 consecutive valid samples below threshold
+        assertEquals(false, tracker.onLowRamSample(availRamMb = 300L, ramValid = false, nowMs = 1_000L))
+        assertEquals(false, tracker.onLowRamSample(availRamMb = 350L, ramValid = true, nowMs = 2_000L))
+        assertTrue(tracker.onLowRamSample(availRamMb = 320L, ramValid = true, nowMs = 3_000L))
+        assertEquals(false, tracker.onLowRamSample(availRamMb = 250L, ramValid = true, nowMs = 5_000L))
+        assertEquals(false, tracker.onLowRamSample(availRamMb = 600L, ramValid = true, nowMs = 6_000L))
+        assertEquals(0, tracker.consecutiveLowRamHits)
+    }
+
+    @Test
+    fun gameBoosterSystemController_appliesAndRestoresBrightnessLock() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val controller = com.example.game.GameBoosterSystemController(context)
+        android.provider.Settings.System.putInt(
+            context.contentResolver,
+            android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE,
+            android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+        )
+        android.provider.Settings.System.putInt(
+            context.contentResolver,
+            android.provider.Settings.System.SCREEN_BRIGHTNESS,
+            110
+        )
+
+        assertTrue(controller.applyBrightnessLock(lockBrightness = true, targetBrightness = 180))
+        assertEquals(
+            android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL,
+            android.provider.Settings.System.getInt(
+                context.contentResolver,
+                android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE,
+                -1
+            )
+        )
+        assertEquals(
+            180,
+            android.provider.Settings.System.getInt(
+                context.contentResolver,
+                android.provider.Settings.System.SCREEN_BRIGHTNESS,
+                -1
+            )
+        )
+
+        assertTrue(controller.applyBrightnessLock(lockBrightness = false, targetBrightness = null))
+        assertEquals(
+            android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC,
+            android.provider.Settings.System.getInt(
+                context.contentResolver,
+                android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE,
+                -1
+            )
+        )
+        assertEquals(
+            110,
+            android.provider.Settings.System.getInt(
+                context.contentResolver,
+                android.provider.Settings.System.SCREEN_BRIGHTNESS,
+                -1
+            )
+        )
+    }
+
+    @Test
+    fun userSecurityPreferences_newFeatureDefaultsMatchSpec() {
+        val defaults = UserSecurityPreferences()
+        assertEquals(5, defaults.snoozeDurationMinutes)
+        assertEquals(false, defaults.hudPositionLocked)
+        assertEquals(true, defaults.hudAutoFadeEnabled)
+        assertEquals(42, defaults.thermalAlertThresholdC)
+        assertTrue(defaults.perGameProfiles.isEmpty())
+        assertTrue(defaults.gameSessionSummaries.isEmpty())
+    }
+
+    @Test
+    fun preGameCheckMetrics_classifiesStableModerateAndOffline() {
+        val stable = com.example.vpn.NetworkAuditEngine.computePreGameCheckMetrics(listOf(40, 42, 38, 41, 39))
+        assertTrue(stable.online)
+        assertEquals(0, stable.packetLossPercent)
+        assertEquals(com.example.vpn.NetworkStability.STABLE, stable.stability)
+
+        val moderate = com.example.vpn.NetworkAuditEngine.computePreGameCheckMetrics(listOf(90, 120, 100, null, 110))
+        assertTrue(moderate.online)
+        assertEquals(20, moderate.packetLossPercent)
+        assertEquals(com.example.vpn.NetworkStability.MODERATE, moderate.stability)
+
+        val offline = com.example.vpn.NetworkAuditEngine.computePreGameCheckMetrics(listOf(null, null, null, null, null))
+        assertEquals(false, offline.online)
+        assertEquals(100, offline.packetLossPercent)
+        assertEquals(com.example.vpn.NetworkStability.UNSTABLE, offline.stability)
+    }
+
+    @Test
+    fun gameTurboCompatMode_defaultsToFalseAndMockLocationCoordsValid() {
+        val defaults = UserSecurityPreferences()
+        assertEquals(false, defaults.gameTurboCompatMode)
+        val lat = defaults.mockLocationLat.toDoubleOrNull()
+        val lng = defaults.mockLocationLng.toDoubleOrNull()
+        assertTrue(lat != null && lat in -90.0..90.0)
+        assertTrue(lng != null && lng in -180.0..180.0)
+        assertEquals(
+            android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS,
+            com.example.location.MockLocationService.buildDeveloperOptionsIntent().action
+        )
+    }
+
+    @Test
+    fun mockLocationSampleGenerator_producesNaturalOfflineJitterForBothProviders() {
+        val random = kotlin.random.Random(42)
+        val baseLat = 21.028511
+        val baseLng = 105.854444
+        val gps = com.example.location.MockLocationSampleGenerator.buildSample(
+            provider = android.location.LocationManager.GPS_PROVIDER,
+            baseLatitude = baseLat,
+            baseLongitude = baseLng,
+            timeMillis = 1_700_000_000_000L,
+            elapsedRealtimeNanos = 999_000_000L,
+            random = random
+        )
+        val net = com.example.location.MockLocationSampleGenerator.buildSample(
+            provider = android.location.LocationManager.NETWORK_PROVIDER,
+            baseLatitude = baseLat,
+            baseLongitude = baseLng,
+            timeMillis = 1_700_000_000_000L,
+            elapsedRealtimeNanos = 999_000_000L,
+            random = random
+        )
+
+        listOf(gps, net).forEach { sample ->
+            assertTrue(sample.accuracyMeters in 3.0f..8.0f)
+            assertTrue(sample.bearingDegrees in 0.0f..360.0f)
+            assertTrue(sample.speedMetersPerSec >= 0.0f)
+            assertEquals(999_000_000L, sample.elapsedRealtimeNanos)
+            // Coordinate stays close to base (~±1-2m)
+            val latDeltaMeters = kotlin.math.abs(sample.latitude - baseLat) * 111_320.0
+            assertTrue(latDeltaMeters in 0.9..2.1)
+        }
+        assertEquals(android.location.LocationManager.GPS_PROVIDER, gps.provider)
+        assertEquals(android.location.LocationManager.NETWORK_PROVIDER, net.provider)
+    }
+
+    @Test
+    fun networkTransitionTracker_detectsWifiCellularSwitchAndDebounces() {
+        val tracker = com.example.vpn.NetworkTransitionTracker(debounceMs = 600L)
+
+        // Initial connect does not trigger restart
+        assertEquals(
+            false,
+            tracker.onPhysicalNetworkAvailable(com.example.vpn.NetworkTransportKind.WIFI, nowMs = 1_000L)
+        )
+        // Same transport does not trigger restart
+        assertEquals(
+            false,
+            tracker.onPhysicalNetworkAvailable(com.example.vpn.NetworkTransportKind.WIFI, nowMs = 2_000L)
+        )
+        // Wi-Fi -> Cellular triggers seamless VPN rebuild
+        assertTrue(
+            tracker.onPhysicalNetworkAvailable(com.example.vpn.NetworkTransportKind.CELLULAR, nowMs = 3_000L)
+        )
+        // Rapid flip inside debounce window is suppressed
+        assertEquals(
+            false,
+            tracker.onPhysicalNetworkAvailable(com.example.vpn.NetworkTransportKind.WIFI, nowMs = 3_300L)
+        )
+        // Switch after debounce window triggers rebuild
+        assertTrue(
+            tracker.onPhysicalNetworkAvailable(com.example.vpn.NetworkTransportKind.CELLULAR, nowMs = 4_200L)
+        )
+        // Losing all networks resets lastTransport so recovery reconnects cleanly without spurious double-restart
+        tracker.onAllPhysicalNetworksLost()
+        assertEquals(com.example.vpn.NetworkTransportKind.NONE, tracker.lastTransport)
+        assertEquals(
+            false,
+            tracker.onPhysicalNetworkAvailable(com.example.vpn.NetworkTransportKind.WIFI, nowMs = 5_000L)
+        )
+    }
+
+    @Test
+    fun mockLocationUpgrades_parseCoordsNudgeStepAndFavoritesRoundTrip() {
+        val parsed = com.example.location.MockLocationCoordinateParser.parsePair("21.028511, 105.854444")
+        assertTrue(parsed != null)
+        assertEquals(21.028511, parsed!!.first, 0.000001)
+        assertEquals(105.854444, parsed.second, 0.000001)
+        assertEquals(null, com.example.location.MockLocationCoordinateParser.parsePair("99.0, 200.0"))
+        assertEquals(null, com.example.location.MockLocationCoordinateParser.parsePair("not-a-coord"))
+
+        val (nudgedLat, nudgedLng) = com.example.location.MockLocationSampleGenerator.nudgeCoordinates(
+            latitude = 21.028511,
+            longitude = 105.854444,
+            northMeters = 111.32,
+            eastMeters = 0.0
+        )
+        assertTrue(nudgedLat > 21.0294 && nudgedLat < 21.0296)
+        assertEquals(105.854444, nudgedLng, 0.000001)
+
+        val walkStep = com.example.location.MockLocationSampleGenerator.stepMovement(
+            latitude = 21.028511,
+            longitude = 105.854444,
+            mode = com.example.location.MockMovementMode.WALK,
+            intervalSeconds = 2,
+            previousBearingDegrees = 0f,
+            random = kotlin.random.Random(7)
+        )
+        assertTrue(walkStep.speedMetersPerSec > 0.8f)
+        assertTrue(walkStep.latitude != 21.028511 || walkStep.longitude != 105.854444)
+
+        val favorites = listOf(
+            com.example.location.MockLocationPreset("fav_1", "Home", 21.02, 105.85, isBuiltIn = false),
+            com.example.location.MockLocationPreset("fav_2", "Office", 10.77, 106.70, isBuiltIn = false)
+        )
+        val encoded = com.example.data.preferences.UserPreferencesRepository.encodeMockFavorites(favorites)
+        val decoded = com.example.data.preferences.UserPreferencesRepository.decodeMockFavorites(encoded)
+        assertEquals(2, decoded.size)
+        assertEquals("Home", decoded[0].label)
+        assertEquals(106.70, decoded[1].longitude, 0.0001)
+    }
 }
+
+
+

@@ -911,26 +911,34 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             _isActivatingGameBooster.value = true
             try {
                 val latestPrefs = preferences.value
+                val compatMode = latestPrefs.gameTurboCompatMode
                 val profile = latestPrefs.perGameProfiles[game.packageName]
-                val effectiveRotationLock = (profile?.rotationLock ?: latestPrefs.gameOptimizeRotationLockEnabled) &&
-                    gameBoosterSystemController.hasWriteSettingsPermission()
-                val effectiveBrightnessLock = (profile?.brightnessLock ?: false) &&
-                    gameBoosterSystemController.hasWriteSettingsPermission()
-                val effectiveAutoHud = (profile?.autoHud ?: latestPrefs.gameFloatingHudEnabled) &&
-                    gameBoosterSystemController.hasOverlayPermission()
+                if (compatMode) {
+                    // Yield HUD, DND, brightness, and rotation lock to the device's built-in Game Turbo.
+                    GameHudOverlayService.stop(app)
+                    _lastBoostExecution.value = null
+                    refreshSystemTelemetry()
+                } else {
+                    val effectiveRotationLock = (profile?.rotationLock ?: latestPrefs.gameOptimizeRotationLockEnabled) &&
+                        gameBoosterSystemController.hasWriteSettingsPermission()
+                    val effectiveBrightnessLock = (profile?.brightnessLock ?: false) &&
+                        gameBoosterSystemController.hasWriteSettingsPermission()
+                    val effectiveAutoHud = (profile?.autoHud ?: latestPrefs.gameFloatingHudEnabled) &&
+                        gameBoosterSystemController.hasOverlayPermission()
 
-                val boostExec = gameBoosterSystemController.performSystemBoost(
-                    enableDnd = latestPrefs.gameOptimizeDndEnabled && gameBoosterSystemController.hasDndPermission(),
-                    lockLandscape = effectiveRotationLock,
-                    activity = activity,
-                    lockBrightness = effectiveBrightnessLock,
-                    targetBrightness = profile?.lockedBrightnessValue?.takeIf { it > 0 }
-                )
-                _lastBoostExecution.value = boostExec
-                refreshSystemTelemetry()
+                    val boostExec = gameBoosterSystemController.performSystemBoost(
+                        enableDnd = latestPrefs.gameOptimizeDndEnabled && gameBoosterSystemController.hasDndPermission(),
+                        lockLandscape = effectiveRotationLock,
+                        activity = activity,
+                        lockBrightness = effectiveBrightnessLock,
+                        targetBrightness = profile?.lockedBrightnessValue?.takeIf { it > 0 }
+                    )
+                    _lastBoostExecution.value = boostExec
+                    refreshSystemTelemetry()
 
-                if (effectiveAutoHud) {
-                    GameHudOverlayService.start(app)
+                    if (effectiveAutoHud) {
+                        GameHudOverlayService.start(app)
+                    }
                 }
 
                 vpnControlMutex.withLock {
@@ -994,7 +1002,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         _pendingLaunchGamePackage.value = null
     }
 
-    suspend fun resolveGameItemForPackage(packageName: String): InstalledAppItem? {
+    fun resolveGameItemForPackage(packageName: String): InstalledAppItem? {
         val clean = packageName.trim()
         if (clean.isEmpty()) return null
         _allApps.value.firstOrNull { it.packageName == clean }?.let { return it }
@@ -1012,14 +1020,14 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             packageName = clean,
             appName = appLabel,
             icon = null,
-            isSelectedForSplit = clean in repository.getSplitTunnelPackages(),
+            isSelectedForSplit = false,
             isGame = true
         )
     }
 
     fun handleGameShortcutLaunch(packageName: String, activity: Activity?) {
+        val item = resolveGameItemForPackage(packageName) ?: return
         viewModelScope.launch {
-            val item = resolveGameItemForPackage(packageName) ?: return@launch
             runCatching { repository.setSelectedGameApp(item.packageName, item.appName) }
             activateGameNetworkBoost(item, activity = activity, launchAfter = true)
         }
@@ -1122,6 +1130,12 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setGameFloatingHudEnabled(enabled: Boolean) {
         viewModelScope.launch {
+            if (enabled && preferences.value.gameTurboCompatMode) {
+                runCatching { repository.setGameFloatingHudEnabled(false) }
+                GameHudOverlayService.stop(app)
+                refreshSystemTelemetry()
+                return@launch
+            }
             if (enabled && !gameBoosterSystemController.hasOverlayPermission()) {
                 runCatching { repository.setGameFloatingHudEnabled(false) }
                 refreshSystemTelemetry()
@@ -1134,6 +1148,29 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                 GameHudOverlayService.stop(app)
             }
             refreshSystemTelemetry()
+        }
+    }
+
+    fun setGameTurboCompatMode(enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching { repository.setGameTurboCompatMode(enabled) }
+            if (enabled) {
+                GameHudOverlayService.stop(app)
+                runCatching { repository.setGameFloatingHudEnabled(false) }
+            }
+            refreshSystemTelemetry()
+        }
+    }
+
+    fun setMockLocationCoordinates(lat: String, lng: String) {
+        viewModelScope.launch {
+            runCatching { repository.setMockLocationCoordinates(lat, lng) }
+        }
+    }
+
+    fun setMockLocationFavorites(favorites: List<com.example.location.MockLocationPreset>) {
+        viewModelScope.launch {
+            runCatching { repository.setMockLocationFavorites(favorites) }
         }
     }
 
@@ -1190,7 +1227,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             val state = vpnState.value
             val isActiveForGame = (state.isGameBoosterActive || state.isGameNetworkFirewallActive) &&
                 state.boostedGamePackage == profile.packageName
-            if (isActiveForGame) {
+            if (isActiveForGame && !preferences.value.gameTurboCompatMode) {
                 if (gameBoosterSystemController.hasWriteSettingsPermission()) {
                     gameBoosterSystemController.applyRotationLock(profile.rotationLock, activity)
                     gameBoosterSystemController.applyBrightnessLock(

@@ -240,7 +240,8 @@ fun AegisRootApp(
         servers.firstOrNull { it.isSelected } ?: servers.firstOrNull()
     }
 
-    val keepScreenOnActive = (vpnState.isGameBoosterActive || vpnState.isGameNetworkFirewallActive) &&
+    val keepScreenOnActive = !preferences.gameTurboCompatMode &&
+        (vpnState.isGameBoosterActive || vpnState.isGameNetworkFirewallActive) &&
         vpnState.boostedGamePackage.isNotBlank() &&
         preferences.perGameProfiles[vpnState.boostedGamePackage]?.keepScreenOn == true
     DisposableEffect(keepScreenOnActive) {
@@ -930,6 +931,9 @@ fun AegisRootApp(
                                 onToggleRotationLock = viewModel::setGameOptimizeRotationLockEnabled,
                                 onToggleFloatingHud = viewModel::setGameFloatingHudEnabled,
                                 onToggleNetworkFirewall = requestToggleGameNetworkFirewall,
+                                onToggleGameTurboCompat = viewModel::setGameTurboCompatMode,
+                                isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
+                                onFixBatteryOptimization = requestIgnoreBatteryOptimization,
                                 onBoostAndPlay = requestBoostAndPlayGameWithActivity,
                                 onRelaunchGame = { game -> viewModel.launchBoostedGame(game.packageName) },
                                 onStopBooster = viewModel::deactivateGameBooster,
@@ -1089,13 +1093,14 @@ fun AegisRootApp(
                                 onSelectLanguage = viewModel::setLanguage,
                                 onSelectThemeMode = viewModel::setThemeMode,
                                 onSelectPublicWifiMode = viewModel::setPublicWifiMode,
-                                onSelectDnsProvider = viewModel::setDnsProvider,
                                 onToggleKillSwitchAlert = viewModel::setKillSwitchAlert,
                                 onToggleAutoReconnect = viewModel::setAutoReconnectEnabled,
                                 onToggleIpv6Protection = viewModel::setIpv6Protection,
                                 onRequestIgnoreBatteryOptimization = requestIgnoreBatteryOptimization,
                                 onOpenAlwaysOnVpnSettings = { openAlwaysOnVpnSettings(context) },
-                                onOpenAutoStartSettings = { openOemAutoStartOrAppSettings(context) }
+                                onOpenAutoStartSettings = { openOemAutoStartOrAppSettings(context) },
+                                onSaveMockLocationCoordinates = viewModel::setMockLocationCoordinates,
+                                onSaveMockLocationFavorites = viewModel::setMockLocationFavorites
                             )
                         }
 
@@ -1411,7 +1416,9 @@ private fun launchBatteryOptimizationSettings(
     val launched = runCatching { launcher.launch(directIntent) }.isSuccess
     if (!launched) {
         val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-        runCatching { launcher.launch(fallback) }
+        if (runCatching { launcher.launch(fallback) }.isFailure) {
+            openAppDetailsSettings(context)
+        }
     }
 }
 

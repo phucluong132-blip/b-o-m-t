@@ -110,12 +110,16 @@ data class UserSecurityPreferences(
     val gameOptimizeRotationLockEnabled: Boolean = true,
     val gameFloatingHudEnabled: Boolean = false,
     val gameNetworkFirewallEnabled: Boolean = false,
+    val gameTurboCompatMode: Boolean = false,
     val gameWhitelistPackages: Set<String> = emptySet(),
     val hudPositionLocked: Boolean = false,
     val hudAutoFadeEnabled: Boolean = true,
     val thermalAlertThresholdC: Int = 42,
     val perGameProfiles: Map<String, PerGameProfile> = emptyMap(),
     val gameSessionSummaries: List<GameSessionSummary> = emptyList(),
+    val mockLocationLat: String = "21.028511",
+    val mockLocationLng: String = "105.854444",
+    val mockLocationFavorites: List<com.example.location.MockLocationPreset> = emptyList(),
     val updateRepo: String = AppUpdateManager.DEFAULT_UPDATE_REPO
 )
 
@@ -152,12 +156,16 @@ class UserPreferencesRepository(private val context: Context) {
         val GAME_OPT_ROTATION_LOCK = booleanPreferencesKey("game_opt_rotation_lock")
         val GAME_FLOATING_HUD = booleanPreferencesKey("game_floating_hud_enabled")
         val GAME_NETWORK_FIREWALL = booleanPreferencesKey("game_network_firewall_enabled")
+        val GAME_TURBO_COMPAT_MODE = booleanPreferencesKey("game_turbo_compat_mode")
         val GAME_WHITELIST_PACKAGES = stringSetPreferencesKey("game_whitelist_packages")
         val HUD_POSITION_LOCKED = booleanPreferencesKey("hud_position_locked")
         val HUD_AUTO_FADE_ENABLED = booleanPreferencesKey("hud_auto_fade_enabled")
         val THERMAL_ALERT_THRESHOLD_C = intPreferencesKey("thermal_alert_threshold_c")
         val PER_GAME_PROFILES_JSON = stringPreferencesKey("per_game_profiles_json")
         val GAME_SESSION_SUMMARIES_JSON = stringPreferencesKey("game_session_summaries_json")
+        val MOCK_LOCATION_LAT = stringPreferencesKey("mock_location_lat")
+        val MOCK_LOCATION_LNG = stringPreferencesKey("mock_location_lng")
+        val MOCK_LOCATION_FAVORITES_JSON = stringPreferencesKey("mock_location_favorites_json")
     }
 
     val preferencesFlow: Flow<UserSecurityPreferences> = context.aegisDataStore.data.map { prefs ->
@@ -209,12 +217,16 @@ class UserPreferencesRepository(private val context: Context) {
             gameOptimizeRotationLockEnabled = prefs[Keys.GAME_OPT_ROTATION_LOCK] ?: true,
             gameFloatingHudEnabled = prefs[Keys.GAME_FLOATING_HUD] ?: false,
             gameNetworkFirewallEnabled = prefs[Keys.GAME_NETWORK_FIREWALL] ?: false,
+            gameTurboCompatMode = prefs[Keys.GAME_TURBO_COMPAT_MODE] ?: false,
             gameWhitelistPackages = prefs[Keys.GAME_WHITELIST_PACKAGES] ?: emptySet(),
             hudPositionLocked = prefs[Keys.HUD_POSITION_LOCKED] ?: false,
             hudAutoFadeEnabled = prefs[Keys.HUD_AUTO_FADE_ENABLED] ?: true,
             thermalAlertThresholdC = validThermal,
             perGameProfiles = decodePerGameProfiles(prefs[Keys.PER_GAME_PROFILES_JSON]),
             gameSessionSummaries = decodeGameSessions(prefs[Keys.GAME_SESSION_SUMMARIES_JSON]),
+            mockLocationLat = prefs[Keys.MOCK_LOCATION_LAT].orEmpty().ifBlank { "21.028511" },
+            mockLocationLng = prefs[Keys.MOCK_LOCATION_LNG].orEmpty().ifBlank { "105.854444" },
+            mockLocationFavorites = decodeMockFavorites(prefs[Keys.MOCK_LOCATION_FAVORITES_JSON]),
             updateRepo = AppUpdateManager.DEFAULT_UPDATE_REPO
         )
     }
@@ -344,6 +356,23 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setGameNetworkFirewallEnabled(enabled: Boolean) {
         context.aegisDataStore.edit { it[Keys.GAME_NETWORK_FIREWALL] = enabled }
+    }
+
+    suspend fun setGameTurboCompatMode(enabled: Boolean) {
+        context.aegisDataStore.edit { it[Keys.GAME_TURBO_COMPAT_MODE] = enabled }
+    }
+
+    suspend fun setMockLocationCoordinates(lat: String, lng: String) {
+        context.aegisDataStore.edit {
+            it[Keys.MOCK_LOCATION_LAT] = lat.trim()
+            it[Keys.MOCK_LOCATION_LNG] = lng.trim()
+        }
+    }
+
+    suspend fun setMockLocationFavorites(favorites: List<com.example.location.MockLocationPreset>) {
+        context.aegisDataStore.edit {
+            it[Keys.MOCK_LOCATION_FAVORITES_JSON] = encodeMockFavorites(favorites)
+        }
     }
 
     suspend fun setGameWhitelistPackage(packageName: String, allowed: Boolean) {
@@ -508,6 +537,49 @@ class UserPreferencesRepository(private val context: Context) {
                             batteryEndPercent = obj.optInt("batteryEndPercent", -1),
                             maxTempCelsius = obj.optDouble("maxTempCelsius", 0.0).toFloat(),
                             avgPingMs = obj.optInt("avgPingMs", -1)
+                        )
+                    )
+                }
+                list
+            }.getOrDefault(emptyList())
+        }
+
+        const val MAX_MOCK_FAVORITES = 10
+
+        fun encodeMockFavorites(favorites: List<com.example.location.MockLocationPreset>): String {
+            val array = JSONArray()
+            favorites.take(MAX_MOCK_FAVORITES).forEach { p ->
+                val obj = JSONObject()
+                obj.put("id", p.id)
+                obj.put("label", p.label)
+                obj.put("lat", p.latitude)
+                obj.put("lng", p.longitude)
+                array.put(obj)
+            }
+            return array.toString()
+        }
+
+        fun decodeMockFavorites(raw: String?): List<com.example.location.MockLocationPreset> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return runCatching {
+                val array = JSONArray(raw)
+                val limit = minOf(array.length(), MAX_MOCK_FAVORITES)
+                val list = ArrayList<com.example.location.MockLocationPreset>(limit)
+                for (i in 0 until limit) {
+                    val obj = array.optJSONObject(i) ?: continue
+                    val id = obj.optString("id", "").trim()
+                    val label = obj.optString("label", "").trim()
+                    val lat = obj.optDouble("lat", Double.NaN)
+                    val lng = obj.optDouble("lng", Double.NaN)
+                    if (id.isEmpty() || label.isEmpty() || lat.isNaN() || lng.isNaN()) continue
+                    if (lat !in -90.0..90.0 || lng !in -180.0..180.0) continue
+                    list.add(
+                        com.example.location.MockLocationPreset(
+                            id = id,
+                            label = label,
+                            latitude = lat,
+                            longitude = lng,
+                            isBuiltIn = false
                         )
                     )
                 }
