@@ -118,6 +118,7 @@ import com.example.data.local.VpnProtocol
 import com.example.data.local.VpnServerProfile
 import com.example.data.preferences.AppLanguage
 import com.example.data.preferences.AppThemeMode
+import com.example.data.preferences.SecurityQuickMode
 import com.example.data.preferences.UserSecurityPreferences
 import com.example.data.repository.InstalledAppItem
 import com.example.ui.components.AutoIpRotationCard
@@ -199,6 +200,7 @@ fun ShieldScreen(
     onClearLogs: () -> Unit,
     onExportRulePack: () -> Unit = {},
     onImportRulePack: () -> Unit = {},
+    onSelectQuickMode: (SecurityQuickMode) -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -533,6 +535,17 @@ fun ShieldScreen(
                             )
                         }
                     }
+                }
+
+                // 3 Quick Modes bar (Max Security / Gaming / Battery Saver)
+                item {
+                    QuickModesRow(
+                        activeMode = preferences.activeQuickMode,
+                        onSelectMode = { mode ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectQuickMode(mode)
+                        }
+                    )
                 }
 
                 // Collapsible Section 1: Filters, 7-day chart & recent blocked logs
@@ -1454,3 +1467,74 @@ private fun QuickToolTile(
         }
     }
 }
+
+@Composable
+private fun QuickModesRow(
+    activeMode: SecurityQuickMode,
+    onSelectMode: (SecurityQuickMode) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val veloColors = VeloTheme.colors
+    val modes = listOf(
+        Triple(SecurityQuickMode.MAX_SECURITY, strings.quickModeMaxSecurity, Icons.Filled.Security),
+        Triple(SecurityQuickMode.GAMING, strings.quickModeGaming, Icons.Filled.SportsEsports),
+        Triple(SecurityQuickMode.BATTERY_SAVER, strings.quickModeBatterySaver, Icons.Filled.BatteryChargingFull)
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = strings.quickModesLabel,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("quick_modes_row"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            modes.forEach { (mode, label, icon) ->
+                val isSelected = activeMode == mode
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isSelected) veloColors.emeraldDim else veloColors.glassSurface,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isSelected) veloColors.emerald.copy(alpha = 0.65f) else veloColors.glassBorder
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onSelectMode(mode) }
+                        .testTag("quick_mode_${mode.name}")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = label,
+                            tint = if (isSelected) veloColors.emerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (isSelected) veloColors.emerald else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+

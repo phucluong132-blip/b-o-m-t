@@ -244,6 +244,9 @@ fun AegisRootApp(
     var pendingGameBoostItem by remember { mutableStateOf<com.example.data.repository.InstalledAppItem?>(null) }
     var pendingNetworkFirewallToggle by remember { mutableStateOf(false) }
     var pendingExportRulePackJson by remember { mutableStateOf<String?>(null) }
+    var pendingExportBackupJson by remember { mutableStateOf<String?>(null) }
+    var showWhatsNewDialog by remember { mutableStateOf(false) }
+    var diagnosticsTick by remember { mutableStateOf(0) }
     val wireGuardPoolCount = remember(servers) {
         servers.count { !it.isLocalDnsOnly && it.rawConfig.isNotBlank() }
     }
@@ -273,6 +276,7 @@ fun AegisRootApp(
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshBatteryOptimizationStatus()
                 viewModel.syncGameBoosterPermissionsOnResume()
+                diagnosticsTick++
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -337,6 +341,70 @@ fun AegisRootApp(
                     scope.launch { snackbarHostState.showSnackbar(strings.importRulesErrorMessage) }
                 }
             )
+        }
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        val json = pendingExportBackupJson
+        pendingExportBackupJson = null
+        if (uri == null || json.isNullOrBlank()) return@rememberLauncherForActivityResult
+        val written = runCatching {
+            context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { writer ->
+                writer.write(json)
+            }
+            true
+        }.getOrDefault(false)
+        if (written) {
+            scope.launch { snackbarHostState.showSnackbar(strings.backupExportSuccess) }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val raw = runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull().orEmpty()
+        if (raw.isBlank()) {
+            scope.launch { snackbarHostState.showSnackbar(strings.backupImportError) }
+            return@rememberLauncherForActivityResult
+        }
+        viewModel.importFullBackupJson(raw) { res ->
+            res.fold(
+                onSuccess = {
+                    scope.launch { snackbarHostState.showSnackbar(strings.backupImportSuccess) }
+                },
+                onFailure = {
+                    scope.launch { snackbarHostState.showSnackbar(strings.backupImportError) }
+                }
+            )
+        }
+    }
+
+    val diagnosticsSnapshot = remember(
+        diagnosticsTick,
+        vpnState.connectionState,
+        preferences.killSwitchAlertEnabled,
+        preferences.ipv6LeakProtection,
+        isIgnoringBatteryOptimizations
+    ) {
+        com.example.system.SystemDiagnosticsHelper.collect(
+            context = context,
+            isVpnConnected = vpnState.connectionState == VpnConnectionState.CONNECTED,
+            killSwitchAlertEnabled = preferences.killSwitchAlertEnabled,
+            ipv6ProtectionEnabled = preferences.ipv6LeakProtection,
+            isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations
+        )
+    }
+
+    LaunchedEffect(preferences.hasCompletedOnboarding, preferences.lastSeenWhatsNewVersion) {
+        if (preferences.hasCompletedOnboarding &&
+            preferences.lastSeenWhatsNewVersion != com.example.BuildConfig.VERSION_NAME
+        ) {
+            showWhatsNewDialog = true
         }
     }
 
@@ -826,6 +894,23 @@ fun AegisRootApp(
                                 onImportRulePack = {
                                     importRulePackLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                                 },
+                                onSelectQuickMode = { mode ->
+                                    viewModel.applySecurityQuickMode(mode) {
+                                        val label = when (mode) {
+                                            com.example.data.preferences.SecurityQuickMode.MAX_SECURITY -> strings.quickModeMaxSecurity
+                                            com.example.data.preferences.SecurityQuickMode.GAMING -> strings.quickModeGaming
+                                            com.example.data.preferences.SecurityQuickMode.BATTERY_SAVER -> strings.quickModeBatterySaver
+                                            com.example.data.preferences.SecurityQuickMode.NONE -> ""
+                                        }
+                                        if (label.isNotBlank()) {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    String.format(strings.quickModeAppliedFormat, label)
+                                                )
+                                            }
+                                        }
+                                    }
+                                },
                                 onShowMessage = { msg ->
                                     scope.launch { snackbarHostState.showSnackbar(msg) }
                                 }
@@ -1065,7 +1150,35 @@ fun AegisRootApp(
                                 onOpenAlwaysOnVpnSettings = { openAlwaysOnVpnSettings(context) },
                                 onOpenAutoStartSettings = { OemBatteryHelper.openOemAutoStartSettings(context) },
                                 onSaveMockLocationCoordinates = viewModel::setMockLocationCoordinates,
-                                onSaveMockLocationFavorites = viewModel::setMockLocationFavorites
+                                onSaveMockLocationFavorites = viewModel::setMockLocationFavorites,
+                                diagnosticsSnapshot = diagnosticsSnapshot,
+                                onRefreshDiagnostics = {
+                                    viewModel.refreshBatteryOptimizationStatus()
+                                    diagnosticsTick++
+                                },
+                                onOpenDeveloperOptions = {
+                                    runCatching {
+                                        context.startActivity(
+                                            com.example.location.MockLocationService.buildDeveloperOptionsIntent()
+                                        )
+                                    }
+                                },
+                                onOpenNotificationSettings = {
+                                    runCatching {
+                                        context.startActivity(
+                                            com.example.system.SystemDiagnosticsHelper.buildNotificationSettingsIntent(context)
+                                        )
+                                    }
+                                },
+                                onExportBackupJson = {
+                                    viewModel.exportFullBackupJson { json ->
+                                        pendingExportBackupJson = json
+                                        exportBackupLauncher.launch("aegisguard-backup-v2.json")
+                                    }
+                                },
+                                onImportBackupJson = {
+                                    importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                }
                             )
                         }
 
@@ -1082,7 +1195,8 @@ fun AegisRootApp(
                                 onOpenUpdateInBrowser = viewModel::openUpdateInBrowser,
                                 onCancelUpdateDownload = viewModel::cancelUpdateDownload,
                                 onOpenDownloads = viewModel::openSystemDownloads,
-                                onOpenRollbackPicker = viewModel::openRollbackVersionPicker
+                                onOpenRollbackPicker = viewModel::openRollbackVersionPicker,
+                                onOpenWhatsNew = { showWhatsNewDialog = true }
                             )
                         }
                     }
@@ -1153,6 +1267,15 @@ fun AegisRootApp(
             onBackToList = viewModel::backToRollbackVersionList,
             onDismiss = viewModel::dismissRollbackDialog
         )
+
+        if (showWhatsNewDialog && !shouldShowOnboarding && !showDisclosureDialog) {
+            com.example.ui.components.WhatsNewDialog(
+                onDismiss = {
+                    showWhatsNewDialog = false
+                    viewModel.markWhatsNewSeen(com.example.BuildConfig.VERSION_NAME)
+                }
+            )
+        }
     }
 }
 

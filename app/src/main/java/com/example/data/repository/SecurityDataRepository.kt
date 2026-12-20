@@ -390,6 +390,62 @@ class SecurityDataRepository(
     suspend fun upsertPerGameProfile(profile: PerGameProfile) = prefsRepo.upsertPerGameProfile(profile)
     suspend fun recordGameSessionSummary(summary: GameSessionSummary) = prefsRepo.recordGameSessionSummary(summary)
     suspend fun clearGameSessionSummaries() = prefsRepo.clearGameSessionSummaries()
+    suspend fun setLastSeenWhatsNewVersion(versionName: String) =
+        prefsRepo.setLastSeenWhatsNewVersion(versionName)
+    suspend fun applySecurityQuickMode(mode: com.example.data.preferences.SecurityQuickMode) =
+        prefsRepo.applySecurityQuickMode(mode)
+
+    suspend fun exportFullBackupJson(): String = withContext(Dispatchers.IO) {
+        val prefs = prefsRepo.preferencesFlow.first()
+        val splitPkgs = splitTunnelDao.getSelectedPackages()
+        com.example.data.preferences.AegisBackupCodec.encode(
+            com.example.data.preferences.AegisBackupPayload(
+                language = prefs.language,
+                themeMode = prefs.themeMode,
+                publicWifiMode = prefs.publicWifiMode,
+                adBlockEnabled = prefs.adBlockEnabled,
+                trackerBlockEnabled = prefs.trackerBlockEnabled,
+                malwareBlockEnabled = prefs.malwareBlockEnabled,
+                socialBlockEnabled = prefs.socialBlockEnabled,
+                gamblingBlockEnabled = prefs.gamblingBlockEnabled,
+                splitTunnelMode = prefs.splitTunnelMode,
+                dnsProvider = prefs.dnsProvider,
+                killSwitchAlertEnabled = prefs.killSwitchAlertEnabled,
+                ipv6LeakProtection = prefs.ipv6LeakProtection,
+                autoReconnectEnabled = prefs.autoReconnectEnabled,
+                autoIpRotationEnabled = prefs.autoIpRotationEnabled,
+                autoIpRotationIntervalMinutes = prefs.autoIpRotationIntervalMinutes,
+                snoozeDurationMinutes = prefs.snoozeDurationMinutes,
+                gameTurboCompatMode = prefs.gameTurboCompatMode,
+                gameOptimizeDndEnabled = prefs.gameOptimizeDndEnabled,
+                gameOptimizeRotationLockEnabled = prefs.gameOptimizeRotationLockEnabled,
+                gameFloatingHudEnabled = prefs.gameFloatingHudEnabled,
+                hudPositionLocked = prefs.hudPositionLocked,
+                hudAutoFadeEnabled = prefs.hudAutoFadeEnabled,
+                thermalAlertThresholdC = prefs.thermalAlertThresholdC,
+                activeQuickMode = prefs.activeQuickMode,
+                customGamePackages = prefs.customGamePackages,
+                gameWhitelistPackages = prefs.gameWhitelistPackages,
+                perGameProfiles = prefs.perGameProfiles,
+                splitTunnelPackages = splitPkgs,
+                mockLocationLat = prefs.mockLocationLat,
+                mockLocationLng = prefs.mockLocationLng,
+                mockLocationFavorites = prefs.mockLocationFavorites
+            )
+        )
+    }
+
+    suspend fun importFullBackupJson(rawJson: String): Result<com.example.data.preferences.AegisBackupPayload> =
+        withContext(Dispatchers.IO) {
+            val payload = com.example.data.preferences.AegisBackupCodec.decode(rawJson)
+                .getOrElse { return@withContext Result.failure(it) }
+            prefsRepo.restoreFromBackup(payload)
+            splitTunnelDao.clearAll()
+            payload.splitTunnelPackages.forEach { pkg ->
+                splitTunnelDao.upsert(SplitTunnelAppEntity(packageName = pkg, isBypassed = true))
+            }
+            Result.success(payload)
+        }
 
     companion object {
         val DEFAULT_BYPASS_COMM_PACKAGES = listOf(

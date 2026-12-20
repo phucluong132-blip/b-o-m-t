@@ -505,6 +505,52 @@ interface AppStrings {
     val gameSectionNetworkSummary: String
     val serversSectionAdvancedTitle: String
     val serversSectionAdvancedSummary: String
+    // v2.0.0 strings
+    val whatsNewTitle: String
+    val whatsNewSubtitle: String
+    val whatsNewItemSecurity: String
+    val whatsNewItemGame: String
+    val whatsNewItemGps: String
+    val whatsNewItemBackup: String
+    val whatsNewConfirmButton: String
+    val aboutWhatsNewButton: String
+    val diagnosticsTitle: String
+    val diagnosticsSummaryFormat: String
+    val diagnosticsVpnKillSwitch: String
+    val diagnosticsMockLocation: String
+    val diagnosticsBatteryOpt: String
+    val diagnosticsNotifications: String
+    val diagnosticsOkBadge: String
+    val diagnosticsMissingBadge: String
+    val diagnosticsSetupButton: String
+    val diagnosticsRefreshButton: String
+    val quickModesLabel: String
+    val quickModeMaxSecurity: String
+    val quickModeGaming: String
+    val quickModeBatterySaver: String
+    val quickModeAppliedFormat: String
+    val backupCardTitle: String
+    val backupCardSubtitle: String
+    val backupExportButton: String
+    val backupImportButton: String
+    val backupExportSuccess: String
+    val backupImportSuccess: String
+    val backupImportError: String
+    val gamePreMatchTitle: String
+    val gamePreMatchPingLabel: String
+    val gamePreMatchTempLabel: String
+    val gamePreMatchTurboNote: String
+    val gameSessionFilterAll: String
+    val gameSessionFilterHot: String
+    val gameSessionFilterHighPing: String
+    val gameSessionClearConfirmTitle: String
+    val gameSessionClearConfirmBody: String
+    val mockLocationSaveNoteHint: String
+    val mockLocationSetDefaultLabel: String
+    val mockLocationDefaultBadge: String
+    val mockLocationAllProvidersOkFormat: String
+    val mockLocationPartialProvidersFormat: String
+    val mockLocationStandbyHint: String
 }
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

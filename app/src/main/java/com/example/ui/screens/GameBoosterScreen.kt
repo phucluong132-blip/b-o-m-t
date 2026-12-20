@@ -161,6 +161,8 @@ fun GameBoosterScreen(
     var showManualAddDialog by remember { mutableStateOf(false) }
     var showWhitelistDialog by remember { mutableStateOf(false) }
     var showOverlayPermissionDialog by remember { mutableStateOf(false) }
+    var showClearSessionsDialog by remember { mutableStateOf(false) }
+    var sessionFilter by rememberSaveable { mutableStateOf(GameSessionFilter.ALL) }
     var gamesSectionExpanded by rememberSaveable { mutableStateOf(false) }
     var hudSectionExpanded by rememberSaveable { mutableStateOf(false) }
     var networkSectionExpanded by rememberSaveable { mutableStateOf(false) }
@@ -277,6 +279,18 @@ fun GameBoosterScreen(
                             actionTestTag = "game_battery_fix_button"
                         )
                     }
+                }
+
+                // Compact Pre-match Summary Card (Ping/Jitter, Battery Temp, Game Turbo reminder)
+                item {
+                    PreMatchSummaryCard(
+                        pingMs = pingMs,
+                        jitterMs = gamingLatency?.jitterMs ?: 0,
+                        batteryTempCelsius = systemTelemetry.batteryTempCelsius,
+                        gameTurboCompatMode = preferences.gameTurboCompatMode,
+                        pingColor = pingColor,
+                        tempColor = tempColor
+                    )
                 }
 
                 // Real-time Hardware & Network Telemetry Grid (100% real sensors, 0% mock)
@@ -1298,6 +1312,9 @@ fun GameBoosterScreen(
                     }
 
                             if (preferences.gameSessionSummaries.isNotEmpty()) {
+                                val displayedSessions = remember(preferences.gameSessionSummaries, sessionFilter) {
+                                    filterAndSortGameSessions(preferences.gameSessionSummaries, sessionFilter).take(5)
+                                }
                                 VeloGlassCard {
                                     Column(
                                         modifier = Modifier.padding(14.dp),
@@ -1325,7 +1342,7 @@ fun GameBoosterScreen(
                                                 )
                                             }
                                             TextButton(
-                                                onClick = onClearSessionHistory,
+                                                onClick = { showClearSessionsDialog = true },
                                                 modifier = Modifier
                                                     .heightIn(min = 48.dp)
                                                     .testTag("game_sessions_clear_button")
@@ -1333,7 +1350,34 @@ fun GameBoosterScreen(
                                                 Text(strings.sessionHistoryClear)
                                             }
                                         }
-                                        preferences.gameSessionSummaries.take(5).forEachIndexed { idx, session ->
+                                        // Session filter chips (All / Peak Temp / Peak Ping)
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.testTag("game_session_filter_row")
+                                        ) {
+                                            items(GameSessionFilter.entries) { filter ->
+                                                val label = when (filter) {
+                                                    GameSessionFilter.ALL -> strings.gameSessionFilterAll
+                                                    GameSessionFilter.HIGHEST_TEMP -> strings.gameSessionFilterHot
+                                                    GameSessionFilter.HIGHEST_PING -> strings.gameSessionFilterHighPing
+                                                }
+                                                FilterChip(
+                                                    selected = sessionFilter == filter,
+                                                    onClick = { sessionFilter = filter },
+                                                    colors = FilterChipDefaults.filterChipColors(
+                                                        selectedContainerColor = veloColors.emeraldDim,
+                                                        selectedLabelColor = veloColors.emerald
+                                                    ),
+                                                    label = {
+                                                        Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                                    },
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("game_session_filter_${filter.name}")
+                                                )
+                                            }
+                                        }
+                                        displayedSessions.forEachIndexed { idx, session ->
                                             if (idx > 0) {
                                                 HorizontalDivider(color = veloColors.subtleDivider)
                                             }
@@ -1386,6 +1430,120 @@ fun GameBoosterScreen(
                 onRefreshTelemetry()
             }
         )
+    }
+
+    if (showClearSessionsDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearSessionsDialog = false },
+            title = { Text(strings.gameSessionClearConfirmTitle) },
+            text = { Text(strings.gameSessionClearConfirmBody) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearSessionsDialog = false
+                        onClearSessionHistory()
+                    },
+                    modifier = Modifier.testTag("game_sessions_confirm_clear_button")
+                ) {
+                    Text(strings.sessionHistoryClear, color = veloColors.crimson)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearSessionsDialog = false }) {
+                    Text(strings.cancelAction)
+                }
+            }
+        )
+    }
+}
+
+enum class GameSessionFilter {
+    ALL,
+    HIGHEST_TEMP,
+    HIGHEST_PING
+}
+
+fun filterAndSortGameSessions(
+    sessions: List<GameSessionSummary>,
+    filter: GameSessionFilter
+): List<GameSessionSummary> = when (filter) {
+    GameSessionFilter.ALL -> sessions
+    GameSessionFilter.HIGHEST_TEMP -> sessions.sortedByDescending { it.maxTempCelsius }
+    GameSessionFilter.HIGHEST_PING -> sessions.sortedByDescending { it.avgPingMs }
+}
+
+@Composable
+private fun PreMatchSummaryCard(
+    pingMs: Int,
+    jitterMs: Int,
+    batteryTempCelsius: Float,
+    gameTurboCompatMode: Boolean,
+    pingColor: Color,
+    tempColor: Color
+) {
+    val strings = LocalAppStrings.current
+    val veloColors = VeloTheme.colors
+
+    VeloGlassCard(modifier = Modifier.testTag("game_pre_match_summary_card")) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = strings.gamePreMatchTitle,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (pingMs > 0) {
+                            if (jitterMs > 0) "${pingMs}ms ±${jitterMs}" else "${pingMs}ms"
+                        } else {
+                            "-- ms"
+                        },
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = pingColor
+                    )
+                    Text(
+                        text = if (batteryTempCelsius > 0f) {
+                            String.format(Locale.US, "%.1f°C", batteryTempCelsius)
+                        } else {
+                            "--°C"
+                        },
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = tempColor
+                    )
+                }
+            }
+            if (gameTurboCompatMode) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = veloColors.emeraldDim.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = strings.gamePreMatchTurboNote,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = veloColors.emerald,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
     }
 }
 

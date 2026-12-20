@@ -2,11 +2,13 @@ package com.example.ui.components
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -26,10 +29,14 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -41,10 +48,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,11 +65,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.location.MockLocationCoordinateParser
 import com.example.location.MockLocationPreset
 import com.example.location.MockLocationPresets
 import com.example.location.MockLocationService
+import com.example.system.SystemDiagnosticsHelper
 import com.example.ui.strings.LocalAppStrings
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.VeloTheme
@@ -81,10 +94,25 @@ fun OfflineMockLocationCard(
     val veloColors = VeloTheme.colors
     val mockState by MockLocationService.state.collectAsStateWithLifecycle()
 
+    var defaultAppliedOnce by rememberSaveable { mutableStateOf(false) }
     var latText by remember { mutableStateOf(savedLat) }
     var lngText by remember { mutableStateOf(savedLng) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var inlineFeedback by remember { mutableStateOf<String?>(null) }
+    var isMockAppSelected by remember {
+        mutableStateOf(SystemDiagnosticsHelper.isMockLocationAppSelected(context))
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isMockAppSelected = SystemDiagnosticsHelper.isMockLocationAppSelected(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val chipColors = FilterChipDefaults.filterChipColors(
         selectedContainerColor = veloColors.emeraldDim,
@@ -96,10 +124,18 @@ fun OfflineMockLocationCard(
         savedFavorites + MockLocationPresets.builtIn
     }
 
-    LaunchedEffect(savedLat, savedLng, mockState.isRunning) {
-        if (!mockState.isRunning) {
-            if (latText.isBlank()) latText = savedLat
-            if (lngText.isBlank()) lngText = savedLng
+    // Auto-select default saved location once when opening app while service is stopped
+    LaunchedEffect(savedFavorites, mockState.isRunning) {
+        if (!defaultAppliedOnce && !mockState.isRunning) {
+            val defaultPreset = MockLocationPresets.findDefault(savedFavorites)
+            if (defaultPreset != null) {
+                latText = String.format(Locale.US, "%.6f", defaultPreset.latitude)
+                lngText = String.format(Locale.US, "%.6f", defaultPreset.longitude)
+                defaultAppliedOnce = true
+            } else {
+                if (latText.isBlank()) latText = savedLat
+                if (lngText.isBlank()) lngText = savedLng
+            }
         }
     }
 
@@ -110,6 +146,15 @@ fun OfflineMockLocationCard(
             return null
         }
         return lat to lng
+    }
+
+    val selectedFavorite = remember(latText, lngText, savedFavorites) {
+        val lat = latText.toDoubleOrNull()
+        val lng = lngText.toDoubleOrNull()
+        if (lat == null || lng == null) null
+        else savedFavorites.firstOrNull {
+            abs(it.latitude - lat) < 0.0005 && abs(it.longitude - lng) < 0.0005
+        }
     }
 
     fun applyCoords(lat: Double, lng: Double, liveUpdate: Boolean) {
@@ -143,6 +188,7 @@ fun OfflineMockLocationCard(
             return
         }
         inlineFeedback = null
+        isMockAppSelected = SystemDiagnosticsHelper.isMockLocationAppSelected(context)
         onSaveCoordinates(
             String.format(Locale.US, "%.6f", coords.first),
             String.format(Locale.US, "%.6f", coords.second)
@@ -166,6 +212,9 @@ fun OfflineMockLocationCard(
             inlineFeedback = strings.mockLocationPermissionDenied
         }
     }
+
+    val targetProviderCount = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 3 else 2
+    val showDevOptionsReminder = mockState.needsDeveloperOption || !isMockAppSelected
 
     VeloGlassCard(modifier = modifier.testTag("offline_mock_location_card")) {
         Column(
@@ -219,6 +268,51 @@ fun OfflineMockLocationCard(
                 }
             }
 
+            // Offline 3-Provider Health Dot Row
+            val statusDotColor = when {
+                mockState.isRunning && mockState.allProvidersInjected -> veloColors.emerald
+                mockState.isRunning || showDevOptionsReminder -> veloColors.amber
+                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+            }
+            val providerStatusText = when {
+                mockState.isRunning && mockState.allProvidersInjected ->
+                    String.format(Locale.getDefault(), strings.mockLocationAllProvidersOkFormat, targetProviderCount)
+                mockState.isRunning ->
+                    String.format(
+                        Locale.getDefault(),
+                        strings.mockLocationPartialProvidersFormat,
+                        mockState.activeProvidersLabel.ifBlank { "--" }
+                    )
+                else -> strings.mockLocationStandbyHint
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(statusDotColor.copy(alpha = 0.10f))
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                    .testTag("mock_location_provider_health_row"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(statusDotColor)
+                )
+                Text(
+                    text = providerStatusText,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                    color = if (mockState.isRunning && mockState.allProvidersInjected) {
+                        veloColors.emerald
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
             // Quick Presets & Saved Favorites
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -240,7 +334,21 @@ fun OfflineMockLocationCard(
                             selected = isSelected,
                             onClick = { applyCoords(preset.latitude, preset.longitude, liveUpdate = true) },
                             colors = chipColors,
-                            label = { Text(preset.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            leadingIcon = if (preset.isDefault) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Filled.Star,
+                                        contentDescription = strings.mockLocationDefaultBadge,
+                                        tint = veloColors.amber,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            label = {
+                                Text(preset.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            },
                             trailingIcon = if (!preset.isBuiltIn) {
                                 {
                                     IconButton(
@@ -262,6 +370,50 @@ fun OfflineMockLocationCard(
                                 .heightIn(min = 48.dp)
                                 .testTag("mock_preset_${preset.id}")
                         )
+                    }
+                }
+
+                // Selected saved favorite note + quick default pin toggle
+                selectedFavorite?.let { fav ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (fav.isDefault) "${fav.label} • ${strings.mockLocationDefaultBadge}" else fav.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (fav.note.isNotBlank()) {
+                                Text(
+                                    text = fav.note,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                val nextTargetId = if (fav.isDefault) null else fav.id
+                                onSaveFavorites(MockLocationPresets.setDefaultPreset(savedFavorites, nextTargetId))
+                            },
+                            modifier = Modifier.testTag("mock_favorite_default_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (fav.isDefault) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                                contentDescription = strings.mockLocationSetDefaultLabel,
+                                tint = if (fav.isDefault) veloColors.amber else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -372,7 +524,7 @@ fun OfflineMockLocationCard(
                 )
             }
 
-            if (mockState.needsDeveloperOption) {
+            if (showDevOptionsReminder) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = strings.mockLocationDevOptionsHint,
@@ -503,19 +655,48 @@ fun OfflineMockLocationCard(
 
     if (showSaveDialog) {
         var nameInput by remember { mutableStateOf("") }
+        var noteInput by remember { mutableStateOf("") }
+        var setAsDefault by remember { mutableStateOf(savedFavorites.isEmpty()) }
         AlertDialog(
             onDismissRequest = { showSaveDialog = false },
             title = { Text(strings.mockLocationSaveDialogTitle) },
             text = {
-                OutlinedTextField(
-                    value = nameInput,
-                    onValueChange = { nameInput = it },
-                    label = { Text(strings.mockLocationSaveNameHint) },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("mock_save_name_input")
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = nameInput,
+                        onValueChange = { nameInput = it },
+                        label = { Text(strings.mockLocationSaveNameHint) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("mock_save_name_input")
+                    )
+                    OutlinedTextField(
+                        value = noteInput,
+                        onValueChange = { noteInput = it.take(80) },
+                        label = { Text(strings.mockLocationSaveNoteHint) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("mock_save_note_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = setAsDefault,
+                            onCheckedChange = { setAsDefault = it },
+                            colors = CheckboxDefaults.colors(checkedColor = veloColors.emerald),
+                            modifier = Modifier.testTag("mock_save_default_checkbox")
+                        )
+                        Text(
+                            text = strings.mockLocationSetDefaultLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
             },
             confirmButton = {
                 TextButton(
@@ -523,14 +704,22 @@ fun OfflineMockLocationCard(
                         val coords = parseCurrentCoords()
                         val cleanLabel = nameInput.trim()
                         if (coords != null && cleanLabel.isNotEmpty()) {
+                            val newId = "fav_${System.currentTimeMillis()}"
                             val newPreset = MockLocationPreset(
-                                id = "fav_${System.currentTimeMillis()}",
+                                id = newId,
                                 label = cleanLabel,
                                 latitude = coords.first,
                                 longitude = coords.second,
-                                isBuiltIn = false
+                                isBuiltIn = false,
+                                note = noteInput.trim(),
+                                isDefault = setAsDefault
                             )
-                            onSaveFavorites((listOf(newPreset) + savedFavorites).take(MockLocationPresets.MAX_SAVED))
+                            val updatedBase = if (setAsDefault) {
+                                savedFavorites.map { it.copy(isDefault = false) }
+                            } else {
+                                savedFavorites
+                            }
+                            onSaveFavorites((listOf(newPreset) + updatedBase).take(MockLocationPresets.MAX_SAVED))
                         }
                         showSaveDialog = false
                     },

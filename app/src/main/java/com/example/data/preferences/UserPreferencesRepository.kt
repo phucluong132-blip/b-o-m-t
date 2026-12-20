@@ -58,6 +58,18 @@ enum class PublicWifiProtectionMode {
     AUTO_PROTECT
 }
 
+enum class SecurityQuickMode {
+    NONE,
+    MAX_SECURITY,
+    GAMING,
+    BATTERY_SAVER;
+
+    companion object {
+        fun fromName(name: String?): SecurityQuickMode =
+            entries.firstOrNull { it.name == name } ?: NONE
+    }
+}
+
 data class PerGameProfile(
     val packageName: String,
     val autoHud: Boolean = true,
@@ -126,7 +138,9 @@ data class UserSecurityPreferences(
     val lastNotifiedUpdateVersion: String = "",
     val activeUpdateDownloadId: Long = -1L,
     val activeUpdateDownloadTag: String = "",
-    val activeUpdateDownloadFileName: String = ""
+    val activeUpdateDownloadFileName: String = "",
+    val lastSeenWhatsNewVersion: String = "",
+    val activeQuickMode: SecurityQuickMode = SecurityQuickMode.NONE
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -177,6 +191,8 @@ class UserPreferencesRepository(private val context: Context) {
         val ACTIVE_UPDATE_DOWNLOAD_ID = longPreferencesKey("active_update_download_id")
         val ACTIVE_UPDATE_DOWNLOAD_TAG = stringPreferencesKey("active_update_download_tag")
         val ACTIVE_UPDATE_DOWNLOAD_FILE_NAME = stringPreferencesKey("active_update_download_file_name")
+        val LAST_SEEN_WHATS_NEW_VERSION = stringPreferencesKey("last_seen_whats_new_version")
+        val ACTIVE_QUICK_MODE = stringPreferencesKey("active_quick_mode")
     }
 
     val preferencesFlow: Flow<UserSecurityPreferences> = context.aegisDataStore.data.map { prefs ->
@@ -243,7 +259,9 @@ class UserPreferencesRepository(private val context: Context) {
             lastNotifiedUpdateVersion = prefs[Keys.LAST_NOTIFIED_UPDATE_VERSION].orEmpty(),
             activeUpdateDownloadId = prefs[Keys.ACTIVE_UPDATE_DOWNLOAD_ID] ?: -1L,
             activeUpdateDownloadTag = prefs[Keys.ACTIVE_UPDATE_DOWNLOAD_TAG].orEmpty(),
-            activeUpdateDownloadFileName = prefs[Keys.ACTIVE_UPDATE_DOWNLOAD_FILE_NAME].orEmpty()
+            activeUpdateDownloadFileName = prefs[Keys.ACTIVE_UPDATE_DOWNLOAD_FILE_NAME].orEmpty(),
+            lastSeenWhatsNewVersion = prefs[Keys.LAST_SEEN_WHATS_NEW_VERSION].orEmpty(),
+            activeQuickMode = SecurityQuickMode.fromName(prefs[Keys.ACTIVE_QUICK_MODE])
         )
     }
 
@@ -472,6 +490,88 @@ class UserPreferencesRepository(private val context: Context) {
         context.aegisDataStore.edit { it.remove(Keys.GAME_SESSION_SUMMARIES_JSON) }
     }
 
+    suspend fun setLastSeenWhatsNewVersion(versionName: String) {
+        context.aegisDataStore.edit { it[Keys.LAST_SEEN_WHATS_NEW_VERSION] = versionName.trim() }
+    }
+
+    suspend fun applySecurityQuickMode(mode: SecurityQuickMode) {
+        context.aegisDataStore.edit { prefs ->
+            prefs[Keys.ACTIVE_QUICK_MODE] = mode.name
+            when (mode) {
+                SecurityQuickMode.MAX_SECURITY -> {
+                    prefs[Keys.AD_BLOCK] = true
+                    prefs[Keys.TRACKER_BLOCK] = true
+                    prefs[Keys.MALWARE_BLOCK] = true
+                    prefs[Keys.SOCIAL_BLOCK] = true
+                    prefs[Keys.GAMBLING_BLOCK] = true
+                    prefs[Keys.IPV6_PROTECTION] = true
+                    prefs[Keys.KILL_SWITCH_ALERT] = true
+                    prefs[Keys.AUTO_RECONNECT] = true
+                    prefs[Keys.PUBLIC_WIFI_MODE] = PublicWifiProtectionMode.AUTO_PROTECT.name
+                    prefs[Keys.DNS_PROVIDER] = DnsProvider.ADGUARD.name
+                    prefs[Keys.AUTO_IP_ROTATION_ENABLED] = false
+                }
+                SecurityQuickMode.GAMING -> {
+                    prefs[Keys.DNS_PROVIDER] = DnsProvider.CLOUDFLARE.name
+                    prefs[Keys.IPV6_PROTECTION] = true
+                    prefs[Keys.KILL_SWITCH_ALERT] = true
+                    prefs[Keys.AUTO_RECONNECT] = true
+                    prefs[Keys.AUTO_IP_ROTATION_ENABLED] = false
+                    prefs[Keys.MALWARE_BLOCK] = true
+                    prefs[Keys.AD_BLOCK] = true
+                }
+                SecurityQuickMode.BATTERY_SAVER -> {
+                    prefs[Keys.AUTO_IP_ROTATION_ENABLED] = false
+                    prefs[Keys.PUBLIC_WIFI_MODE] = PublicWifiProtectionMode.NOTIFY_ONLY.name
+                    prefs[Keys.KILL_SWITCH_ALERT] = false
+                    prefs[Keys.AUTO_RECONNECT] = true
+                    prefs[Keys.IPV6_PROTECTION] = true
+                    prefs[Keys.AD_BLOCK] = true
+                    prefs[Keys.TRACKER_BLOCK] = true
+                    prefs[Keys.MALWARE_BLOCK] = true
+                    prefs[Keys.SOCIAL_BLOCK] = false
+                    prefs[Keys.GAMBLING_BLOCK] = false
+                }
+                SecurityQuickMode.NONE -> Unit
+            }
+        }
+    }
+
+    suspend fun restoreFromBackup(payload: AegisBackupPayload) {
+        context.aegisDataStore.edit { prefs ->
+            prefs[Keys.LANGUAGE] = payload.language.code
+            prefs[Keys.THEME_MODE] = payload.themeMode.code
+            prefs[Keys.PUBLIC_WIFI_MODE] = payload.publicWifiMode.name
+            prefs[Keys.AD_BLOCK] = payload.adBlockEnabled
+            prefs[Keys.TRACKER_BLOCK] = payload.trackerBlockEnabled
+            prefs[Keys.MALWARE_BLOCK] = payload.malwareBlockEnabled
+            prefs[Keys.SOCIAL_BLOCK] = payload.socialBlockEnabled
+            prefs[Keys.GAMBLING_BLOCK] = payload.gamblingBlockEnabled
+            prefs[Keys.SPLIT_MODE] = payload.splitTunnelMode.name
+            prefs[Keys.DNS_PROVIDER] = payload.dnsProvider.name
+            prefs[Keys.KILL_SWITCH_ALERT] = payload.killSwitchAlertEnabled
+            prefs[Keys.IPV6_PROTECTION] = payload.ipv6LeakProtection
+            prefs[Keys.AUTO_RECONNECT] = payload.autoReconnectEnabled
+            prefs[Keys.AUTO_IP_ROTATION_ENABLED] = payload.autoIpRotationEnabled
+            prefs[Keys.AUTO_IP_ROTATION_INTERVAL] = payload.autoIpRotationIntervalMinutes
+            prefs[Keys.SNOOZE_DURATION_MINUTES] = payload.snoozeDurationMinutes
+            prefs[Keys.GAME_TURBO_COMPAT_MODE] = payload.gameTurboCompatMode
+            prefs[Keys.GAME_OPT_DND] = payload.gameOptimizeDndEnabled
+            prefs[Keys.GAME_OPT_ROTATION_LOCK] = payload.gameOptimizeRotationLockEnabled
+            prefs[Keys.GAME_FLOATING_HUD] = payload.gameFloatingHudEnabled
+            prefs[Keys.HUD_POSITION_LOCKED] = payload.hudPositionLocked
+            prefs[Keys.HUD_AUTO_FADE_ENABLED] = payload.hudAutoFadeEnabled
+            prefs[Keys.THERMAL_ALERT_THRESHOLD_C] = payload.thermalAlertThresholdC
+            prefs[Keys.ACTIVE_QUICK_MODE] = payload.activeQuickMode.name
+            prefs[Keys.CUSTOM_GAME_PACKAGES] = payload.customGamePackages
+            prefs[Keys.GAME_WHITELIST_PACKAGES] = payload.gameWhitelistPackages
+            prefs[Keys.PER_GAME_PROFILES_JSON] = encodePerGameProfiles(payload.perGameProfiles)
+            prefs[Keys.MOCK_LOCATION_LAT] = payload.mockLocationLat
+            prefs[Keys.MOCK_LOCATION_LNG] = payload.mockLocationLng
+            prefs[Keys.MOCK_LOCATION_FAVORITES_JSON] = encodeMockFavorites(payload.mockLocationFavorites)
+        }
+    }
+
     suspend fun enableGameBooster(
         packageName: String,
         appName: String,
@@ -606,6 +706,8 @@ class UserPreferencesRepository(private val context: Context) {
                 obj.put("label", p.label)
                 obj.put("lat", p.latitude)
                 obj.put("lng", p.longitude)
+                if (p.note.isNotBlank()) obj.put("note", p.note.trim())
+                if (p.isDefault) obj.put("isDefault", true)
                 array.put(obj)
             }
             return array.toString()
@@ -631,7 +733,9 @@ class UserPreferencesRepository(private val context: Context) {
                             label = label,
                             latitude = lat,
                             longitude = lng,
-                            isBuiltIn = false
+                            isBuiltIn = false,
+                            note = obj.optString("note", "").trim(),
+                            isDefault = obj.optBoolean("isDefault", false)
                         )
                     )
                 }

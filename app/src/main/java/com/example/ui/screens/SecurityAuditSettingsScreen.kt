@@ -75,6 +75,9 @@ import com.example.data.preferences.AppLanguage
 import com.example.data.preferences.AppThemeMode
 import com.example.data.preferences.PublicWifiProtectionMode
 import com.example.data.preferences.UserSecurityPreferences
+import com.example.system.DiagnosticsSnapshot
+import com.example.ui.components.ConfigBackupCard
+import com.example.ui.components.DiagnosticsStatusCard
 import com.example.ui.components.OfflineMockLocationCard
 import com.example.ui.components.VeloAmbientBackdrop
 import com.example.ui.components.VeloCollapsibleSectionHeader
@@ -108,6 +111,12 @@ fun SecurityAuditSettingsScreen(
     onOpenAutoStartSettings: () -> Unit,
     onSaveMockLocationCoordinates: (String, String) -> Unit = { _, _ -> },
     onSaveMockLocationFavorites: (List<com.example.location.MockLocationPreset>) -> Unit = {},
+    diagnosticsSnapshot: DiagnosticsSnapshot = DiagnosticsSnapshot(),
+    onRefreshDiagnostics: () -> Unit = {},
+    onOpenDeveloperOptions: () -> Unit = {},
+    onOpenNotificationSettings: () -> Unit = {},
+    onExportBackupJson: () -> Unit = {},
+    onImportBackupJson: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -292,6 +301,16 @@ fun SecurityAuditSettingsScreen(
                         exit = shrinkVertically() + fadeOut()
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            // 1-Tap Diagnostics (4 live system checks)
+                            DiagnosticsStatusCard(
+                                snapshot = diagnosticsSnapshot,
+                                onRefresh = onRefreshDiagnostics,
+                                onSetupVpnKillSwitch = onOpenAlwaysOnVpnSettings,
+                                onSetupMockLocation = onOpenDeveloperOptions,
+                                onSetupBattery = onRequestIgnoreBatteryOptimization,
+                                onSetupNotifications = onOpenNotificationSettings
+                            )
+
                             VeloGlassCard {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
@@ -591,6 +610,12 @@ fun SecurityAuditSettingsScreen(
                         savedFavorites = preferences.mockLocationFavorites,
                         onSaveCoordinates = onSaveMockLocationCoordinates,
                         onSaveFavorites = onSaveMockLocationFavorites
+                    )
+
+                    // JSON Backup & Restore (SAF, zero broad storage permission)
+                    ConfigBackupCard(
+                        onExportJson = onExportBackupJson,
+                        onImportJson = onImportBackupJson
                     )
 
                     Text(

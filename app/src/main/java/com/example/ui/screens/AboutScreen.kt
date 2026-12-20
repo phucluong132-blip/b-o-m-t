@@ -79,6 +79,7 @@ fun AboutScreen(
     onCancelUpdateDownload: (Long) -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenRollbackPicker: () -> Unit,
+    onOpenWhatsNew: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -140,7 +141,7 @@ fun AboutScreen(
 
                 // Section 1: App Introduction & Core Features Summary
                 item {
-                    AppOverviewSectionCard()
+                    AppOverviewSectionCard(onOpenWhatsNew = onOpenWhatsNew)
                 }
 
                 // Section 2: Device Hardware & Live Network Telemetry
@@ -179,7 +180,9 @@ fun AboutScreen(
 }
 
 @Composable
-private fun AppOverviewSectionCard() {
+private fun AppOverviewSectionCard(
+    onOpenWhatsNew: () -> Unit
+) {
     val strings = LocalAppStrings.current
     val veloColors = VeloTheme.colors
 
@@ -229,6 +232,24 @@ private fun AppOverviewSectionCard() {
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+
+                OutlinedButton(
+                    onClick = onOpenWhatsNew,
+                    border = BorderStroke(1.dp, veloColors.glassBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("about_whats_new_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Info,
+                        contentDescription = strings.aboutWhatsNewButton,
+                        tint = veloColors.emerald,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(strings.aboutWhatsNewButton, maxLines = 1)
+                }
             }
 
             HorizontalDivider(color = veloColors.subtleDivider)

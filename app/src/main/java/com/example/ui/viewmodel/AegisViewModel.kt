@@ -1977,6 +1977,48 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun markWhatsNewSeen(versionName: String = BuildConfig.VERSION_NAME) {
+        viewModelScope.launch {
+            runCatching { repository.setLastSeenWhatsNewVersion(versionName) }
+        }
+    }
+
+    fun applySecurityQuickMode(
+        mode: com.example.data.preferences.SecurityQuickMode,
+        onApplied: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            runCatching { repository.applySecurityQuickMode(mode) }
+            if (vpnState.value.connectionState == VpnConnectionState.CONNECTED) {
+                restartVpnIfConnected()
+            }
+            onApplied()
+        }
+    }
+
+    fun exportFullBackupJson(onReady: (String) -> Unit) {
+        viewModelScope.launch {
+            val json = runCatching { repository.exportFullBackupJson() }.getOrDefault("")
+            if (json.isNotBlank()) {
+                onReady(json)
+            }
+        }
+    }
+
+    fun importFullBackupJson(
+        rawJson: String,
+        onResult: (Result<com.example.data.preferences.AegisBackupPayload>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = runCatching { repository.importFullBackupJson(rawJson) }
+                .getOrElse { Result.failure(it) }
+            if (result.isSuccess && vpnState.value.connectionState == VpnConnectionState.CONNECTED) {
+                restartVpnIfConnected()
+            }
+            onResult(result)
+        }
+    }
+
     fun checkForAppUpdate() {
         viewModelScope.launch {
             checkForAppUpdateInternal(isAutoCheck = false)

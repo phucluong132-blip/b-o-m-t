@@ -45,7 +45,9 @@ data class MockLocationPreset(
     val label: String,
     val latitude: Double,
     val longitude: Double,
-    val isBuiltIn: Boolean = false
+    val isBuiltIn: Boolean = false,
+    val note: String = "",
+    val isDefault: Boolean = false
 )
 
 object MockLocationPresets {
@@ -91,6 +93,22 @@ object MockLocationPresets {
         val rest = existing.filterIndexed { index, _ -> index != matchIdx }
         return (listOf(head) + rest).take(maxItems.coerceAtLeast(1))
     }
+
+    /**
+     * Marks a single favorite preset as default (clearing isDefault on all others) or clears it.
+     */
+    fun setDefaultPreset(
+        existing: List<MockLocationPreset>,
+        targetId: String?
+    ): List<MockLocationPreset> {
+        if (targetId.isNullOrBlank()) {
+            return existing.map { it.copy(isDefault = false) }
+        }
+        return existing.map { it.copy(isDefault = it.id == targetId) }
+    }
+
+    fun findDefault(existing: List<MockLocationPreset>): MockLocationPreset? =
+        existing.firstOrNull { it.isDefault }
 }
 
 object MockLocationCoordinateParser {
@@ -143,6 +161,10 @@ data class MockLocationState(
     val lastUpdateMillis: Long = 0L,
     val tickCount: Long = 0L,
     val activeProvidersLabel: String = "",
+    val gpsInjected: Boolean = false,
+    val networkInjected: Boolean = false,
+    val fusedInjected: Boolean = false,
+    val allProvidersInjected: Boolean = false,
     val needsDeveloperOption: Boolean = false,
     val errorMessage: String? = null
 )
@@ -332,6 +354,9 @@ class MockLocationService : Service() {
         val nowMs = System.currentTimeMillis()
         val elapsedNanos = SystemClock.elapsedRealtimeNanos()
         var injectedAny = false
+        var gpsOk = false
+        var netOk = false
+        var fusedOk = false
 
         for (provider in registeredProviders.toList()) {
             val loc = cachedLocations.getOrPut(provider) { Location(provider) }
@@ -344,10 +369,20 @@ class MockLocationService : Service() {
             )
             try {
                 lm.setTestProviderLocation(provider, loc)
+                when {
+                    provider == LocationManager.GPS_PROVIDER -> gpsOk = true
+                    provider == LocationManager.NETWORK_PROVIDER -> netOk = true
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        provider == LocationManager.FUSED_PROVIDER -> fusedOk = true
+                }
                 injectedAny = true
             } catch (se: SecurityException) {
                 _state.value = _state.value.copy(
                     isRunning = false,
+                    gpsInjected = false,
+                    networkInjected = false,
+                    fusedInjected = false,
+                    allProvidersInjected = false,
                     needsDeveloperOption = true,
                     errorMessage = se.message
                 )
@@ -361,6 +396,11 @@ class MockLocationService : Service() {
             return@synchronized false
         }
 
+        val allOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            gpsOk && netOk && fusedOk
+        } else {
+            gpsOk && netOk
+        }
         val prev = _state.value
         _state.value = prev.copy(
             isRunning = true,
@@ -370,6 +410,10 @@ class MockLocationService : Service() {
             lastUpdateMillis = nowMs,
             tickCount = prev.tickCount + 1L,
             activeProvidersLabel = formatProvidersLabel(registeredProviders),
+            gpsInjected = gpsOk,
+            networkInjected = netOk,
+            fusedInjected = fusedOk,
+            allProvidersInjected = allOk,
             needsDeveloperOption = false,
             errorMessage = null
         )
@@ -505,13 +549,21 @@ class MockLocationService : Service() {
             _state.value.copy(
                 isRunning = false,
                 activeProvidersLabel = "",
+                gpsInjected = false,
+                networkInjected = false,
+                fusedInjected = false,
+                allProvidersInjected = false,
                 needsDeveloperOption = false,
                 errorMessage = null
             )
         } else {
             _state.value.copy(
                 isRunning = false,
-                activeProvidersLabel = ""
+                activeProvidersLabel = "",
+                gpsInjected = false,
+                networkInjected = false,
+                fusedInjected = false,
+                allProvidersInjected = false
             )
         }
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
@@ -549,7 +601,11 @@ class MockLocationService : Service() {
         if (_state.value.isRunning) {
             _state.value = _state.value.copy(
                 isRunning = false,
-                activeProvidersLabel = ""
+                activeProvidersLabel = "",
+                gpsInjected = false,
+                networkInjected = false,
+                fusedInjected = false,
+                allProvidersInjected = false
             )
         }
         serviceScope.cancel()
@@ -667,6 +723,10 @@ class MockLocationService : Service() {
             _state.value = _state.value.copy(
                 isRunning = false,
                 activeProvidersLabel = "",
+                gpsInjected = false,
+                networkInjected = false,
+                fusedInjected = false,
+                allProvidersInjected = false,
                 needsDeveloperOption = false,
                 errorMessage = null
             )
