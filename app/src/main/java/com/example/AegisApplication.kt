@@ -155,6 +155,7 @@ class AegisApplication : Application() {
         registerNetworkRecoveryCallback()
         startSpeedSampler()
         com.example.update.UpdateCheckWorker.schedule(this)
+        com.example.vpn.ServiceRecoveryWorker.schedule(this)
 
         appScope.launch {
             runCatching { repository.ensureSeeded() }
@@ -778,6 +779,39 @@ class AegisApplication : Application() {
         appScope.launch {
             try {
                 restoreDesiredVpnIfNeeded()
+            } finally {
+                onFinished?.invoke()
+            }
+        }
+    }
+
+    fun restoreDesiredMockLocationAsync(onFinished: (() -> Unit)? = null) {
+        if (!::preferencesRepository.isInitialized) {
+            onFinished?.invoke()
+            return
+        }
+        appScope.launch {
+            try {
+                val prefs = runCatching { preferencesRepository.preferencesFlow.first() }.getOrNull()
+                if (prefs?.mockLocationDesiredActive == true &&
+                    !com.example.location.MockLocationService.state.value.isRunning
+                ) {
+                    val lat = prefs.mockLocationLat.toDoubleOrNull()
+                    val lng = prefs.mockLocationLng.toDoubleOrNull()
+                    if (lat != null && lng != null && lat in -90.0..90.0 && lng in -180.0..180.0) {
+                        com.example.location.MockLocationService.start(
+                            context = this@AegisApplication,
+                            latitude = lat,
+                            longitude = lng,
+                            movementMode = com.example.location.MockMovementMode.fromName(prefs.mockLocationMode),
+                            accuracyMeters = prefs.mockLocationAccuracy,
+                            intervalSeconds = prefs.mockLocationInterval,
+                            showJoystick = false
+                        )
+                    }
+                }
+            } catch (t: Throwable) {
+                Log.w("AegisApplication", "Unable to auto-restore MockLocationService", t)
             } finally {
                 onFinished?.invoke()
             }

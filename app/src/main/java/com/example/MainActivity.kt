@@ -3,7 +3,6 @@ package com.example
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -90,10 +89,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -105,6 +105,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.local.VpnProtocol
 import com.example.game.GameBoosterShortcutHelper
+import com.example.system.OemBatteryHelper
+import com.example.ui.components.OemBatteryGuideDialog
 import com.example.ui.components.QuickStartOnboardingDialog
 import com.example.ui.components.RollbackVersionDialog
 import com.example.ui.screens.AboutScreen
@@ -221,6 +223,7 @@ fun AegisRootApp(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var showDisclosureDialog by remember { mutableStateOf(false) }
+    var showOemBatteryGuideDialog by remember { mutableStateOf(false) }
 
     val vpnState by viewModel.vpnState.collectAsStateWithLifecycle()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
@@ -788,7 +791,7 @@ fun AegisRootApp(
                                         }
                                     }
                                 },
-                                onFixBatteryOptimization = requestIgnoreBatteryOptimization,
+                                onFixBatteryOptimization = { showOemBatteryGuideDialog = true },
                                 onToggleAutoRotate = viewModel::setAutoIpRotationEnabled,
                                 onSelectRotateInterval = viewModel::setAutoIpRotationInterval,
                                 onRotateIpNow = requestRotateIpNow,
@@ -895,7 +898,7 @@ fun AegisRootApp(
                                 onToggleNetworkFirewall = requestToggleGameNetworkFirewall,
                                 onToggleGameTurboCompat = viewModel::setGameTurboCompatMode,
                                 isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
-                                onFixBatteryOptimization = requestIgnoreBatteryOptimization,
+                                onFixBatteryOptimization = { showOemBatteryGuideDialog = true },
                                 onBoostAndPlay = requestBoostAndPlayGameWithActivity,
                                 onRelaunchGame = { game -> viewModel.launchBoostedGame(game.packageName) },
                                 onStopBooster = viewModel::deactivateGameBooster,
@@ -1060,7 +1063,7 @@ fun AegisRootApp(
                                 onToggleIpv6Protection = viewModel::setIpv6Protection,
                                 onRequestIgnoreBatteryOptimization = requestIgnoreBatteryOptimization,
                                 onOpenAlwaysOnVpnSettings = { openAlwaysOnVpnSettings(context) },
-                                onOpenAutoStartSettings = { openOemAutoStartOrAppSettings(context) },
+                                onOpenAutoStartSettings = { OemBatteryHelper.openOemAutoStartSettings(context) },
                                 onSaveMockLocationCoordinates = viewModel::setMockLocationCoordinates,
                                 onSaveMockLocationFavorites = viewModel::setMockLocationFavorites
                             )
@@ -1094,8 +1097,8 @@ fun AegisRootApp(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .widthIn(max = 520.dp)
-                                .padding(horizontal = 15.dp)
-                                .padding(bottom = 14.dp)
+                                .padding(horizontal = 10.dp)
+                                .padding(bottom = 12.dp)
                         )
                     }
                 }
@@ -1134,6 +1137,15 @@ fun AegisRootApp(
             )
         }
 
+        if (showOemBatteryGuideDialog) {
+            OemBatteryGuideDialog(
+                language = preferences.language,
+                onDismiss = { showOemBatteryGuideDialog = false },
+                onRequestIgnoreBattery = requestIgnoreBatteryOptimization,
+                onOpenAutoStart = { OemBatteryHelper.openOemAutoStartSettings(context) }
+            )
+        }
+
         RollbackVersionDialog(
             status = rollbackStatus,
             onRetryFetch = viewModel::openRollbackVersionPicker,
@@ -1156,7 +1168,7 @@ private fun VeloFloatingBottomBar(
 
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(26.dp),
         color = veloColors.floatingBarSurface,
         border = BorderStroke(1.dp, veloColors.floatingBarBorder),
         shadowElevation = 10.dp,
@@ -1165,7 +1177,7 @@ private fun VeloFloatingBottomBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+                .padding(horizontal = 4.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1173,76 +1185,72 @@ private fun VeloFloatingBottomBar(
                 val selected = currentRoute == item.route ||
                     (item.route == ROUTE_SERVERS && currentRoute == ROUTE_APPS)
                 val showUpdateBadge = item.route == ROUTE_ABOUT && hasPendingUpdate
-
-                if (selected) {
-                    Row(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(veloColors.emeraldDim)
-                            .clickable { onSelectRoute(item.route) }
-                            .padding(horizontal = 11.dp, vertical = 10.dp)
-                            .testTag(item.testTag),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        if (showUpdateBadge) {
-                            BadgedBox(badge = { Badge() }) {
-                                Icon(
-                                    imageVector = item.selectedIcon,
-                                    contentDescription = item.label,
-                                    tint = veloColors.emerald,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                        } else {
-                            Icon(
-                                imageVector = item.selectedIcon,
-                                contentDescription = item.label,
-                                tint = veloColors.emerald,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = item.label,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = veloColors.emerald,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                val iconTint = if (selected) {
+                    veloColors.emerald
                 } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                val labelColor = if (selected) {
+                    veloColors.emerald
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .heightIn(min = 52.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { onSelectRoute(item.route) }
+                        .padding(horizontal = 2.dp, vertical = 4.dp)
+                        .testTag(item.testTag),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
+                ) {
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                            .clickable { onSelectRoute(item.route) }
-                            .testTag(item.testTag),
+                            .clip(RoundedCornerShape(14.dp))
+                            .then(
+                                if (selected) Modifier.background(veloColors.emeraldDim)
+                                else Modifier
+                            )
+                            .padding(horizontal = 12.dp, vertical = 3.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        val mutedTint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f)
+                        val iconVector = if (selected) item.selectedIcon else item.unselectedIcon
                         if (showUpdateBadge) {
                             BadgedBox(badge = { Badge() }) {
                                 Icon(
-                                    imageVector = item.unselectedIcon,
+                                    imageVector = iconVector,
                                     contentDescription = item.label,
-                                    tint = mutedTint,
-                                    modifier = Modifier.size(21.dp)
+                                    tint = iconTint,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         } else {
                             Icon(
-                                imageVector = item.unselectedIcon,
+                                imageVector = iconVector,
                                 contentDescription = item.label,
-                                tint = mutedTint,
-                                modifier = Modifier.size(21.dp)
+                                tint = iconTint,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
+                    Text(
+                        text = item.label,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            letterSpacing = (-0.1).sp
+                        ),
+                        color = labelColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
                 }
             }
         }
@@ -1349,23 +1357,18 @@ private fun PermissionDisclosureDialog(
     )
 }
 
-@SuppressLint("BatteryLife") // Explicitly requested by user to keep Velo VPN persistent on Xiaomi HyperOS
+@SuppressLint("BatteryLife") // Explicitly requested by user to keep Velo VPN persistent across OEM skins
 private fun launchBatteryOptimizationSettings(
     context: Context,
     isIgnoringBatteryOptimizations: Boolean,
     launcher: androidx.activity.result.ActivityResultLauncher<Intent>
 ) {
-    val packageUri = "package:${context.packageName}".toUri()
-    val directIntent = if (!isIgnoringBatteryOptimizations) {
-        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri)
-    } else {
-        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-    }
+    val directIntent = OemBatteryHelper.buildBatteryOptimizationIntent(context, isIgnoringBatteryOptimizations)
     val launched = runCatching { launcher.launch(directIntent) }.isSuccess
     if (!launched) {
         val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
         if (runCatching { launcher.launch(fallback) }.isFailure) {
-            openAppDetailsSettings(context)
+            OemBatteryHelper.openAppDetailsSettings(context)
         }
     }
 }
@@ -1379,46 +1382,7 @@ private fun openAlwaysOnVpnSettings(context: Context) {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     if (runCatching { context.startActivity(wirelessFallback) }.isSuccess) return
-    openAppDetailsSettings(context)
-}
-
-private fun openOemAutoStartOrAppSettings(context: Context) {
-    val candidates = listOf(
-        ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
-        ComponentName("com.miui.securitycenter", "com.miui.powercenter.PowerSettings"),
-        ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
-        ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity"),
-        ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
-        ComponentName("com.oplus.safecenter", "com.oplus.safecenter.startupapp.StartupAppListActivity"),
-        ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity")
-    )
-    val pm = context.packageManager
-    for (component in candidates) {
-        val intent = Intent().apply {
-            this.component = component
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching { pm.resolveActivity(intent, PackageManager.ResolveInfoFlags.of(0L)) }.getOrNull()
-        } else {
-            @Suppress("DEPRECATION")
-            runCatching { pm.resolveActivity(intent, 0) }.getOrNull()
-        }
-        if (resolved != null && runCatching { context.startActivity(intent) }.isSuccess) {
-            return
-        }
-    }
-    openAppDetailsSettings(context)
-}
-
-private fun openAppDetailsSettings(context: Context) {
-    val appDetails = Intent(
-        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-        "package:${context.packageName}".toUri()
-    ).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    runCatching { context.startActivity(appDetails) }
+    OemBatteryHelper.openAppDetailsSettings(context)
 }
 
 private fun launchGamePackage(context: Context, packageName: String): Boolean {

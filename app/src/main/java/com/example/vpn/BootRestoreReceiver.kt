@@ -28,13 +28,16 @@ class BootRestoreReceiver : BroadcastReceiver() {
             action == ACTION_RESTORE_VPN
         ) {
             val pendingResult = goAsync()
+            ServiceRecoveryWorker.schedule(context)
             val app = context.applicationContext as? AegisApplication
             if (app == null) {
                 pendingResult.finish()
                 return
             }
             app.restoreDesiredVpnAsync {
-                pendingResult.finish()
+                app.restoreDesiredMockLocationAsync {
+                    pendingResult.finish()
+                }
             }
         }
     }

@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -120,6 +121,10 @@ data class UserSecurityPreferences(
     val gameSessionSummaries: List<GameSessionSummary> = emptyList(),
     val mockLocationLat: String = "21.028511",
     val mockLocationLng: String = "105.854444",
+    val mockLocationDesiredActive: Boolean = false,
+    val mockLocationMode: String = "STATIONARY",
+    val mockLocationAccuracy: Float = 5.0f,
+    val mockLocationInterval: Int = 1,
     val mockLocationFavorites: List<com.example.location.MockLocationPreset> = emptyList(),
     val updateRepo: String = AppUpdateManager.DEFAULT_UPDATE_REPO,
     val lastNotifiedUpdateVersion: String = "",
@@ -170,6 +175,10 @@ class UserPreferencesRepository(private val context: Context) {
         val GAME_SESSION_SUMMARIES_JSON = stringPreferencesKey("game_session_summaries_json")
         val MOCK_LOCATION_LAT = stringPreferencesKey("mock_location_lat")
         val MOCK_LOCATION_LNG = stringPreferencesKey("mock_location_lng")
+        val MOCK_LOCATION_DESIRED_ACTIVE = booleanPreferencesKey("mock_location_desired_active")
+        val MOCK_LOCATION_MODE = stringPreferencesKey("mock_location_mode")
+        val MOCK_LOCATION_ACCURACY = floatPreferencesKey("mock_location_accuracy")
+        val MOCK_LOCATION_INTERVAL = intPreferencesKey("mock_location_interval")
         val MOCK_LOCATION_FAVORITES_JSON = stringPreferencesKey("mock_location_favorites_json")
         val LAST_NOTIFIED_UPDATE_VERSION = stringPreferencesKey("last_notified_update_version")
         val ACTIVE_UPDATE_DOWNLOAD_ID = longPreferencesKey("active_update_download_id")
@@ -235,6 +244,10 @@ class UserPreferencesRepository(private val context: Context) {
             gameSessionSummaries = decodeGameSessions(prefs[Keys.GAME_SESSION_SUMMARIES_JSON]),
             mockLocationLat = prefs[Keys.MOCK_LOCATION_LAT].orEmpty().ifBlank { "21.028511" },
             mockLocationLng = prefs[Keys.MOCK_LOCATION_LNG].orEmpty().ifBlank { "105.854444" },
+            mockLocationDesiredActive = prefs[Keys.MOCK_LOCATION_DESIRED_ACTIVE] ?: false,
+            mockLocationMode = prefs[Keys.MOCK_LOCATION_MODE].orEmpty().ifBlank { "STATIONARY" },
+            mockLocationAccuracy = (prefs[Keys.MOCK_LOCATION_ACCURACY] ?: 5.0f).coerceIn(3.0f, 25.0f),
+            mockLocationInterval = (prefs[Keys.MOCK_LOCATION_INTERVAL] ?: 1).let { if (it in listOf(1, 2, 5)) it else 1 },
             mockLocationFavorites = decodeMockFavorites(prefs[Keys.MOCK_LOCATION_FAVORITES_JSON]),
             updateRepo = AppUpdateManager.DEFAULT_UPDATE_REPO,
             lastNotifiedUpdateVersion = prefs[Keys.LAST_NOTIFIED_UPDATE_VERSION].orEmpty(),
@@ -399,6 +412,34 @@ class UserPreferencesRepository(private val context: Context) {
         context.aegisDataStore.edit {
             it[Keys.MOCK_LOCATION_LAT] = lat.trim()
             it[Keys.MOCK_LOCATION_LNG] = lng.trim()
+        }
+    }
+
+    suspend fun setMockLocationRuntimeDesired(
+        active: Boolean,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        movementMode: String? = null,
+        accuracyMeters: Float? = null,
+        intervalSeconds: Int? = null
+    ) {
+        context.aegisDataStore.edit { prefs ->
+            prefs[Keys.MOCK_LOCATION_DESIRED_ACTIVE] = active
+            if (latitude != null && latitude in -90.0..90.0) {
+                prefs[Keys.MOCK_LOCATION_LAT] = latitude.toString()
+            }
+            if (longitude != null && longitude in -180.0..180.0) {
+                prefs[Keys.MOCK_LOCATION_LNG] = longitude.toString()
+            }
+            if (!movementMode.isNullOrBlank()) {
+                prefs[Keys.MOCK_LOCATION_MODE] = movementMode
+            }
+            if (accuracyMeters != null) {
+                prefs[Keys.MOCK_LOCATION_ACCURACY] = accuracyMeters.coerceIn(3.0f, 25.0f)
+            }
+            if (intervalSeconds != null && intervalSeconds in listOf(1, 2, 5)) {
+                prefs[Keys.MOCK_LOCATION_INTERVAL] = intervalSeconds
+            }
         }
     }
 

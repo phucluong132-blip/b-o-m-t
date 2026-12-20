@@ -511,6 +511,20 @@ interface AppStrings {
     val securitySectionAppearanceTitle: String
     val securitySectionSecurityTitle: String
     val securitySectionSecuritySummary: String
+    val oemBatteryBannerShort: String
+    val oemBatteryBannerSetupAction: String
+    val shieldSectionFiltersTitle: String
+    val shieldSectionFiltersSummary: String
+    val shieldSectionToolsTitle: String
+    val shieldSectionToolsSummary: String
+    val gameSectionGamesTitle: String
+    val gameSectionGamesSummary: String
+    val gameSectionHudTitle: String
+    val gameSectionHudSummary: String
+    val gameSectionNetworkTitle: String
+    val gameSectionNetworkSummary: String
+    val serversSectionAdvancedTitle: String
+    val serversSectionAdvancedSummary: String
 }
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

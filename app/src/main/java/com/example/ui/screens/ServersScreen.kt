@@ -8,6 +8,11 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -69,6 +74,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,6 +95,7 @@ import com.example.data.preferences.DnsProvider
 import com.example.ui.components.AutoIpRotationCard
 import com.example.ui.components.QrCameraScannerDialog
 import com.example.ui.components.VeloAmbientBackdrop
+import com.example.ui.components.VeloCollapsibleSectionHeader
 import com.example.ui.components.VeloGlassCard
 import com.example.ui.components.decodeQrCodeFromImageUri
 import com.example.ui.strings.LocalAppStrings
@@ -239,6 +246,7 @@ fun ServersScreen(
     var showQrSourceChooser by remember { mutableStateOf(false) }
     var showLiveQrScanner by remember { mutableStateOf(false) }
     var pendingOvpnCredentialsPrompt by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var advancedExpanded by rememberSaveable { mutableStateOf(false) }
 
     val localDnsServers = remember(servers) { servers.filter { it.isLocalDnsOnly } }
     val remoteVpnServers = remember(servers) { servers.filter { !it.isLocalDnsOnly } }
@@ -368,54 +376,118 @@ fun ServersScreen(
                         }
                     }
 
-                    // Compact 1-row 4-icon action bar (Import / QR / IKEv2 / Ping)
+                    // Header + quick Ping button (prioritizes server list & latency)
                     item {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            ServerQuickActionTile(
-                                icon = Icons.Filled.FileOpen,
-                                label = strings.serverActionImportShort,
-                                contentDescription = strings.importWireGuardButton,
-                                isPrimary = true,
-                                onClick = { confPickerLauncher.launch(arrayOf("*/*")) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("import_wireguard_button")
-                            )
-                            ServerQuickActionTile(
-                                icon = Icons.Filled.QrCodeScanner,
-                                label = strings.serverActionQrShort,
-                                contentDescription = strings.scanQrButton,
-                                onClick = { showQrSourceChooser = true },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("scan_qr_button")
-                            )
-                            ServerQuickActionTile(
-                                icon = Icons.Filled.VpnKey,
-                                label = strings.serverActionIkev2Short,
-                                contentDescription = strings.addIkev2Button,
-                                onClick = {
-                                    addDialogInitialTab = 1
-                                    showAddDialog = true
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("add_ikev2_button")
-                            )
-                            ServerQuickActionTile(
-                                icon = Icons.Filled.Speed,
-                                label = strings.serverActionPingShort,
-                                contentDescription = strings.pingAllAction,
-                                isLoading = isPinging,
-                                enabled = !isPinging,
+                            Spacer(modifier = Modifier.width(1.dp))
+                            OutlinedButton(
                                 onClick = onPingAll,
+                                enabled = !isPinging,
+                                border = BorderStroke(1.dp, veloColors.glassBorder),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                    contentColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
                                     .testTag("ping_servers_button")
-                            )
+                            ) {
+                                if (isPinging) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = veloColors.emerald
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.Speed,
+                                        contentDescription = strings.pingAllAction,
+                                        tint = veloColors.emerald,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = strings.pingAllAction,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+
+                    // Collapsible Add / Import / QR / IKEv2 / Auto-IP Rotation
+                    item {
+                        VeloCollapsibleSectionHeader(
+                            icon = Icons.Filled.Add,
+                            title = strings.serversSectionAdvancedTitle,
+                            summary = strings.serversSectionAdvancedSummary,
+                            expanded = advancedExpanded,
+                            onToggle = { advancedExpanded = !advancedExpanded },
+                            testTag = "servers_section_advanced_header"
+                        )
+                    }
+
+                    item {
+                        AnimatedVisibility(
+                            visible = advancedExpanded,
+                            enter = expandVertically() + fadeIn(),
+                            exit = shrinkVertically() + fadeOut()
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    ServerQuickActionTile(
+                                        icon = Icons.Filled.FileOpen,
+                                        label = strings.serverActionImportShort,
+                                        contentDescription = strings.importWireGuardButton,
+                                        isPrimary = true,
+                                        onClick = { confPickerLauncher.launch(arrayOf("*/*")) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("import_wireguard_button")
+                                    )
+                                    ServerQuickActionTile(
+                                        icon = Icons.Filled.QrCodeScanner,
+                                        label = strings.serverActionQrShort,
+                                        contentDescription = strings.scanQrButton,
+                                        onClick = { showQrSourceChooser = true },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("scan_qr_button")
+                                    )
+                                    ServerQuickActionTile(
+                                        icon = Icons.Filled.VpnKey,
+                                        label = strings.serverActionIkev2Short,
+                                        contentDescription = strings.addIkev2Button,
+                                        onClick = {
+                                            addDialogInitialTab = 1
+                                            showAddDialog = true
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("add_ikev2_button")
+                                    )
+                                }
+                                AutoIpRotationCard(
+                                    autoRotateEnabled = autoRotateEnabled,
+                                    intervalMinutes = rotateIntervalMinutes,
+                                    countdownSeconds = rotationCountdownSeconds,
+                                    wireGuardPoolCount = remoteVpnServers.size,
+                                    nextServer = nextRotationServer,
+                                    vpnState = vpnState,
+                                    onToggleAutoRotate = onToggleAutoRotate,
+                                    onSelectInterval = onSelectRotateInterval,
+                                    onRotateNow = onRotateIpNow
+                                )
+                            }
                         }
                     }
 
@@ -455,20 +527,6 @@ fun ServersScreen(
                             title = strings.remoteVpnSectionTitle,
                             description = strings.remoteVpnSectionDesc,
                             modifier = Modifier.padding(top = 4.dp)
-                        )
-                    }
-
-                    item {
-                        AutoIpRotationCard(
-                            autoRotateEnabled = autoRotateEnabled,
-                            intervalMinutes = rotateIntervalMinutes,
-                            countdownSeconds = rotationCountdownSeconds,
-                            wireGuardPoolCount = remoteVpnServers.size,
-                            nextServer = nextRotationServer,
-                            vpnState = vpnState,
-                            onToggleAutoRotate = onToggleAutoRotate,
-                            onSelectInterval = onSelectRotateInterval,
-                            onRotateNow = onRotateIpNow
                         )
                     }
 

@@ -432,7 +432,15 @@ class GameNetworkVpnService : VpnService() {
         super.onRevoke()
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (isRunning) {
+            com.example.vpn.VpnKeepAliveService.scheduleImmediateRestoreAlarm(applicationContext, 1200L)
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
+        val wasUnexpectedStop = isRunning
         isRunning = false
         currentGamePackage = ""
         unregisterPhysicalNetworkMonitor()
@@ -440,6 +448,9 @@ class GameNetworkVpnService : VpnService() {
         releaseLowLatencyWifiLock()
         updateStateHolder(active = false, wifiLocked = false, blockedPackets = 0L)
         serviceScope.cancel()
+        if (wasUnexpectedStop) {
+            com.example.vpn.VpnKeepAliveService.scheduleImmediateRestoreAlarm(applicationContext, 1500L)
+        }
         super.onDestroy()
     }
 

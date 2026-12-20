@@ -2,6 +2,10 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -88,6 +92,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -118,7 +123,9 @@ import com.example.data.repository.InstalledAppItem
 import com.example.ui.components.AutoIpRotationCard
 import com.example.ui.components.DailyStatsMiniCard
 import com.example.ui.components.GameBoosterCard
+import com.example.ui.components.OemBatteryWarningBanner
 import com.example.ui.components.VeloAmbientBackdrop
+import com.example.ui.components.VeloCollapsibleSectionHeader
 import com.example.ui.components.VeloGlassCard
 import com.example.ui.strings.LocalAppStrings
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -204,6 +211,8 @@ fun ShieldScreen(
     var showSnoozePickerDialog by remember { mutableStateOf(false) }
     var pendingWhitelistLog by remember { mutableStateOf<ThreatLogEntity?>(null) }
     var showExtendedFilters by remember { mutableStateOf(false) }
+    var filtersSectionExpanded by rememberSaveable { mutableStateOf(false) }
+    var toolsSectionExpanded by rememberSaveable { mutableStateOf(false) }
 
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -456,48 +465,14 @@ fun ShieldScreen(
                     }
                 }
 
-                // Battery Optimization Warning Banner
+                // Compact OEM Battery Optimization Warning Banner
                 if (!isIgnoringBatteryOptimizations) {
                     item {
-                        VeloGlassCard(
-                            borderColor = veloColors.amber.copy(alpha = 0.55f),
-                            shape = MaterialTheme.shapes.medium,
-                            onClick = onFixBatteryOptimization,
-                            modifier = Modifier.testTag("shield_battery_warning_banner")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(veloColors.amberDim.copy(alpha = 0.45f))
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.BatteryChargingFull,
-                                    contentDescription = strings.shieldBatteryWarningTitle,
-                                    tint = veloColors.amber,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = strings.shieldBatteryWarningTitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                TextButton(
-                                    onClick = onFixBatteryOptimization,
-                                    modifier = Modifier.minimumInteractiveComponentSize()
-                                ) {
-                                    Text(
-                                        text = strings.shieldBatteryWarningAction,
-                                        color = veloColors.amber,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                        }
+                        OemBatteryWarningBanner(
+                            onSetupClick = onFixBatteryOptimization,
+                            testTag = "shield_battery_warning_banner",
+                            actionTestTag = "shield_battery_setup_button"
+                        )
                     }
                 }
 
@@ -560,123 +535,153 @@ fun ShieldScreen(
                     }
                 }
 
-                // 7-Day Block Stats Mini-Chart Card (tap opens History & Activity Sheet)
+                // Collapsible Section 1: Filters, 7-day chart & recent blocked logs
                 item {
-                    DailyStatsMiniCard(
-                        stats7Days = dailyStats7Days,
-                        onOpenHistorySheet = { activeSheet = ShieldSheetType.STATS_HISTORY },
-                        modifier = Modifier.testTag("daily_stats_mini_card")
+                    val activeFilters = listOf(
+                        preferences.adBlockEnabled,
+                        preferences.trackerBlockEnabled,
+                        preferences.malwareBlockEnabled,
+                        preferences.socialBlockEnabled,
+                        preferences.gamblingBlockEnabled
+                    ).count { it }
+                    VeloCollapsibleSectionHeader(
+                        icon = Icons.Filled.Shield,
+                        title = strings.shieldSectionFiltersTitle,
+                        summary = strings.shieldSectionFiltersSummary,
+                        badgeText = "$activeFilters/5",
+                        expanded = filtersSectionExpanded,
+                        onToggle = { filtersSectionExpanded = !filtersSectionExpanded },
+                        testTag = "shield_section_filters_header"
                     )
                 }
 
-                // Compact Recent Blocked Preview (max 2 items on home to stay clean & decluttered)
-                if (threatLogs.isNotEmpty()) {
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            threatLogs.take(2).forEach { log ->
-                                ThreatLogRow(
-                                    log = log,
-                                    nowMillis = nowMillis,
-                                    onClickAllowlist = { pendingWhitelistLog = log }
-                                )
+                item {
+                    AnimatedVisibility(
+                        visible = filtersSectionExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            UnifiedProtectionSwitchesCard(
+                                preferences = preferences,
+                                expandedPresets = showExtendedFilters,
+                                onToggleExpandPresets = { showExtendedFilters = !showExtendedFilters },
+                                onToggleAdBlock = onToggleAdBlock,
+                                onToggleTrackerBlock = onToggleTrackerBlock,
+                                onToggleMalwareBlock = onToggleMalwareBlock,
+                                onToggleSocialBlock = onToggleSocialBlock,
+                                onToggleGamblingBlock = onToggleGamblingBlock
+                            )
+                            DailyStatsMiniCard(
+                                stats7Days = dailyStats7Days,
+                                onOpenHistorySheet = { activeSheet = ShieldSheetType.STATS_HISTORY },
+                                modifier = Modifier.testTag("daily_stats_mini_card")
+                            )
+                            if (threatLogs.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    threatLogs.take(2).forEach { log ->
+                                        ThreatLogRow(
+                                            log = log,
+                                            nowMillis = nowMillis,
+                                            onClickAllowlist = { pendingWhitelistLog = log }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
 
-                // Unified Protection Filter Switches + Collapsible Extended Presets
+                // Collapsible Section 2: 2x2 Quick Tools Dock (opens ModalBottomSheets)
                 item {
-                    UnifiedProtectionSwitchesCard(
-                        preferences = preferences,
-                        expandedPresets = showExtendedFilters,
-                        onToggleExpandPresets = { showExtendedFilters = !showExtendedFilters },
-                        onToggleAdBlock = onToggleAdBlock,
-                        onToggleTrackerBlock = onToggleTrackerBlock,
-                        onToggleMalwareBlock = onToggleMalwareBlock,
-                        onToggleSocialBlock = onToggleSocialBlock,
-                        onToggleGamblingBlock = onToggleGamblingBlock
+                    VeloCollapsibleSectionHeader(
+                        icon = Icons.Filled.Speed,
+                        title = strings.shieldSectionToolsTitle,
+                        summary = strings.shieldSectionToolsSummary,
+                        expanded = toolsSectionExpanded,
+                        onToggle = { toolsSectionExpanded = !toolsSectionExpanded },
+                        testTag = "shield_section_tools_header"
                     )
                 }
 
-                // 2x2 Quick Tools Dock (opens ModalBottomSheets)
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = strings.quickToolsTitle,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.padding(horizontal = 2.dp)
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(IntrinsicSize.Min),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            QuickToolTile(
-                                icon = Icons.Filled.Speed,
-                                title = strings.toolIpDnsTitle,
-                                subtitle = when {
-                                    tunnelSpeedResult != null -> String.format(Locale.US, "%.1f Mbps", tunnelSpeedResult.downloadMbps)
-                                    publicIpInfo.ip.isNotBlank() -> publicIpInfo.ip
-                                    else -> strings.toolIpDnsSubtitle
-                                },
-                                isHighlighted = quickDnsResult?.dnsLeakFree == true,
-                                testTag = "tool_ip_dns_card",
-                                onClick = { activeSheet = ShieldSheetType.IP_SPEED },
+                    AnimatedVisibility(
+                        visible = toolsSectionExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                            )
-                            QuickToolTile(
-                                icon = Icons.Filled.SportsEsports,
-                                title = strings.toolGameBoosterTitle,
-                                subtitle = if (preferences.gameBoosterEnabled && vpnState.isGameBoosterActive) {
-                                    val pingText = if (vpnState.gamePingMs > 0) "${vpnState.gamePingMs}ms" else "--ms"
-                                    "${preferences.gameBoosterAppName.ifBlank { strings.gameBoosterActiveBadge }} • $pingText"
-                                } else {
-                                    selectedGameApp?.appName ?: strings.gameBoosterReadyBadge
-                                },
-                                isHighlighted = preferences.gameBoosterEnabled && vpnState.isGameBoosterActive,
-                                testTag = "tool_game_booster_card",
-                                onClick = { activeSheet = ShieldSheetType.GAME_BOOSTER },
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                QuickToolTile(
+                                    icon = Icons.Filled.Speed,
+                                    title = strings.toolIpDnsTitle,
+                                    subtitle = when {
+                                        tunnelSpeedResult != null -> String.format(Locale.US, "%.1f Mbps", tunnelSpeedResult.downloadMbps)
+                                        publicIpInfo.ip.isNotBlank() -> publicIpInfo.ip
+                                        else -> strings.toolIpDnsSubtitle
+                                    },
+                                    isHighlighted = quickDnsResult?.dnsLeakFree == true,
+                                    testTag = "tool_ip_dns_card",
+                                    onClick = { activeSheet = ShieldSheetType.IP_SPEED },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                )
+                                QuickToolTile(
+                                    icon = Icons.Filled.SportsEsports,
+                                    title = strings.toolGameBoosterTitle,
+                                    subtitle = if (preferences.gameBoosterEnabled && vpnState.isGameBoosterActive) {
+                                        val pingText = if (vpnState.gamePingMs > 0) "${vpnState.gamePingMs}ms" else "--ms"
+                                        "${preferences.gameBoosterAppName.ifBlank { strings.gameBoosterActiveBadge }} • $pingText"
+                                    } else {
+                                        selectedGameApp?.appName ?: strings.gameBoosterReadyBadge
+                                    },
+                                    isHighlighted = preferences.gameBoosterEnabled && vpnState.isGameBoosterActive,
+                                    testTag = "tool_game_booster_card",
+                                    onClick = { activeSheet = ShieldSheetType.GAME_BOOSTER },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                )
+                            }
+                            Row(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                            )
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(IntrinsicSize.Min),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            QuickToolTile(
-                                icon = Icons.Filled.Autorenew,
-                                title = strings.toolAutoRotateTitle,
-                                subtitle = if (preferences.autoIpRotationEnabled && wireGuardPoolCount > 0) {
-                                    formatMmSs(rotationCountdownSeconds)
-                                } else {
-                                    String.format(strings.autoRotateMinuteFormat, preferences.autoIpRotationIntervalMinutes)
-                                },
-                                isHighlighted = preferences.autoIpRotationEnabled && wireGuardPoolCount > 0,
-                                testTag = "tool_auto_rotate_card",
-                                onClick = { activeSheet = ShieldSheetType.AUTO_ROTATE },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                            )
-                            QuickToolTile(
-                                icon = Icons.AutoMirrored.Filled.Rule,
-                                title = strings.toolCustomRulesTitle,
-                                subtitle = String.format(strings.toolRulesCountFormat, userRulesCount),
-                                isHighlighted = userRulesCount > 0,
-                                testTag = "tool_custom_rules_card",
-                                onClick = { activeSheet = ShieldSheetType.CUSTOM_RULES },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                            )
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                QuickToolTile(
+                                    icon = Icons.Filled.Autorenew,
+                                    title = strings.toolAutoRotateTitle,
+                                    subtitle = if (preferences.autoIpRotationEnabled && wireGuardPoolCount > 0) {
+                                        formatMmSs(rotationCountdownSeconds)
+                                    } else {
+                                        String.format(strings.autoRotateMinuteFormat, preferences.autoIpRotationIntervalMinutes)
+                                    },
+                                    isHighlighted = preferences.autoIpRotationEnabled && wireGuardPoolCount > 0,
+                                    testTag = "tool_auto_rotate_card",
+                                    onClick = { activeSheet = ShieldSheetType.AUTO_ROTATE },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                )
+                                QuickToolTile(
+                                    icon = Icons.AutoMirrored.Filled.Rule,
+                                    title = strings.toolCustomRulesTitle,
+                                    subtitle = String.format(strings.toolRulesCountFormat, userRulesCount),
+                                    isHighlighted = userRulesCount > 0,
+                                    testTag = "tool_custom_rules_card",
+                                    onClick = { activeSheet = ShieldSheetType.CUSTOM_RULES },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                )
+                            }
                         }
                     }
                 }

@@ -507,6 +507,7 @@ class MockLocationService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                persistDesiredState(active = false)
                 stopMockingAndSelf()
                 return START_NOT_STICKY
             }
@@ -517,6 +518,7 @@ class MockLocationService : Service() {
                     targetLatitude = lat
                     targetLongitude = lng
                     _state.value = _state.value.copy(latitude = lat, longitude = lng)
+                    persistDesiredState(active = true)
                     pushSingleTickImmediate()
                 }
                 return START_STICKY
@@ -537,6 +539,9 @@ class MockLocationService : Service() {
                     accuracyRadiusMeters = targetAccuracyMeters,
                     intervalSeconds = updateIntervalSeconds
                 )
+                if (_state.value.isRunning) {
+                    persistDesiredState(active = true)
+                }
                 return START_STICKY
             }
             ACTION_SET_JOYSTICK -> {
@@ -639,10 +644,12 @@ class MockLocationService : Service() {
         }
 
         if (!setupTestProviders(lm)) {
+            persistDesiredState(active = false)
             stopMockingAndSelf(preserveErrorState = true)
             return START_NOT_STICKY
         }
 
+        persistDesiredState(active = true)
         acquireWakeLock()
         startUpdateLoop(lm)
         if (intent?.getBooleanExtra(EXTRA_SHOW_JOYSTICK, false) == true) {
@@ -1111,7 +1118,36 @@ class MockLocationService : Service() {
         stopSelf()
     }
 
+    private fun persistDesiredState(active: Boolean) {
+        val app = application as? AegisApplication ?: return
+        val lat = targetLatitude
+        val lng = targetLongitude
+        val mode = movementMode.name
+        val acc = targetAccuracyMeters
+        val interval = updateIntervalSeconds
+        serviceScope.launch(Dispatchers.IO) {
+            runCatching {
+                app.preferencesRepository.setMockLocationRuntimeDesired(
+                    active = active,
+                    latitude = lat,
+                    longitude = lng,
+                    movementMode = mode,
+                    accuracyMeters = acc,
+                    intervalSeconds = interval
+                )
+            }
+        }
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (_state.value.isRunning) {
+            com.example.vpn.VpnKeepAliveService.scheduleImmediateRestoreAlarm(applicationContext, 1200L)
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
+        val wasRunning = _state.value.isRunning
         updateJob?.cancel()
         updateJob = null
         detachJoystickOverlay()
@@ -1125,6 +1161,9 @@ class MockLocationService : Service() {
             )
         }
         serviceScope.cancel()
+        if (wasRunning) {
+            com.example.vpn.VpnKeepAliveService.scheduleImmediateRestoreAlarm(applicationContext, 1500L)
+        }
         super.onDestroy()
     }
 

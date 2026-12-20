@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -30,7 +29,6 @@ import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
@@ -79,6 +77,7 @@ import com.example.data.preferences.PublicWifiProtectionMode
 import com.example.data.preferences.UserSecurityPreferences
 import com.example.ui.components.OfflineMockLocationCard
 import com.example.ui.components.VeloAmbientBackdrop
+import com.example.ui.components.VeloCollapsibleSectionHeader
 import com.example.ui.components.VeloGlassCard
 import com.example.ui.strings.LocalAppStrings
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -154,7 +153,7 @@ fun SecurityAuditSettingsScreen(
 
                 // Section 1: Collapsible Appearance (Giao diện)
                 item {
-                    CollapsibleSectionHeader(
+                    VeloCollapsibleSectionHeader(
                         icon = Icons.Filled.Palette,
                         title = strings.securitySectionAppearanceTitle,
                         summary = appearanceSummary,
@@ -276,7 +275,7 @@ fun SecurityAuditSettingsScreen(
 
                 // Section 2: Collapsible Security (Bảo mật)
                 item {
-                    CollapsibleSectionHeader(
+                    VeloCollapsibleSectionHeader(
                         icon = Icons.Filled.Security,
                         title = strings.securitySectionSecurityTitle,
                         summary = strings.securitySectionSecuritySummary,
@@ -604,84 +603,6 @@ fun SecurityAuditSettingsScreen(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun CollapsibleSectionHeader(
-    icon: ImageVector,
-    title: String,
-    summary: String,
-    expanded: Boolean,
-    onToggle: () -> Unit,
-    testTag: String
-) {
-    val veloColors = VeloTheme.colors
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        label = "section_chevron_rotation"
-    )
-
-    VeloGlassCard(
-        borderColor = if (expanded) {
-            veloColors.emerald.copy(alpha = 0.45f)
-        } else {
-            veloColors.glassBorder
-        },
-        modifier = Modifier.testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .clickable(onClick = onToggle)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = if (expanded) veloColors.emeraldDim else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                modifier = Modifier.size(36.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = title,
-                        tint = if (expanded) veloColors.emerald else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Icon(
-                imageVector = Icons.Filled.ExpandMore,
-                contentDescription = if (expanded) "Collapse $title" else "Expand $title",
-                tint = if (expanded) veloColors.emerald else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .size(24.dp)
-                    .rotate(chevronRotation)
-            )
         }
     }
 }
