@@ -75,6 +75,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.location.MockLocationCoordinateParser
 import com.example.location.MockLocationPreset
 import com.example.location.MockLocationPresets
+import com.example.location.MockLocationRouteMath
 import com.example.location.MockLocationSampleGenerator
 import com.example.location.MockLocationService
 import com.example.location.MockMovementMode
@@ -132,9 +133,9 @@ fun OfflineMockLocationCard(
     }
 
     fun parseCurrentCoords(): Pair<Double, Double>? {
-        val lat = latText.trim().replace(',', '.').toDoubleOrNull()
-        val lng = lngText.trim().replace(',', '.').toDoubleOrNull()
-        if (lat == null || lng == null || lat !in -90.0..90.0 || lng !in -180.0..180.0) {
+        val lat = latText.replace('\u2212', '-').replace('\u2013', '-').trim().replace(',', '.').toDoubleOrNull()
+        val lng = lngText.replace('\u2212', '-').replace('\u2013', '-').trim().replace(',', '.').toDoubleOrNull()
+        if (lat == null || lng == null || !lat.isFinite() || !lng.isFinite() || lat !in -90.0..90.0 || lng !in -180.0..180.0) {
             return null
         }
         return lat to lng
@@ -160,10 +161,16 @@ fun OfflineMockLocationCard(
         }
     }
 
-    LaunchedEffect(mockState.isJoystickVisible, mockState.needsOverlayPermission) {
-        wantJoystick = mockState.isJoystickVisible
+    LaunchedEffect(mockState.isRunning, mockState.isJoystickVisible, mockState.needsOverlayPermission) {
+        wantJoystick = if (mockState.isRunning) mockState.isJoystickVisible else false
         if (mockState.needsOverlayPermission) {
             showOverlayWarning = true
+        }
+    }
+
+    LaunchedEffect(mockState.movementMode) {
+        if (mockState.isRunning) {
+            movementMode = mockState.movementMode
         }
     }
 
@@ -203,6 +210,10 @@ fun OfflineMockLocationCard(
         val endPair = MockLocationCoordinateParser.parsePair(routeEndText)
         if (startPair == null || endPair == null) {
             inlineFeedback = strings.mockLocationRouteInvalidCoords
+            return
+        }
+        if (MockLocationRouteMath.distanceMeters(startPair.first, startPair.second, endPair.first, endPair.second) < 1.0) {
+            inlineFeedback = strings.mockLocationRouteSamePointsError
             return
         }
         inlineFeedback = null

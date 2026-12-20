@@ -508,6 +508,10 @@ interface AppStrings {
     val mockLocationRouteUseCurrent: String
     val mockLocationRouteProgressFormat: String
     val mockLocationRouteInvalidCoords: String
+    val mockLocationRouteLoading: String
+    val mockLocationRouteRoadBadge: String
+    val mockLocationRouteFallbackNotice: String
+    val mockLocationRouteSamePointsError: String
     val securitySectionAppearanceTitle: String
     val securitySectionSecurityTitle: String
     val securitySectionSecuritySummary: String

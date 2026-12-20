@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -27,6 +28,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.location.MockLocationState
+import com.example.location.MockRouteNotice
 import com.example.ui.strings.LocalAppStrings
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.VeloTheme
@@ -113,12 +116,14 @@ internal fun MockRouteSimulationSection(
             }
         }
 
+        val routeBusy = mockState.isRouteActive || mockState.isFetchingRoute
+
         OutlinedTextField(
             value = routeStartText,
             onValueChange = onStartTextChange,
             label = { Text(strings.mockLocationRouteStartLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             singleLine = true,
-            enabled = !mockState.isRouteActive,
+            enabled = !routeBusy,
             textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
             modifier = Modifier
                 .fillMaxWidth()
@@ -130,7 +135,7 @@ internal fun MockRouteSimulationSection(
             onValueChange = onEndTextChange,
             label = { Text(strings.mockLocationRouteEndLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             singleLine = true,
-            enabled = !mockState.isRouteActive,
+            enabled = !routeBusy,
             textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
             modifier = Modifier
                 .fillMaxWidth()
@@ -145,7 +150,7 @@ internal fun MockRouteSimulationSection(
             FilterChip(
                 selected = routeLoop,
                 onClick = { onToggleLoop(!routeLoop) },
-                enabled = !mockState.isRouteActive,
+                enabled = !routeBusy,
                 colors = chipColors,
                 leadingIcon = {
                     Icon(
@@ -160,7 +165,7 @@ internal fun MockRouteSimulationSection(
                     .testTag("mock_route_loop_chip")
             )
 
-            if (mockState.isRouteActive) {
+            if (routeBusy) {
                 OutlinedButton(
                     onClick = onStopRoute,
                     border = BorderStroke(1.dp, veloColors.glassBorder),
@@ -199,6 +204,47 @@ internal fun MockRouteSimulationSection(
             }
         }
 
+        if (mockState.isFetchingRoute) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = veloColors.emerald
+                )
+                Text(
+                    text = strings.mockLocationRouteLoading,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        when (mockState.routeNotice) {
+            MockRouteNotice.SAME_POINTS -> {
+                Text(
+                    text = strings.mockLocationRouteSamePointsError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = veloColors.amber
+                )
+            }
+            MockRouteNotice.OFFLINE_FALLBACK -> {
+                Text(
+                    text = strings.mockLocationRouteFallbackNotice,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = veloColors.amber
+                )
+            }
+            else -> Unit
+        }
+
         if (mockState.isRouteActive && mockState.routeTotalMeters > 0.0) {
             val progress = (mockState.routeTraveledMeters / mockState.routeTotalMeters).toFloat().coerceIn(0f, 1f)
             Column(
@@ -227,11 +273,29 @@ internal fun MockRouteSimulationSection(
                         ),
                         color = veloColors.emerald
                     )
-                    Text(
-                        text = "${(progress * 100f).toInt()}%",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (mockState.isRouteRoadMatched) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = veloColors.emerald.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = strings.mockLocationRouteRoadBadge,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = veloColors.emerald,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = "${(progress * 100f).toInt()}%",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
                 LinearProgressIndicator(
                     progress = { progress },

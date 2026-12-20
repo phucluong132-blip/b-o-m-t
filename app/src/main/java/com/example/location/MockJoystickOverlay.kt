@@ -1,7 +1,9 @@
 package com.example.location
 
 import android.annotation.SuppressLint
+import android.content.ComponentCallbacks
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -16,6 +18,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -50,6 +53,17 @@ internal class MockJoystickOverlay(
         initialSpeedMode
     }
     private var isCollapsed = false
+    private var configCallbacksRegistered = false
+
+    private val componentCallbacks = object : ComponentCallbacks {
+        override fun onConfigurationChanged(newConfig: Configuration) {
+            val root = rootContainer ?: return
+            root.post { clampWindowPosition() }
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun onLowMemory() = Unit
+    }
 
     val isAttached: Boolean
         get() = rootContainer != null
@@ -110,6 +124,8 @@ internal class MockJoystickOverlay(
             layoutParams = lp
             isCollapsed = false
             updateSpeedChipStyles()
+            registerConfigCallbacks()
+            root.post { clampWindowPosition() }
             true
         } catch (t: Throwable) {
             Log.w(TAG, "Unable to attach joystick overlay", t)
@@ -124,6 +140,8 @@ internal class MockJoystickOverlay(
     }
 
     fun detach() {
+        unregisterConfigCallbacks()
+        joystickView?.resetKnob()
         onVectorChanged(0f, 0f)
         val view = rootContainer
         val wm = windowManager
@@ -139,6 +157,22 @@ internal class MockJoystickOverlay(
         speedChipViews.clear()
     }
 
+    private fun registerConfigCallbacks() {
+        if (configCallbacksRegistered) return
+        runCatching {
+            context.applicationContext.registerComponentCallbacks(componentCallbacks)
+            configCallbacksRegistered = true
+        }
+    }
+
+    private fun unregisterConfigCallbacks() {
+        if (!configCallbacksRegistered) return
+        runCatching {
+            context.applicationContext.unregisterComponentCallbacks(componentCallbacks)
+        }
+        configCallbacksRegistered = false
+    }
+
     private fun setCollapsed(collapsed: Boolean) {
         isCollapsed = collapsed
         if (collapsed) {
@@ -149,6 +183,68 @@ internal class MockJoystickOverlay(
         } else {
             collapsedDot?.visibility = View.GONE
             expandedPanel?.visibility = View.VISIBLE
+        }
+        rootContainer?.post { clampWindowPosition() }
+    }
+
+    private fun getUsableScreenBounds(): ScreenBounds {
+        val wm = windowManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && wm != null) {
+            val metrics = runCatching { wm.currentWindowMetrics }.getOrNull()
+            if (metrics != null) {
+                val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
+                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+                )
+                return ScreenBounds(
+                    width = metrics.bounds.width(),
+                    height = metrics.bounds.height(),
+                    padStart = insets.left,
+                    padEnd = insets.right,
+                    padTop = insets.top,
+                    padBottom = insets.bottom
+                )
+            }
+        }
+        val dm = context.resources.displayMetrics
+        return ScreenBounds(
+            width = dm.widthPixels,
+            height = dm.heightPixels,
+            padStart = 0,
+            padEnd = 0,
+            padTop = dp(24),
+            padBottom = dp(16)
+        )
+    }
+
+    private fun clampWindowPosition() {
+        val lp = layoutParams ?: return
+        val wm = windowManager ?: return
+        val root = rootContainer ?: return
+        val bounds = getUsableScreenBounds()
+        val fallbackSize = if (isCollapsed) dp(44) else dp(156)
+        val viewW = if (root.width > 0) root.width else root.measuredWidth.takeIf { it > 0 } ?: fallbackSize
+        val viewH = if (root.height > 0) root.height else root.measuredHeight.takeIf { it > 0 } ?: fallbackSize
+
+        val clampedX = clampOffset(
+            value = lp.x,
+            viewSize = viewW,
+            screenSize = bounds.width,
+            minMargin = bounds.padStart,
+            maxMargin = bounds.padEnd
+        )
+        val clampedY = clampOffset(
+            value = lp.y,
+            viewSize = viewH,
+            screenSize = bounds.height,
+            minMargin = bounds.padBottom,
+            maxMargin = bounds.padTop
+        )
+        if (clampedX != lp.x || clampedY != lp.y) {
+            lp.x = clampedX
+            lp.y = clampedY
+            if (root.isAttachedToWindow) {
+                runCatching { wm.updateViewLayout(root, lp) }
+            }
         }
     }
 
@@ -299,7 +395,7 @@ internal class MockJoystickOverlay(
     private fun updateSpeedChipStyles() {
         for ((mode, tv) in speedChipViews) {
             val active = mode == selectedSpeed
-            tv.setTextColor(if (active) Color.parseColor("#081412") else COLOR_MUTED_TEXT)
+            tv.setTextColor(if (active) COLOR_ACCENT_ON else COLOR_MUTED_TEXT)
             tv.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(8).toFloat()
@@ -337,12 +433,25 @@ internal class MockJoystickOverlay(
                         dragging = true
                     }
                     if (dragging) {
-                        val metrics = context.resources.displayMetrics
-                        val maxW = (metrics.widthPixels - root.width.coerceAtLeast(dp(44))).coerceAtLeast(0)
-                        val maxH = (metrics.heightPixels - root.height.coerceAtLeast(dp(44))).coerceAtLeast(0)
+                        val bounds = getUsableScreenBounds()
+                        val fallbackSize = if (isCollapsed) dp(44) else dp(156)
+                        val viewW = if (root.width > 0) root.width else fallbackSize
+                        val viewH = if (root.height > 0) root.height else fallbackSize
                         // Gravity is BOTTOM | START so y increases upward
-                        lp.x = (startX + dx.roundToInt()).coerceIn(0, maxW)
-                        lp.y = (startY - dy.roundToInt()).coerceIn(0, maxH)
+                        lp.x = clampOffset(
+                            value = startX + dx.roundToInt(),
+                            viewSize = viewW,
+                            screenSize = bounds.width,
+                            minMargin = bounds.padStart,
+                            maxMargin = bounds.padEnd
+                        )
+                        lp.y = clampOffset(
+                            value = startY - dy.roundToInt(),
+                            viewSize = viewH,
+                            screenSize = bounds.height,
+                            minMargin = bounds.padBottom,
+                            maxMargin = bounds.padTop
+                        )
                         if (root.isAttachedToWindow) {
                             runCatching { wm.updateViewLayout(root, lp) }
                         }
@@ -448,15 +557,44 @@ internal class MockJoystickOverlay(
             }
             return super.onTouchEvent(event)
         }
+
+        override fun onDetachedFromWindow() {
+            resetKnob()
+            onDirectionChanged(0f, 0f)
+            super.onDetachedFromWindow()
+        }
     }
+
+    private data class ScreenBounds(
+        val width: Int,
+        val height: Int,
+        val padStart: Int,
+        val padEnd: Int,
+        val padTop: Int,
+        val padBottom: Int
+    )
 
     companion object {
         private const val TAG = "MockJoystickOverlay"
-        private val COLOR_SURFACE = Color.parseColor("#E6161B1A")
-        private val COLOR_BORDER = Color.parseColor("#553BD1B4")
-        private val COLOR_ACCENT = Color.parseColor("#3BD1B4")
-        private val COLOR_CHIP_IDLE = Color.parseColor("#FF252D2C")
-        private val COLOR_TEXT = Color.parseColor("#FFF0F4F3")
-        private val COLOR_MUTED_TEXT = Color.parseColor("#FFB3C1BE")
+        private const val COLOR_SURFACE = 0xE6161B1A.toInt()
+        private const val COLOR_BORDER = 0x553BD1B4
+        private const val COLOR_ACCENT = 0xFF3BD1B4.toInt()
+        private const val COLOR_ACCENT_ON = 0xFF081412.toInt()
+        private const val COLOR_CHIP_IDLE = 0xFF252D2C.toInt()
+        private const val COLOR_TEXT = 0xFFF0F4F3.toInt()
+        private const val COLOR_MUTED_TEXT = 0xFFB3C1BE.toInt()
+
+        internal fun clampOffset(
+            value: Int,
+            viewSize: Int,
+            screenSize: Int,
+            minMargin: Int = 0,
+            maxMargin: Int = 0
+        ): Int {
+            val safeMin = minMargin.coerceAtLeast(0)
+            val maxAllowed = (screenSize - maxMargin.coerceAtLeast(0) - viewSize.coerceAtLeast(0))
+                .coerceAtLeast(safeMin)
+            return value.coerceIn(safeMin, maxAllowed)
+        }
     }
 }

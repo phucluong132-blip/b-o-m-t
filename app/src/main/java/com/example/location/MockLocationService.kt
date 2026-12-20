@@ -115,13 +115,17 @@ object MockLocationPresets {
 }
 
 object MockLocationCoordinateParser {
-    private val PAIR_REGEX = Regex("""^\s*(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)\s*$""")
-    private val AT_COORDS_REGEX = Regex("""@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)""")
-    private val QUERY_COORDS_REGEX = Regex("""[?&](?:q|query|ll|center)=(-?\d+(?:\.\d+)?)(?:,|%2[cC]|\s|\+)+(-?\d+(?:\.\d+)?)""")
-    private val PROTO_COORDS_REGEX = Regex("""!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)""")
+    private val PAIR_REGEX = Regex("""^\s*([+-]?\d+(?:\.\d+)?)\s*[,;\s]+\s*([+-]?\d+(?:\.\d+)?)\s*$""")
+    private val AT_COORDS_REGEX = Regex("""@\s*([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)""")
+    private val QUERY_COORDS_REGEX = Regex("""[?&](?:q|query|ll|center)=\s*([+-]?\d+(?:\.\d+)?)(?:,|%2[cC]|\s|\+)+([+-]?\d+(?:\.\d+)?)""")
+    private val PROTO_COORDS_REGEX = Regex("""(?:!|%21)3d\s*([+-]?\d+(?:\.\d+)?)\s*(?:!|%21)4d\s*([+-]?\d+(?:\.\d+)?)""")
 
     fun parsePair(raw: String): Pair<Double, Double>? {
-        val trimmed = raw.trim()
+        val trimmed = raw
+            .replace('\u2212', '-')
+            .replace('\u2013', '-')
+            .replace('\u00A0', ' ')
+            .trim()
         if (trimmed.isEmpty()) return null
 
         // 1. Plain "lat, lng" / "lat; lng" / "lat lng"
@@ -132,7 +136,7 @@ object MockLocationCoordinateParser {
         QUERY_COORDS_REGEX.find(trimmed)?.let { m ->
             validate(m.groupValues[1], m.groupValues[2])?.let { return it }
         }
-        // 3. Google Maps place protobuf coords (!3dlat!4dlng)
+        // 3. Google Maps place protobuf coords (!3dlat!4dlng or %213dlat%214dlng)
         PROTO_COORDS_REGEX.find(trimmed)?.let { m ->
             validate(m.groupValues[1], m.groupValues[2])?.let { return it }
         }
@@ -146,9 +150,17 @@ object MockLocationCoordinateParser {
     private fun validate(latRaw: String, lngRaw: String): Pair<Double, Double>? {
         val lat = latRaw.toDoubleOrNull() ?: return null
         val lng = lngRaw.toDoubleOrNull() ?: return null
+        if (!lat.isFinite() || !lng.isFinite()) return null
         if (lat !in -90.0..90.0 || lng !in -180.0..180.0) return null
         return lat to lng
     }
+}
+
+enum class MockRouteNotice {
+    NONE,
+    SAME_POINTS,
+    OFFLINE_FALLBACK,
+    ROAD_MATCHED
 }
 
 data class MockRoutePlan(
@@ -157,6 +169,14 @@ data class MockRoutePlan(
     val endLat: Double,
     val endLng: Double,
     val loop: Boolean = true
+)
+
+class MockPolylineRoute(
+    val points: List<Pair<Double, Double>>,
+    val cumulativeMeters: DoubleArray,
+    val totalMeters: Double,
+    val loop: Boolean,
+    val isRoadMatched: Boolean
 )
 
 data class RouteAdvanceResult(
@@ -279,6 +299,148 @@ object MockLocationRouteMath {
         )
     }
 
+    fun buildPolylineRoute(
+        rawPoints: List<Pair<Double, Double>>,
+        loop: Boolean,
+        isRoadMatched: Boolean
+    ): MockPolylineRoute? {
+        if (rawPoints.size < 2) return null
+        val cleaned = ArrayList<Pair<Double, Double>>(rawPoints.size)
+        for (pt in rawPoints) {
+            if (!pt.first.isFinite() || !pt.second.isFinite()) continue
+            if (pt.first !in -90.0..90.0 || pt.second !in -180.0..180.0) continue
+            val prev = cleaned.lastOrNull()
+            if (prev == null || distanceMeters(prev.first, prev.second, pt.first, pt.second) >= 0.1) {
+                cleaned.add(pt)
+            }
+        }
+        if (cleaned.size < 2) return null
+        val cumulative = DoubleArray(cleaned.size)
+        cumulative[0] = 0.0
+        var total = 0.0
+        for (i in 1 until cleaned.size) {
+            val prev = cleaned[i - 1]
+            val cur = cleaned[i]
+            total += distanceMeters(prev.first, prev.second, cur.first, cur.second)
+            cumulative[i] = total
+        }
+        if (!total.isFinite() || total < 1.0) return null
+        return MockPolylineRoute(
+            points = cleaned,
+            cumulativeMeters = cumulative,
+            totalMeters = total,
+            loop = loop,
+            isRoadMatched = isRoadMatched
+        )
+    }
+
+    fun advancePolylineRoute(
+        route: MockPolylineRoute,
+        currentDistanceMeters: Double,
+        speedMps: Float,
+        intervalSeconds: Int,
+        reverseLeg: Boolean = false,
+        fallbackBearingDegrees: Float = 0f
+    ): RouteAdvanceResult {
+        val total = route.totalMeters
+        if (!total.isFinite() || total < 1.0 || route.points.size < 2) {
+            val fallback = route.points.lastOrNull() ?: (0.0 to 0.0)
+            return RouteAdvanceResult(
+                latitude = fallback.first,
+                longitude = fallback.second,
+                traveledMeters = 0.0,
+                totalMeters = total.coerceAtLeast(0.0),
+                bearingDegrees = fallbackBearingDegrees,
+                speedMetersPerSec = 0f,
+                reachedEnd = true,
+                directionReversed = reverseLeg
+            )
+        }
+
+        val uniformSpeed = speedMps.coerceAtLeast(MockMovementMode.WALK.baseSpeedMps)
+        val step = uniformSpeed * intervalSeconds.coerceIn(1, 5).toDouble()
+        var nextDist = currentDistanceMeters.coerceAtLeast(0.0) + step
+        var nextReverse = reverseLeg
+        var reachedEnd = false
+
+        if (nextDist >= total) {
+            if (route.loop) {
+                val remainder = nextDist - total
+                val flips = 1 + (remainder / total).toInt()
+                if (flips % 2 == 1) {
+                    nextReverse = !reverseLeg
+                }
+                nextDist = remainder % total
+            } else {
+                nextDist = total
+                reachedEnd = true
+            }
+        }
+
+        val distFromOrigin = if (nextReverse) (total - nextDist).coerceIn(0.0, total) else nextDist.coerceIn(0.0, total)
+        val (lat, lng, bearing) = sampleAlongPolyline(
+            route = route,
+            distanceFromOrigin = distFromOrigin,
+            reverseLeg = nextReverse,
+            fallbackBearing = fallbackBearingDegrees
+        )
+
+        return RouteAdvanceResult(
+            latitude = lat,
+            longitude = lng,
+            traveledMeters = nextDist,
+            totalMeters = total,
+            bearingDegrees = bearing,
+            speedMetersPerSec = if (reachedEnd) 0f else uniformSpeed,
+            reachedEnd = reachedEnd,
+            directionReversed = nextReverse
+        )
+    }
+
+    fun sampleAlongPolyline(
+        route: MockPolylineRoute,
+        distanceFromOrigin: Double,
+        reverseLeg: Boolean,
+        fallbackBearing: Float = 0f
+    ): Triple<Double, Double, Float> {
+        val pts = route.points
+        val cum = route.cumulativeMeters
+        val clamped = distanceFromOrigin.coerceIn(0.0, route.totalMeters)
+
+        // Binary search for segment [segIdx, segIdx + 1] containing clamped distance
+        var low = 0
+        var high = cum.lastIndex - 1
+        var segIdx = 0
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            if (cum[mid + 1] < clamped) {
+                low = mid + 1
+            } else if (cum[mid] > clamped) {
+                high = mid - 1
+            } else {
+                segIdx = mid
+                break
+            }
+            segIdx = low.coerceIn(0, cum.lastIndex - 1)
+        }
+
+        val p1 = pts[segIdx]
+        val p2 = pts[segIdx + 1]
+        val segLen = cum[segIdx + 1] - cum[segIdx]
+        val frac = if (segLen > 1e-6) ((clamped - cum[segIdx]) / segLen).coerceIn(0.0, 1.0) else 0.0
+        val (lat, lng) = interpolate(p1.first, p1.second, p2.first, p2.second, frac)
+        val bearing = if (segLen > 1e-6) {
+            if (reverseLeg) {
+                bearingDegrees(p2.first, p2.second, p1.first, p1.second)
+            } else {
+                bearingDegrees(p1.first, p1.second, p2.first, p2.second)
+            }
+        } else {
+            fallbackBearing
+        }
+        return Triple(lat, lng, bearing)
+    }
+
     fun vectorToBearing(eastFraction: Float, northFraction: Float): Float {
         val rad = atan2(eastFraction.toDouble(), northFraction.toDouble())
         val deg = rad * (180.0 / PI)
@@ -300,6 +462,9 @@ data class MockLocationState(
     val tickCount: Long = 0L,
     val isJoystickVisible: Boolean = false,
     val isRouteActive: Boolean = false,
+    val isFetchingRoute: Boolean = false,
+    val isRouteRoadMatched: Boolean = false,
+    val routeNotice: MockRouteNotice = MockRouteNotice.NONE,
     val routeTraveledMeters: Double = 0.0,
     val routeTotalMeters: Double = 0.0,
     val routeLoop: Boolean = true,
@@ -356,7 +521,7 @@ object MockLocationSampleGenerator {
             return MovementStepResult(
                 latitude = latitude,
                 longitude = longitude,
-                speedMetersPerSec = random.nextFloat() * 0.25f,
+                speedMetersPerSec = 0f,
                 bearingDegrees = previousBearingDegrees
             )
         }
@@ -388,9 +553,24 @@ object MockLocationSampleGenerator {
         baseAltitudeMeters: Double = 12.0,
         targetAccuracyMeters: Float = 5.0f,
         speedOverrideMps: Float? = null,
-        bearingOverrideDeg: Float? = null
+        bearingOverrideDeg: Float? = null,
+        stationaryExact: Boolean = false
     ): MockLocationSample {
-        // Gentle ±1.0m to ±2.0m natural jitter independent of any network source
+        val clampedTarget = targetAccuracyMeters.coerceIn(MIN_ACCURACY_METERS, MAX_ACCURACY_METERS)
+        if (stationaryExact) {
+            return MockLocationSample(
+                provider = provider,
+                latitude = baseLatitude,
+                longitude = baseLongitude,
+                accuracyMeters = clampedTarget,
+                altitudeMeters = baseAltitudeMeters,
+                speedMetersPerSec = 0f,
+                bearingDegrees = bearingOverrideDeg ?: 0f,
+                timeMillis = timeMillis,
+                elapsedRealtimeNanos = elapsedRealtimeNanos
+            )
+        }
+        // Gentle ±1.0m to ±2.0m natural jitter when natural drift is requested
         val latOffsetMeters = signedJitterMeters(random)
         val lngOffsetMeters = signedJitterMeters(random)
         val (jitteredLat, jitteredLng) = nudgeCoordinates(
@@ -399,7 +579,6 @@ object MockLocationSampleGenerator {
             northMeters = latOffsetMeters,
             eastMeters = lngOffsetMeters
         )
-        val clampedTarget = targetAccuracyMeters.coerceIn(MIN_ACCURACY_METERS, MAX_ACCURACY_METERS)
         val accLow = (clampedTarget - 1.5f).coerceAtLeast(MIN_ACCURACY_METERS)
         val accHigh = (clampedTarget + 1.5f).coerceAtMost(MAX_ACCURACY_METERS)
         val accuracy = accLow + random.nextFloat() * (accHigh - accLow).coerceAtLeast(0.1f)
@@ -485,7 +664,7 @@ class MockLocationService : Service() {
     private var joystickNorthFraction: Float = 0f
 
     @Volatile
-    private var activeRoute: MockRoutePlan? = null
+    private var activePolylineRoute: MockPolylineRoute? = null
 
     @Volatile
     private var routeTraveledMeters: Double = 0.0
@@ -496,6 +675,10 @@ class MockLocationService : Service() {
     @Volatile
     private var routeReverseLeg: Boolean = false
 
+    @Volatile
+    private var stoppedExplicitly: Boolean = false
+
+    private var routeFetchJob: Job? = null
     private var joystickOverlay: MockJoystickOverlay? = null
     private var joystickSteerJob: Job? = null
 
@@ -507,6 +690,7 @@ class MockLocationService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                stoppedExplicitly = true
                 persistDesiredState(active = false)
                 stopMockingAndSelf()
                 return START_NOT_STICKY
@@ -514,12 +698,16 @@ class MockLocationService : Service() {
             ACTION_UPDATE_TARGET -> {
                 val lat = intent.getDoubleExtra(EXTRA_LATITUDE, targetLatitude)
                 val lng = intent.getDoubleExtra(EXTRA_LONGITUDE, targetLongitude)
-                if (lat in -90.0..90.0 && lng in -180.0..180.0) {
+                if (lat.isFinite() && lng.isFinite() && lat in -90.0..90.0 && lng in -180.0..180.0) {
                     targetLatitude = lat
                     targetLongitude = lng
-                    _state.value = _state.value.copy(latitude = lat, longitude = lng)
+                    _state.value = _state.value.copy(
+                        latitude = lat,
+                        longitude = lng,
+                        lastSpeedMetersPerSec = 0f
+                    )
                     persistDesiredState(active = true)
-                    pushSingleTickImmediate()
+                    pushSingleTickImmediate(speedOverride = 0f)
                 }
                 return START_STICKY
             }
@@ -531,16 +719,34 @@ class MockLocationService : Service() {
                 targetAccuracyMeters = intent.getFloatExtra(EXTRA_ACCURACY_METERS, targetAccuracyMeters)
                     .coerceIn(MockLocationSampleGenerator.MIN_ACCURACY_METERS, MockLocationSampleGenerator.MAX_ACCURACY_METERS)
                 updateIntervalSeconds = normalizeInterval(intent.getIntExtra(EXTRA_INTERVAL_SECONDS, updateIntervalSeconds))
+                if (movementMode == MockMovementMode.STATIONARY) {
+                    routeFetchJob?.cancel()
+                    routeFetchJob = null
+                    activePolylineRoute = null
+                    routeTraveledMeters = 0.0
+                    routeTotalMeters = 0.0
+                    routeReverseLeg = false
+                }
                 serviceScope.launch(Dispatchers.Main.immediate) {
                     joystickOverlay?.updateSpeedSelection(movementMode)
                 }
                 _state.value = _state.value.copy(
                     movementMode = movementMode,
                     accuracyRadiusMeters = targetAccuracyMeters,
-                    intervalSeconds = updateIntervalSeconds
+                    intervalSeconds = updateIntervalSeconds,
+                    isRouteActive = if (movementMode == MockMovementMode.STATIONARY) false else _state.value.isRouteActive,
+                    isFetchingRoute = if (movementMode == MockMovementMode.STATIONARY) false else _state.value.isFetchingRoute,
+                    isRouteRoadMatched = if (movementMode == MockMovementMode.STATIONARY) false else _state.value.isRouteRoadMatched,
+                    routeNotice = if (movementMode == MockMovementMode.STATIONARY) MockRouteNotice.NONE else _state.value.routeNotice,
+                    routeTraveledMeters = if (movementMode == MockMovementMode.STATIONARY) 0.0 else _state.value.routeTraveledMeters,
+                    routeTotalMeters = if (movementMode == MockMovementMode.STATIONARY) 0.0 else _state.value.routeTotalMeters,
+                    lastSpeedMetersPerSec = if (movementMode == MockMovementMode.STATIONARY) 0f else _state.value.lastSpeedMetersPerSec
                 )
                 if (_state.value.isRunning) {
                     persistDesiredState(active = true)
+                    pushSingleTickImmediate(
+                        speedOverride = if (movementMode == MockMovementMode.STATIONARY) 0f else null
+                    )
                 }
                 return START_STICKY
             }
@@ -550,15 +756,19 @@ class MockLocationService : Service() {
                 return START_STICKY
             }
             ACTION_STOP_ROUTE -> {
-                activeRoute = null
-                routeTraveledMeters = 0.0
-                routeTotalMeters = 0.0
-                routeReverseLeg = false
+                clearActiveRoute()
                 _state.value = _state.value.copy(
                     isRouteActive = false,
+                    isFetchingRoute = false,
+                    isRouteRoadMatched = false,
+                    routeNotice = MockRouteNotice.NONE,
                     routeTraveledMeters = 0.0,
-                    routeTotalMeters = 0.0
+                    routeTotalMeters = 0.0,
+                    lastSpeedMetersPerSec = 0f
                 )
+                if (_state.value.isRunning) {
+                    pushSingleTickImmediate(speedOverride = 0f)
+                }
                 return START_STICKY
             }
             ACTION_START_ROUTE -> {
@@ -574,38 +784,95 @@ class MockLocationService : Service() {
                 if (movementMode == MockMovementMode.STATIONARY) {
                     movementMode = MockMovementMode.WALK
                 }
-                if (sLat in -90.0..90.0 && sLng in -180.0..180.0 && eLat in -90.0..90.0 && eLng in -180.0..180.0) {
-                    val plan = MockRoutePlan(sLat, sLng, eLat, eLng, loop)
-                    activeRoute = plan
-                    routeTraveledMeters = 0.0
-                    routeReverseLeg = false
-                    routeTotalMeters = MockLocationRouteMath.distanceMeters(sLat, sLng, eLat, eLng)
-                    targetLatitude = sLat
-                    targetLongitude = sLng
-                    currentBearingDegrees = MockLocationRouteMath.bearingDegrees(sLat, sLng, eLat, eLng)
+                val coordsValid = sLat.isFinite() && sLng.isFinite() && eLat.isFinite() && eLng.isFinite() &&
+                    sLat in -90.0..90.0 && sLng in -180.0..180.0 && eLat in -90.0..90.0 && eLng in -180.0..180.0
+                if (!coordsValid) {
                     _state.value = _state.value.copy(
-                        latitude = sLat,
-                        longitude = sLng,
-                        movementMode = movementMode,
-                        isRouteActive = true,
-                        routeTraveledMeters = 0.0,
-                        routeTotalMeters = routeTotalMeters,
-                        routeLoop = loop
+                        isFetchingRoute = false,
+                        errorMessage = "Invalid route coordinates"
                     )
-                    if (registeredProviders.isNotEmpty() && _state.value.isRunning) {
-                        pushSingleTickImmediate()
-                        return START_STICKY
-                    }
-                    // Otherwise fall through to start the foreground mock location service at start point
-                } else {
+                    return if (_state.value.isRunning) START_STICKY else START_NOT_STICKY
+                }
+                val straightDist = MockLocationRouteMath.distanceMeters(sLat, sLng, eLat, eLng)
+                if (straightDist < 1.0) {
+                    clearActiveRoute()
+                    _state.value = _state.value.copy(
+                        isRouteActive = false,
+                        isFetchingRoute = false,
+                        isRouteRoadMatched = false,
+                        routeNotice = MockRouteNotice.SAME_POINTS,
+                        routeTraveledMeters = 0.0,
+                        routeTotalMeters = 0.0,
+                        lastSpeedMetersPerSec = 0f
+                    )
+                    return if (_state.value.isRunning) START_STICKY else START_NOT_STICKY
+                }
+
+                stoppedExplicitly = false
+                targetLatitude = sLat
+                targetLongitude = sLng
+                currentBearingDegrees = MockLocationRouteMath.bearingDegrees(sLat, sLng, eLat, eLng)
+                routeTraveledMeters = 0.0
+                routeTotalMeters = straightDist
+                routeReverseLeg = false
+                activePolylineRoute = null
+                _state.value = _state.value.copy(
+                    latitude = sLat,
+                    longitude = sLng,
+                    movementMode = movementMode,
+                    isRouteActive = false,
+                    isFetchingRoute = true,
+                    isRouteRoadMatched = false,
+                    routeNotice = MockRouteNotice.NONE,
+                    routeTraveledMeters = 0.0,
+                    routeTotalMeters = straightDist,
+                    routeLoop = loop,
+                    lastSpeedMetersPerSec = 0f
+                )
+
+                val plan = MockRoutePlan(sLat, sLng, eLat, eLng, loop)
+                if (registeredProviders.isNotEmpty() && _state.value.isRunning) {
+                    pushSingleTickImmediate(speedOverride = 0f)
+                    fetchAndActivateRoute(plan)
                     return START_STICKY
                 }
+                // Fall through to start foreground service first, then fetch OSRM polyline
+                if (!startForegroundSafe()) {
+                    _state.value = _state.value.copy(
+                        isRunning = false,
+                        isFetchingRoute = false,
+                        errorMessage = "Unable to start location foreground service"
+                    )
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                locationManager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+                val lm = locationManager
+                if (lm == null) {
+                    _state.value = _state.value.copy(
+                        isRunning = false,
+                        isFetchingRoute = false,
+                        errorMessage = "LocationManager unavailable"
+                    )
+                    stopMockingAndSelf()
+                    return START_NOT_STICKY
+                }
+                if (!setupTestProviders(lm)) {
+                    persistDesiredState(active = false)
+                    stopMockingAndSelf(preserveErrorState = true)
+                    return START_NOT_STICKY
+                }
+                persistDesiredState(active = true)
+                acquireWakeLock()
+                startUpdateLoop(lm)
+                fetchAndActivateRoute(plan)
+                return START_STICKY
             }
         }
 
-        val lat = if (intent?.action == ACTION_START_ROUTE) targetLatitude else (intent?.getDoubleExtra(EXTRA_LATITUDE, targetLatitude) ?: targetLatitude)
-        val lng = if (intent?.action == ACTION_START_ROUTE) targetLongitude else (intent?.getDoubleExtra(EXTRA_LONGITUDE, targetLongitude) ?: targetLongitude)
-        if (lat !in -90.0..90.0 || lng !in -180.0..180.0) {
+        val lat = intent?.getDoubleExtra(EXTRA_LATITUDE, targetLatitude) ?: targetLatitude
+        val lng = intent?.getDoubleExtra(EXTRA_LONGITUDE, targetLongitude) ?: targetLongitude
+        if (!lat.isFinite() || !lng.isFinite() || lat !in -90.0..90.0 || lng !in -180.0..180.0) {
             _state.value = _state.value.copy(
                 isRunning = false,
                 errorMessage = "Invalid coordinates"
@@ -614,11 +881,11 @@ class MockLocationService : Service() {
             return START_NOT_STICKY
         }
 
+        stoppedExplicitly = false
+        clearActiveRoute()
         targetLatitude = lat
         targetLongitude = lng
-        if (intent?.action != ACTION_START_ROUTE) {
-            movementMode = MockMovementMode.fromName(intent?.getStringExtra(EXTRA_MOVEMENT_MODE))
-        }
+        movementMode = MockMovementMode.fromName(intent?.getStringExtra(EXTRA_MOVEMENT_MODE))
         targetAccuracyMeters = (intent?.getFloatExtra(EXTRA_ACCURACY_METERS, targetAccuracyMeters) ?: targetAccuracyMeters)
             .coerceIn(MockLocationSampleGenerator.MIN_ACCURACY_METERS, MockLocationSampleGenerator.MAX_ACCURACY_METERS)
         updateIntervalSeconds = normalizeInterval(intent?.getIntExtra(EXTRA_INTERVAL_SECONDS, updateIntervalSeconds) ?: updateIntervalSeconds)
@@ -658,6 +925,88 @@ class MockLocationService : Service() {
         return START_STICKY
     }
 
+    private fun clearActiveRoute() {
+        routeFetchJob?.cancel()
+        routeFetchJob = null
+        activePolylineRoute = null
+        routeTraveledMeters = 0.0
+        routeTotalMeters = 0.0
+        routeReverseLeg = false
+    }
+
+    private fun fetchAndActivateRoute(plan: MockRoutePlan) {
+        routeFetchJob?.cancel()
+        routeFetchJob = serviceScope.launch(Dispatchers.IO) {
+            val fetchResult = OsrmRouteFetcher.fetchDrivingRoute(
+                startLat = plan.startLat,
+                startLng = plan.startLng,
+                endLat = plan.endLat,
+                endLng = plan.endLng
+            )
+            if (!isActive || stoppedExplicitly || !_state.value.isRunning) return@launch
+
+            val roadRoute = (fetchResult as? OsrmRouteFetchResult.Success)?.let { ok ->
+                MockLocationRouteMath.buildPolylineRoute(
+                    rawPoints = ok.points,
+                    loop = plan.loop,
+                    isRoadMatched = true
+                )
+            }
+            val finalRoute = roadRoute ?: MockLocationRouteMath.buildPolylineRoute(
+                rawPoints = listOf(plan.startLat to plan.startLng, plan.endLat to plan.endLng),
+                loop = plan.loop,
+                isRoadMatched = false
+            )
+            if (finalRoute == null) {
+                _state.value = _state.value.copy(
+                    isFetchingRoute = false,
+                    isRouteActive = false,
+                    isRouteRoadMatched = false,
+                    routeNotice = MockRouteNotice.SAME_POINTS,
+                    routeTraveledMeters = 0.0,
+                    routeTotalMeters = 0.0,
+                    lastSpeedMetersPerSec = 0f
+                )
+                return@launch
+            }
+
+            val (startLat, startLng, startBearing) = MockLocationRouteMath.sampleAlongPolyline(
+                route = finalRoute,
+                distanceFromOrigin = 0.0,
+                reverseLeg = false,
+                fallbackBearing = currentBearingDegrees
+            )
+            synchronized(injectLock) {
+                if (stoppedExplicitly || !_state.value.isRunning) return@launch
+                activePolylineRoute = finalRoute
+                routeTraveledMeters = 0.0
+                routeTotalMeters = finalRoute.totalMeters
+                routeReverseLeg = false
+                targetLatitude = startLat
+                targetLongitude = startLng
+                currentBearingDegrees = startBearing
+            }
+            _state.value = _state.value.copy(
+                latitude = startLat,
+                longitude = startLng,
+                lastBearingDegrees = startBearing,
+                isFetchingRoute = false,
+                isRouteActive = true,
+                isRouteRoadMatched = finalRoute.isRoadMatched,
+                routeNotice = if (finalRoute.isRoadMatched) {
+                    MockRouteNotice.ROAD_MATCHED
+                } else {
+                    MockRouteNotice.OFFLINE_FALLBACK
+                },
+                routeTraveledMeters = 0.0,
+                routeTotalMeters = finalRoute.totalMeters,
+                routeLoop = finalRoute.loop
+            )
+            persistDesiredState(active = true)
+            pushSingleTickImmediate(speedOverride = movementMode.baseSpeedMps.coerceAtLeast(MockMovementMode.WALK.baseSpeedMps))
+        }
+    }
+
     private fun applyJoystickVisibility(show: Boolean) {
         serviceScope.launch(Dispatchers.Main.immediate) {
             if (!show) {
@@ -681,6 +1030,7 @@ class MockLocationService : Service() {
                     context = applicationContext,
                     initialSpeedMode = movementMode,
                     onVectorChanged = { eastFrac, northFrac ->
+                        val wasHeld = hypot(joystickEastFraction, joystickNorthFraction) > 0.05f
                         joystickEastFraction = eastFrac
                         joystickNorthFraction = northFrac
                         val mag = hypot(eastFrac, northFrac)
@@ -689,18 +1039,35 @@ class MockLocationService : Service() {
                         } else {
                             joystickSteerJob?.cancel()
                             joystickSteerJob = null
+                            if (wasHeld && _state.value.isRunning) {
+                                _state.value = _state.value.copy(
+                                    lastSpeedMetersPerSec = 0f,
+                                    lastBearingDegrees = currentBearingDegrees
+                                )
+                                pushSingleTickImmediate(speedOverride = 0f)
+                            }
                         }
                     },
                     onSpeedSelected = { mode ->
                         movementMode = mode
                         _state.value = _state.value.copy(movementMode = mode)
+                        if (_state.value.isRunning) {
+                            persistDesiredState(active = true)
+                        }
                     },
                     onClosed = {
                         joystickSteerJob?.cancel()
                         joystickSteerJob = null
                         joystickEastFraction = 0f
                         joystickNorthFraction = 0f
-                        _state.value = _state.value.copy(isJoystickVisible = false)
+                        _state.value = _state.value.copy(
+                            isJoystickVisible = false,
+                            lastSpeedMetersPerSec = 0f,
+                            lastBearingDegrees = currentBearingDegrees
+                        )
+                        if (_state.value.isRunning) {
+                            pushSingleTickImmediate(speedOverride = 0f)
+                        }
                     }
                 )
             }
@@ -771,35 +1138,15 @@ class MockLocationService : Service() {
 
     private fun setupTestProviders(lm: LocationManager): Boolean {
         tearDownTestProviders(lm)
-        val targets = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-        for (provider in targets) {
+        for (provider in TARGET_PROVIDERS) {
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val props = ProviderProperties.Builder()
-                        .setHasAltitudeSupport(true)
-                        .setHasSpeedSupport(true)
-                        .setHasBearingSupport(true)
-                        .setHasNetworkRequirement(false)
-                        .setHasSatelliteRequirement(provider == LocationManager.GPS_PROVIDER)
-                        .setHasCellRequirement(false)
-                        .setPowerUsage(ProviderProperties.POWER_USAGE_LOW)
-                        .setAccuracy(ProviderProperties.ACCURACY_FINE)
-                        .build()
-                    lm.addTestProvider(provider, props)
-                } else {
-                    @Suppress("DEPRECATION")
-                    lm.addTestProvider(
-                        provider,
-                        false,
-                        provider == LocationManager.GPS_PROVIDER,
-                        false,
-                        false,
-                        true,
-                        true,
-                        true,
-                        Criteria.POWER_LOW,
-                        Criteria.ACCURACY_FINE
-                    )
+                try {
+                    registerSingleTestProvider(lm, provider)
+                } catch (iae: IllegalArgumentException) {
+                    // Clean any stale leftover provider registration after process kill/recovery and retry once.
+                    runCatching { lm.setTestProviderEnabled(provider, false) }
+                    runCatching { lm.removeTestProvider(provider) }
+                    registerSingleTestProvider(lm, provider)
                 }
                 lm.setTestProviderEnabled(provider, true)
                 registeredProviders.add(provider)
@@ -825,11 +1172,41 @@ class MockLocationService : Service() {
         return registeredProviders.isNotEmpty()
     }
 
-    private fun pushSingleTickImmediate() {
+    private fun registerSingleTestProvider(lm: LocationManager, provider: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val props = ProviderProperties.Builder()
+                .setHasAltitudeSupport(true)
+                .setHasSpeedSupport(true)
+                .setHasBearingSupport(true)
+                .setHasNetworkRequirement(false)
+                .setHasSatelliteRequirement(provider == LocationManager.GPS_PROVIDER)
+                .setHasCellRequirement(false)
+                .setPowerUsage(ProviderProperties.POWER_USAGE_LOW)
+                .setAccuracy(ProviderProperties.ACCURACY_FINE)
+                .build()
+            lm.addTestProvider(provider, props)
+        } else {
+            @Suppress("DEPRECATION")
+            lm.addTestProvider(
+                provider,
+                false,
+                provider == LocationManager.GPS_PROVIDER,
+                false,
+                false,
+                true,
+                true,
+                true,
+                Criteria.POWER_LOW,
+                Criteria.ACCURACY_FINE
+            )
+        }
+    }
+
+    private fun pushSingleTickImmediate(speedOverride: Float? = null) {
         val lm = locationManager ?: return
         if (registeredProviders.isEmpty()) return
         serviceScope.launch {
-            injectAllProviders(lm, applyMovementStep = false)
+            injectAllProviders(lm, applyMovementStep = false, speedOverride = speedOverride)
         }
     }
 
@@ -839,7 +1216,15 @@ class MockLocationService : Service() {
         speedOverride: Float? = null
     ): Boolean = synchronized(injectLock) {
         val joystickHeld = hypot(joystickEastFraction, joystickNorthFraction) > 0.05f
-        val route = activeRoute
+        val joystickVisible = _state.value.isJoystickVisible
+        val isFetching = _state.value.isFetchingRoute
+        val route = activePolylineRoute
+
+        val holdStationaryExact = speedOverride == null &&
+            !joystickHeld &&
+            route == null &&
+            (movementMode == MockMovementMode.STATIONARY || joystickVisible || isFetching)
+
         val step = when {
             speedOverride != null -> MovementStepResult(
                 latitude = targetLatitude,
@@ -853,13 +1238,20 @@ class MockLocationService : Service() {
                 speedMetersPerSec = movementMode.baseSpeedMps.coerceAtLeast(MockMovementMode.WALK.baseSpeedMps),
                 bearingDegrees = currentBearingDegrees
             )
+            holdStationaryExact -> MovementStepResult(
+                latitude = targetLatitude,
+                longitude = targetLongitude,
+                speedMetersPerSec = 0f,
+                bearingDegrees = currentBearingDegrees
+            )
             applyMovementStep && route != null -> {
-                val res = MockLocationRouteMath.advanceRoute(
+                val res = MockLocationRouteMath.advancePolylineRoute(
                     route = route,
                     currentDistanceMeters = routeTraveledMeters,
                     speedMps = movementMode.baseSpeedMps,
                     intervalSeconds = updateIntervalSeconds,
-                    reverseLeg = routeReverseLeg
+                    reverseLeg = routeReverseLeg,
+                    fallbackBearingDegrees = currentBearingDegrees
                 )
                 targetLatitude = res.latitude
                 targetLongitude = res.longitude
@@ -868,7 +1260,7 @@ class MockLocationService : Service() {
                 routeReverseLeg = res.directionReversed
                 currentBearingDegrees = res.bearingDegrees
                 if (res.reachedEnd) {
-                    activeRoute = null
+                    activePolylineRoute = null
                 }
                 MovementStepResult(
                     latitude = res.latitude,
@@ -893,10 +1285,14 @@ class MockLocationService : Service() {
             else -> MovementStepResult(
                 latitude = targetLatitude,
                 longitude = targetLongitude,
-                speedMetersPerSec = movementMode.baseSpeedMps,
+                speedMetersPerSec = if (movementMode == MockMovementMode.STATIONARY || route == null) 0f else movementMode.baseSpeedMps,
                 bearingDegrees = currentBearingDegrees
             )
         }
+
+        val useExactSample = holdStationaryExact ||
+            (speedOverride == 0f && !joystickHeld && route == null) ||
+            (movementMode == MockMovementMode.STATIONARY && !joystickHeld && route == null)
 
         val nowMs = System.currentTimeMillis()
         val elapsedNanos = SystemClock.elapsedRealtimeNanos()
@@ -910,7 +1306,8 @@ class MockLocationService : Service() {
                 elapsedRealtimeNanos = elapsedNanos,
                 targetAccuracyMeters = targetAccuracyMeters,
                 speedOverrideMps = step.speedMetersPerSec,
-                bearingOverrideDeg = step.bearingDegrees
+                bearingOverrideDeg = step.bearingDegrees,
+                stationaryExact = useExactSample
             )
             lastAcc = sample.accuracyMeters
             try {
@@ -939,10 +1336,11 @@ class MockLocationService : Service() {
             lastBearingDegrees = step.bearingDegrees,
             lastUpdateMillis = nowMs,
             tickCount = prev.tickCount + 1L,
-            isRouteActive = activeRoute != null,
+            isRouteActive = activePolylineRoute != null,
+            isRouteRoadMatched = activePolylineRoute?.isRoadMatched ?: false,
             routeTraveledMeters = routeTraveledMeters,
             routeTotalMeters = routeTotalMeters,
-            routeLoop = activeRoute?.loop ?: prev.routeLoop,
+            routeLoop = activePolylineRoute?.loop ?: prev.routeLoop,
             needsDeveloperOption = false,
             errorMessage = null
         )
@@ -961,10 +1359,11 @@ class MockLocationService : Service() {
                 intervalSeconds = updateIntervalSeconds,
                 lastUpdateMillis = System.currentTimeMillis(),
                 tickCount = 0L,
-                isRouteActive = activeRoute != null,
+                isRouteActive = activePolylineRoute != null,
+                isRouteRoadMatched = activePolylineRoute?.isRoadMatched ?: false,
                 routeTraveledMeters = routeTraveledMeters,
                 routeTotalMeters = routeTotalMeters,
-                routeLoop = activeRoute?.loop ?: _state.value.routeLoop,
+                routeLoop = activePolylineRoute?.loop ?: _state.value.routeLoop,
                 needsDeveloperOption = false,
                 errorMessage = null
             )
@@ -1004,7 +1403,9 @@ class MockLocationService : Service() {
             registeredProviders.clear()
             return
         }
-        for (provider in registeredProviders.toList()) {
+        // Always clean both target providers (even if registeredProviders is empty after process recovery).
+        val allProviders = (registeredProviders + TARGET_PROVIDERS).toSet()
+        for (provider in allProviders) {
             runCatching { lm.setTestProviderEnabled(provider, false) }
             runCatching { lm.removeTestProvider(provider) }
         }
@@ -1084,16 +1485,14 @@ class MockLocationService : Service() {
     }
 
     private fun stopMockingAndSelf(preserveErrorState: Boolean = false) {
+        stoppedExplicitly = true
         updateJob?.cancel()
         updateJob = null
+        clearActiveRoute()
         joystickSteerJob?.cancel()
         joystickSteerJob = null
         joystickEastFraction = 0f
         joystickNorthFraction = 0f
-        activeRoute = null
-        routeTraveledMeters = 0.0
-        routeTotalMeters = 0.0
-        routeReverseLeg = false
         serviceScope.launch(Dispatchers.Main.immediate) { detachJoystickOverlay() }
         tearDownTestProviders(locationManager)
         releaseWakeLock()
@@ -1102,8 +1501,12 @@ class MockLocationService : Service() {
                 isRunning = false,
                 isJoystickVisible = false,
                 isRouteActive = false,
+                isFetchingRoute = false,
+                isRouteRoadMatched = false,
+                routeNotice = MockRouteNotice.NONE,
                 routeTraveledMeters = 0.0,
                 routeTotalMeters = 0.0,
+                lastSpeedMetersPerSec = 0f,
                 needsDeveloperOption = false,
                 errorMessage = null
             )
@@ -1111,7 +1514,10 @@ class MockLocationService : Service() {
             _state.value.copy(
                 isRunning = false,
                 isJoystickVisible = false,
-                isRouteActive = false
+                isRouteActive = false,
+                isFetchingRoute = false,
+                isRouteRoadMatched = false,
+                lastSpeedMetersPerSec = 0f
             )
         }
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
@@ -1147,17 +1553,23 @@ class MockLocationService : Service() {
     }
 
     override fun onDestroy() {
-        val wasRunning = _state.value.isRunning
+        val wasRunning = _state.value.isRunning && !stoppedExplicitly
         updateJob?.cancel()
         updateJob = null
+        routeFetchJob?.cancel()
+        routeFetchJob = null
+        activePolylineRoute = null
         detachJoystickOverlay()
         tearDownTestProviders(locationManager)
         releaseWakeLock()
-        if (_state.value.isRunning || _state.value.isJoystickVisible || _state.value.isRouteActive) {
+        if (_state.value.isRunning || _state.value.isJoystickVisible || _state.value.isRouteActive || _state.value.isFetchingRoute) {
             _state.value = _state.value.copy(
                 isRunning = false,
                 isJoystickVisible = false,
-                isRouteActive = false
+                isRouteActive = false,
+                isFetchingRoute = false,
+                isRouteRoadMatched = false,
+                lastSpeedMetersPerSec = 0f
             )
         }
         serviceScope.cancel()
@@ -1172,6 +1584,10 @@ class MockLocationService : Service() {
         private const val CHANNEL_ID = "velo_mock_location_channel"
         private const val NOTIFICATION_ID = 1025
         private const val MAX_WAKELOCK_MS = 4 * 60 * 60 * 1000L
+        private val TARGET_PROVIDERS = listOf(
+            LocationManager.GPS_PROVIDER,
+            LocationManager.NETWORK_PROVIDER
+        )
 
         const val ACTION_START = "com.example.location.ACTION_MOCK_START"
         const val ACTION_STOP = "com.example.location.ACTION_MOCK_STOP"
@@ -1289,7 +1705,15 @@ class MockLocationService : Service() {
         }
 
         fun stopRoute(context: Context) {
-            if (!_state.value.isRunning) return
+            _state.value = _state.value.copy(
+                isRouteActive = false,
+                isFetchingRoute = false,
+                isRouteRoadMatched = false,
+                routeNotice = MockRouteNotice.NONE,
+                routeTraveledMeters = 0.0,
+                routeTotalMeters = 0.0,
+                lastSpeedMetersPerSec = 0f
+            )
             val appCtx = context.applicationContext
             runCatching {
                 appCtx.startService(
@@ -1335,6 +1759,19 @@ class MockLocationService : Service() {
         }
 
         fun stop(context: Context) {
+            _state.value = _state.value.copy(
+                isRunning = false,
+                isJoystickVisible = false,
+                isRouteActive = false,
+                isFetchingRoute = false,
+                isRouteRoadMatched = false,
+                routeNotice = MockRouteNotice.NONE,
+                routeTraveledMeters = 0.0,
+                routeTotalMeters = 0.0,
+                lastSpeedMetersPerSec = 0f,
+                needsDeveloperOption = false,
+                errorMessage = null
+            )
             val appCtx = context.applicationContext
             runCatching {
                 appCtx.startService(
