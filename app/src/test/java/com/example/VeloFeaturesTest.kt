@@ -298,41 +298,6 @@ class VeloFeaturesTest {
     }
 
     @Test
-    fun mockLocationSampleGenerator_producesNaturalOfflineJitterForBothProviders() {
-        val random = kotlin.random.Random(42)
-        val baseLat = 21.028511
-        val baseLng = 105.854444
-        val gps = com.example.location.MockLocationSampleGenerator.buildSample(
-            provider = android.location.LocationManager.GPS_PROVIDER,
-            baseLatitude = baseLat,
-            baseLongitude = baseLng,
-            timeMillis = 1_700_000_000_000L,
-            elapsedRealtimeNanos = 999_000_000L,
-            random = random
-        )
-        val net = com.example.location.MockLocationSampleGenerator.buildSample(
-            provider = android.location.LocationManager.NETWORK_PROVIDER,
-            baseLatitude = baseLat,
-            baseLongitude = baseLng,
-            timeMillis = 1_700_000_000_000L,
-            elapsedRealtimeNanos = 999_000_000L,
-            random = random
-        )
-
-        listOf(gps, net).forEach { sample ->
-            assertTrue(sample.accuracyMeters in 3.0f..8.0f)
-            assertTrue(sample.bearingDegrees in 0.0f..360.0f)
-            assertTrue(sample.speedMetersPerSec >= 0.0f)
-            assertEquals(999_000_000L, sample.elapsedRealtimeNanos)
-            // Coordinate stays close to base (~±1-2m)
-            val latDeltaMeters = kotlin.math.abs(sample.latitude - baseLat) * 111_320.0
-            assertTrue(latDeltaMeters in 0.9..2.1)
-        }
-        assertEquals(android.location.LocationManager.GPS_PROVIDER, gps.provider)
-        assertEquals(android.location.LocationManager.NETWORK_PROVIDER, net.provider)
-    }
-
-    @Test
     fun networkTransitionTracker_detectsWifiCellularSwitchAndDebounces() {
         val tracker = com.example.vpn.NetworkTransitionTracker(debounceMs = 600L)
 
@@ -369,33 +334,13 @@ class VeloFeaturesTest {
     }
 
     @Test
-    fun mockLocationUpgrades_parseCoordsNudgeStepAndFavoritesRoundTrip() {
+    fun mockLocation_parseCoordsAndFavoritesRoundTrip() {
         val parsed = com.example.location.MockLocationCoordinateParser.parsePair("21.028511, 105.854444")
         assertTrue(parsed != null)
         assertEquals(21.028511, parsed!!.first, 0.000001)
         assertEquals(105.854444, parsed.second, 0.000001)
         assertEquals(null, com.example.location.MockLocationCoordinateParser.parsePair("99.0, 200.0"))
         assertEquals(null, com.example.location.MockLocationCoordinateParser.parsePair("not-a-coord"))
-
-        val (nudgedLat, nudgedLng) = com.example.location.MockLocationSampleGenerator.nudgeCoordinates(
-            latitude = 21.028511,
-            longitude = 105.854444,
-            northMeters = 111.32,
-            eastMeters = 0.0
-        )
-        assertTrue(nudgedLat > 21.0294 && nudgedLat < 21.0296)
-        assertEquals(105.854444, nudgedLng, 0.000001)
-
-        val walkStep = com.example.location.MockLocationSampleGenerator.stepMovement(
-            latitude = 21.028511,
-            longitude = 105.854444,
-            mode = com.example.location.MockMovementMode.WALK,
-            intervalSeconds = 2,
-            previousBearingDegrees = 0f,
-            random = kotlin.random.Random(7)
-        )
-        assertTrue(walkStep.speedMetersPerSec > 0.8f)
-        assertTrue(walkStep.latitude != 21.028511 || walkStep.longitude != 105.854444)
 
         val favorites = listOf(
             com.example.location.MockLocationPreset("fav_1", "Home", 21.02, 105.85, isBuiltIn = false),
@@ -446,60 +391,6 @@ class VeloFeaturesTest {
 
         assertEquals(null, parser.parsePair("https://www.google.com/maps/?q=invalid,text"))
         assertEquals(null, parser.parsePair("https://www.google.com/maps/@95.0,105.0,14z"))
-    }
-
-    @Test
-    fun mockLocationMovementSpeeds_andRouteSimulationMath() {
-        assertEquals(1.4f, com.example.location.MockMovementMode.WALK.baseSpeedMps, 0.001f)
-        assertEquals(10.0f, com.example.location.MockMovementMode.BIKE.baseSpeedMps, 0.001f)
-        assertEquals(17.0f, com.example.location.MockMovementMode.DRIVE.baseSpeedMps, 0.001f)
-
-        val math = com.example.location.MockLocationRouteMath
-        val dist = math.distanceMeters(21.0285, 105.8544, 21.0385, 105.8544)
-        assertTrue(dist in 1050.0..1150.0)
-
-        val bearingNorth = math.bearingDegrees(21.0285, 105.8544, 21.0385, 105.8544)
-        assertTrue(bearingNorth < 2f || bearingNorth > 358f)
-        val bearingEast = math.bearingDegrees(21.0285, 105.8544, 21.0285, 105.8644)
-        assertTrue(bearingEast in 88f..92f)
-
-        val mid = math.interpolate(21.0, 105.0, 22.0, 106.0, 0.5)
-        assertEquals(21.5, mid.first, 0.000001)
-        assertEquals(105.5, mid.second, 0.000001)
-
-        // Advance without loop stops at endpoint
-        val oneWayRoute = com.example.location.MockRoutePlan(21.0, 105.0, 21.0001, 105.0, loop = false)
-        val stopResult = math.advanceRoute(
-            route = oneWayRoute,
-            currentDistanceMeters = 0.0,
-            speedMps = 17.0f,
-            intervalSeconds = 1,
-            reverseLeg = false,
-            random = kotlin.random.Random(1)
-        )
-        assertTrue(stopResult.reachedEnd)
-        assertEquals(0f, stopResult.speedMetersPerSec, 0.001f)
-        assertEquals(21.0001, stopResult.latitude, 0.000001)
-
-        // Advance with loop reverses direction cleanly at end
-        val loopRoute = com.example.location.MockRoutePlan(21.0, 105.0, 21.0001, 105.0, loop = true)
-        val loopResult = math.advanceRoute(
-            route = loopRoute,
-            currentDistanceMeters = 0.0,
-            speedMps = 17.0f,
-            intervalSeconds = 1,
-            reverseLeg = false,
-            random = kotlin.random.Random(1)
-        )
-        assertEquals(false, loopResult.reachedEnd)
-        assertTrue(loopResult.directionReversed)
-        assertEquals(0.0, loopResult.traveledMeters, 0.001)
-        assertTrue(loopResult.speedMetersPerSec > 10f)
-
-        assertEquals(0f, math.vectorToBearing(0f, 1f), 0.1f)
-        assertEquals(90f, math.vectorToBearing(1f, 0f), 0.1f)
-        assertEquals(180f, math.vectorToBearing(0f, -1f), 0.1f)
-        assertEquals(270f, math.vectorToBearing(-1f, 0f), 0.1f)
     }
 
     @Test

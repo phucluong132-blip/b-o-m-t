@@ -480,38 +480,14 @@ interface AppStrings {
     val mockLocationPermissionDenied: String
     val mockLocationInvalidCoords: String
     val mockLocationNonRootNote: String
+    val mockLocationRubberbandHint: String
     val mockLocationPresetsLabel: String
     val mockLocationSaveFavoriteButton: String
     val mockLocationSaveDialogTitle: String
     val mockLocationSaveNameHint: String
     val mockLocationSaveConfirmButton: String
-    val mockLocationModeLabel: String
-    val mockLocationModeStationary: String
-    val mockLocationModeWalk: String
-    val mockLocationModeBike: String
-    val mockLocationModeDrive: String
-    val mockLocationAccuracyFormat: String
-    val mockLocationIntervalLabel: String
-    val mockLocationJoystickLabel: String
-    val mockLocationStepFormat: String
     val mockLocationTicksFormat: String
     val mockLocationPasteHint: String
-    val mockLocationJoystickToggle: String
-    val mockLocationOverlayPermissionHint: String
-    val mockLocationOpenOverlaySettings: String
-    val mockLocationRouteTitle: String
-    val mockLocationRouteStartLabel: String
-    val mockLocationRouteEndLabel: String
-    val mockLocationRouteLoopLabel: String
-    val mockLocationRouteStartButton: String
-    val mockLocationRouteStopButton: String
-    val mockLocationRouteUseCurrent: String
-    val mockLocationRouteProgressFormat: String
-    val mockLocationRouteInvalidCoords: String
-    val mockLocationRouteLoading: String
-    val mockLocationRouteRoadBadge: String
-    val mockLocationRouteFallbackNotice: String
-    val mockLocationRouteSamePointsError: String
     val securitySectionAppearanceTitle: String
     val securitySectionSecurityTitle: String
     val securitySectionSecuritySummary: String

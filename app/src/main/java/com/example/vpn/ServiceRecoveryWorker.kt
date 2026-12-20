@@ -9,7 +9,6 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.AegisApplication
 import com.example.location.MockLocationService
-import com.example.location.MockMovementMode
 import kotlinx.coroutines.flow.first
 import java.util.concurrent.TimeUnit
 
@@ -43,11 +42,7 @@ class ServiceRecoveryWorker(
                     MockLocationService.start(
                         context = app,
                         latitude = lat,
-                        longitude = lng,
-                        movementMode = MockMovementMode.fromName(prefs.mockLocationMode),
-                        accuracyMeters = prefs.mockLocationAccuracy,
-                        intervalSeconds = prefs.mockLocationInterval,
-                        showJoystick = false
+                        longitude = lng
                     )
                 }
             }

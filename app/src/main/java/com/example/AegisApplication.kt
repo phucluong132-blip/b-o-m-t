@@ -802,11 +802,7 @@ class AegisApplication : Application() {
                         com.example.location.MockLocationService.start(
                             context = this@AegisApplication,
                             latitude = lat,
-                            longitude = lng,
-                            movementMode = com.example.location.MockMovementMode.fromName(prefs.mockLocationMode),
-                            accuracyMeters = prefs.mockLocationAccuracy,
-                            intervalSeconds = prefs.mockLocationInterval,
-                            showJoystick = false
+                            longitude = lng
                         )
                     }
                 }

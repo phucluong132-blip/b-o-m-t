@@ -2,15 +2,12 @@ package com.example.ui.components
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,15 +20,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
@@ -40,24 +32,17 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -75,16 +60,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.location.MockLocationCoordinateParser
 import com.example.location.MockLocationPreset
 import com.example.location.MockLocationPresets
-import com.example.location.MockLocationRouteMath
-import com.example.location.MockLocationSampleGenerator
 import com.example.location.MockLocationService
-import com.example.location.MockMovementMode
-import com.example.location.MockRoutePlan
 import com.example.ui.strings.LocalAppStrings
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.VeloTheme
 import java.util.Locale
-import kotlin.math.roundToInt
+import kotlin.math.abs
 
 @Composable
 fun OfflineMockLocationCard(
@@ -102,17 +83,7 @@ fun OfflineMockLocationCard(
 
     var latText by remember { mutableStateOf(savedLat) }
     var lngText by remember { mutableStateOf(savedLng) }
-    var movementMode by remember { mutableStateOf(mockState.movementMode) }
-    var targetAccuracy by remember { mutableFloatStateOf(mockState.accuracyRadiusMeters) }
-    var intervalSeconds by remember { mutableIntStateOf(mockState.intervalSeconds) }
-    var stepMeters by remember { mutableIntStateOf(20) }
-    var wantJoystick by remember { mutableStateOf(mockState.isJoystickVisible) }
-    var showOverlayWarning by remember { mutableStateOf(false) }
-    var routeStartText by remember { mutableStateOf(if (savedLat.isNotBlank() && savedLng.isNotBlank()) "$savedLat, $savedLng" else "") }
-    var routeEndText by remember { mutableStateOf("") }
-    var routeLoop by remember { mutableStateOf(mockState.routeLoop) }
     var showSaveDialog by remember { mutableStateOf(false) }
-    var pendingRouteStart by remember { mutableStateOf(false) }
     var inlineFeedback by remember { mutableStateOf<String?>(null) }
 
     val chipColors = FilterChipDefaults.filterChipColors(
@@ -161,19 +132,6 @@ fun OfflineMockLocationCard(
         }
     }
 
-    LaunchedEffect(mockState.isRunning, mockState.isJoystickVisible, mockState.needsOverlayPermission) {
-        wantJoystick = if (mockState.isRunning) mockState.isJoystickVisible else false
-        if (mockState.needsOverlayPermission) {
-            showOverlayWarning = true
-        }
-    }
-
-    LaunchedEffect(mockState.movementMode) {
-        if (mockState.isRunning) {
-            movementMode = mockState.movementMode
-        }
-    }
-
     fun recordRecent(lat: Double, lng: Double) {
         onSaveFavorites(MockLocationPresets.mergeRecent(savedFavorites, lat, lng))
     }
@@ -190,67 +148,11 @@ fun OfflineMockLocationCard(
             String.format(Locale.US, "%.6f", coords.second)
         )
         recordRecent(coords.first, coords.second)
-        val allowJoystick = wantJoystick && Settings.canDrawOverlays(context)
-        if (wantJoystick && !allowJoystick) {
-            showOverlayWarning = true
-        }
         MockLocationService.start(
             context = context,
             latitude = coords.first,
-            longitude = coords.second,
-            movementMode = movementMode,
-            accuracyMeters = targetAccuracy,
-            intervalSeconds = intervalSeconds,
-            showJoystick = allowJoystick
+            longitude = coords.second
         )
-    }
-
-    fun startRouteWithValidation() {
-        val startPair = MockLocationCoordinateParser.parsePair(routeStartText)
-        val endPair = MockLocationCoordinateParser.parsePair(routeEndText)
-        if (startPair == null || endPair == null) {
-            inlineFeedback = strings.mockLocationRouteInvalidCoords
-            return
-        }
-        if (MockLocationRouteMath.distanceMeters(startPair.first, startPair.second, endPair.first, endPair.second) < 1.0) {
-            inlineFeedback = strings.mockLocationRouteSamePointsError
-            return
-        }
-        inlineFeedback = null
-        routeStartText = String.format(Locale.US, "%.6f, %.6f", startPair.first, startPair.second)
-        routeEndText = String.format(Locale.US, "%.6f, %.6f", endPair.first, endPair.second)
-        applyCoords(startPair.first, startPair.second, liveUpdate = false)
-        recordRecent(startPair.first, startPair.second)
-        val effectiveMode = if (movementMode == MockMovementMode.STATIONARY) {
-            MockMovementMode.WALK.also { movementMode = it }
-        } else {
-            movementMode
-        }
-        MockLocationService.startRoute(
-            context = context,
-            plan = MockRoutePlan(
-                startLat = startPair.first,
-                startLng = startPair.second,
-                endLat = endPair.first,
-                endLng = endPair.second,
-                loop = routeLoop
-            ),
-            movementMode = effectiveMode,
-            accuracyMeters = targetAccuracy,
-            intervalSeconds = intervalSeconds
-        )
-    }
-
-    fun nudge(northMeters: Double, eastMeters: Double) {
-        val baseLat = if (mockState.isRunning) mockState.latitude else (parseCurrentCoords()?.first ?: return)
-        val baseLng = if (mockState.isRunning) mockState.longitude else (parseCurrentCoords()?.second ?: return)
-        val (nextLat, nextLng) = MockLocationSampleGenerator.nudgeCoordinates(
-            baseLat,
-            baseLng,
-            northMeters = northMeters,
-            eastMeters = eastMeters
-        )
-        applyCoords(nextLat, nextLng, liveUpdate = true)
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -259,11 +161,8 @@ fun OfflineMockLocationCard(
         val fineGranted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true
         val coarseGranted = grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (fineGranted || coarseGranted) {
-            val shouldStartRoute = pendingRouteStart
-            pendingRouteStart = false
-            if (shouldStartRoute) startRouteWithValidation() else startWithValidation()
+            startWithValidation()
         } else {
-            pendingRouteStart = false
             inlineFeedback = strings.mockLocationPermissionDenied
         }
     }
@@ -335,8 +234,8 @@ fun OfflineMockLocationCard(
                         val activeLat = latText.toDoubleOrNull()
                         val activeLng = lngText.toDoubleOrNull()
                         val isSelected = activeLat != null && activeLng != null &&
-                            kotlin.math.abs(activeLat - preset.latitude) < 0.0005 &&
-                            kotlin.math.abs(activeLng - preset.longitude) < 0.0005
+                            abs(activeLat - preset.latitude) < 0.0005 &&
+                            abs(activeLng - preset.longitude) < 0.0005
                         FilterChip(
                             selected = isSelected,
                             onClick = { applyCoords(preset.latitude, preset.longitude, liveUpdate = true) },
@@ -367,7 +266,7 @@ fun OfflineMockLocationCard(
                 }
             }
 
-            // Lat / Lng inputs (supports pasting "lat, lng" into either field)
+            // Lat / Lng inputs (supports pasting "lat, lng" or Google Maps links into either field)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -427,242 +326,22 @@ fun OfflineMockLocationCard(
                 Text(strings.mockLocationSaveFavoriteButton, maxLines = 1)
             }
 
-            HorizontalDivider(color = veloColors.subtleDivider)
-
-            // Movement Mode selector (4 compact chips: Stationary / Walk 1.4 / Bike 10 / Car 17)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = strings.mockLocationModeLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                @OptIn(ExperimentalLayoutApi::class)
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    val modes = listOf(
-                        MockMovementMode.STATIONARY to strings.mockLocationModeStationary,
-                        MockMovementMode.WALK to strings.mockLocationModeWalk,
-                        MockMovementMode.BIKE to strings.mockLocationModeBike,
-                        MockMovementMode.DRIVE to strings.mockLocationModeDrive
-                    )
-                    modes.forEach { (mode, label) ->
-                        FilterChip(
-                            selected = movementMode == mode,
-                            onClick = {
-                                movementMode = mode
-                                MockLocationService.updateOptions(context, mode, targetAccuracy, intervalSeconds)
-                            },
-                            colors = chipColors,
-                            label = { Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("mock_mode_${mode.name}")
-                        )
-                    }
-                }
-            }
-
-            // Floating Joystick toggle (safe overlay permission handling)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.OpenWith,
-                            contentDescription = strings.mockLocationJoystickToggle,
-                            tint = if (mockState.isJoystickVisible) veloColors.emerald else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = strings.mockLocationJoystickToggle,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    Switch(
-                        checked = if (mockState.isRunning) mockState.isJoystickVisible else wantJoystick,
-                        onCheckedChange = { enable ->
-                            if (!enable) {
-                                wantJoystick = false
-                                showOverlayWarning = false
-                                MockLocationService.setJoystickVisible(context, false)
-                            } else if (!Settings.canDrawOverlays(context)) {
-                                wantJoystick = false
-                                showOverlayWarning = true
-                            } else {
-                                showOverlayWarning = false
-                                wantJoystick = true
-                                if (mockState.isRunning) {
-                                    MockLocationService.setJoystickVisible(context, true)
-                                }
-                            }
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                            checkedTrackColor = veloColors.emerald
-                        ),
-                        modifier = Modifier.testTag("mock_joystick_switch")
-                    )
-                }
-
-                if (showOverlayWarning && !Settings.canDrawOverlays(context)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = strings.mockLocationOverlayPermissionHint,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = veloColors.amber
-                        )
-                        OutlinedButton(
-                            onClick = {
-                                runCatching {
-                                    context.startActivity(MockLocationService.buildOverlayPermissionIntent(context))
-                                }
-                            },
-                            border = BorderStroke(1.dp, veloColors.glassBorder),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("mock_overlay_permission_button")
-                        ) {
-                            Text(strings.mockLocationOpenOverlaySettings, maxLines = 1)
-                        }
-                    }
-                }
-            }
-
-            HorizontalDivider(color = veloColors.subtleDivider)
-
-            // Route Simulation section
-            MockRouteSimulationSection(
-                mockState = mockState,
-                routeStartText = routeStartText,
-                routeEndText = routeEndText,
-                routeLoop = routeLoop,
-                onStartTextChange = { raw ->
-                    val pair = MockLocationCoordinateParser.parsePair(raw)
-                    routeStartText = if (pair != null) {
-                        String.format(Locale.US, "%.6f, %.6f", pair.first, pair.second)
-                    } else {
-                        raw
-                    }
-                    inlineFeedback = null
-                },
-                onEndTextChange = { raw ->
-                    val pair = MockLocationCoordinateParser.parsePair(raw)
-                    routeEndText = if (pair != null) {
-                        String.format(Locale.US, "%.6f, %.6f", pair.first, pair.second)
-                    } else {
-                        raw
-                    }
-                    inlineFeedback = null
-                },
-                onUseCurrentAsStart = {
-                    val curLat = if (mockState.isRunning) mockState.latitude else (parseCurrentCoords()?.first ?: return@MockRouteSimulationSection)
-                    val curLng = if (mockState.isRunning) mockState.longitude else (parseCurrentCoords()?.second ?: return@MockRouteSimulationSection)
-                    routeStartText = String.format(Locale.US, "%.6f, %.6f", curLat, curLng)
-                    inlineFeedback = null
-                },
-                onToggleLoop = { routeLoop = it },
-                onStartRoute = {
-                    val hasFine = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.ACCESS_FINE_LOCATION
-                    ) == PackageManager.PERMISSION_GRANTED
-                    val hasCoarse = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.ACCESS_COARSE_LOCATION
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (hasFine || hasCoarse) {
-                        startRouteWithValidation()
-                    } else {
-                        pendingRouteStart = true
-                        permissionLauncher.launch(
-                            arrayOf(
-                                Manifest.permission.ACCESS_FINE_LOCATION,
-                                Manifest.permission.ACCESS_COARSE_LOCATION
-                            )
-                        )
-                    }
-                },
-                onStopRoute = { MockLocationService.stopRoute(context) }
-            )
-
-            HorizontalDivider(color = veloColors.subtleDivider)
-
-            // Accuracy slider + Interval chips
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = String.format(strings.mockLocationAccuracyFormat, targetAccuracy.roundToInt()),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Slider(
-                    value = targetAccuracy,
-                    onValueChange = { targetAccuracy = it },
-                    onValueChangeFinished = {
-                        MockLocationService.updateOptions(context, movementMode, targetAccuracy, intervalSeconds)
-                    },
-                    valueRange = MockLocationSampleGenerator.MIN_ACCURACY_METERS..MockLocationSampleGenerator.MAX_ACCURACY_METERS,
-                    colors = SliderDefaults.colors(
-                        thumbColor = veloColors.emerald,
-                        activeTrackColor = veloColors.emerald
-                    ),
-                    modifier = Modifier.testTag("mock_accuracy_slider")
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = strings.mockLocationIntervalLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(1, 2, 5).forEach { sec ->
-                        FilterChip(
-                            selected = intervalSeconds == sec,
-                            onClick = {
-                                intervalSeconds = sec
-                                MockLocationService.updateOptions(context, movementMode, targetAccuracy, sec)
-                            },
-                            colors = chipColors,
-                            label = { Text("${sec}s", maxLines = 1) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("mock_interval_${sec}s")
-                        )
-                    }
-                }
-            }
-
-            // Live Telemetry & Offline Nudge Pad when running
+            // Live stationary status banner when running
             if (mockState.isRunning) {
+                val providersLabel = mockState.activeProvidersLabel.ifBlank { "GPS + Network" }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(veloColors.emeraldDim.copy(alpha = 0.55f))
                         .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
                         text = String.format(
                             Locale.US,
-                            "GPS + Network • %.5f, %.5f",
+                            "%s • %.5f, %.5f",
+                            providersLabel,
                             mockState.latitude,
                             mockState.longitude
                         ),
@@ -675,82 +354,13 @@ fun OfflineMockLocationCard(
                     Text(
                         text = String.format(
                             Locale.US,
-                            "±%.1fm • %.1f m/s (%.1f km/h) • %d° • %s",
-                            mockState.lastAccuracyMeters,
-                            mockState.lastSpeedMetersPerSec,
-                            mockState.lastSpeedMetersPerSec * 3.6f,
-                            mockState.lastBearingDegrees.roundToInt(),
+                            "±%.1fm • 0.0 m/s • %s",
+                            mockState.accuracyMeters,
                             String.format(strings.mockLocationTicksFormat, mockState.tickCount)
                         ),
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                         color = MaterialTheme.colorScheme.onSurface
                     )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = strings.mockLocationJoystickLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            listOf(5, 20, 100).forEach { m ->
-                                FilterChip(
-                                    selected = stepMeters == m,
-                                    onClick = { stepMeters = m },
-                                    colors = chipColors,
-                                    label = { Text("${m}m", style = MaterialTheme.typography.labelSmall) },
-                                    modifier = Modifier.heightIn(min = 48.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = { nudge(northMeters = 0.0, eastMeters = -stepMeters.toDouble()) },
-                            border = BorderStroke(1.dp, veloColors.emerald.copy(alpha = 0.45f)),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("mock_nudge_west")
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "West")
-                        }
-                        OutlinedButton(
-                            onClick = { nudge(northMeters = stepMeters.toDouble(), eastMeters = 0.0) },
-                            border = BorderStroke(1.dp, veloColors.emerald.copy(alpha = 0.45f)),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("mock_nudge_north")
-                        ) {
-                            Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "North")
-                        }
-                        OutlinedButton(
-                            onClick = { nudge(northMeters = -stepMeters.toDouble(), eastMeters = 0.0) },
-                            border = BorderStroke(1.dp, veloColors.emerald.copy(alpha = 0.45f)),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("mock_nudge_south")
-                        ) {
-                            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "South")
-                        }
-                        OutlinedButton(
-                            onClick = { nudge(northMeters = 0.0, eastMeters = stepMeters.toDouble()) },
-                            border = BorderStroke(1.dp, veloColors.emerald.copy(alpha = 0.45f)),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("mock_nudge_east")
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "East")
-                        }
-                    }
                 }
             }
 
@@ -829,7 +439,6 @@ fun OfflineMockLocationCard(
                         if (hasFine || hasCoarse) {
                             startWithValidation()
                         } else {
-                            pendingRouteStart = false
                             permissionLauncher.launch(
                                 arrayOf(
                                     Manifest.permission.ACCESS_FINE_LOCATION,
@@ -856,6 +465,14 @@ fun OfflineMockLocationCard(
                     Text(strings.mockLocationStartButton, maxLines = 1)
                 }
             }
+
+            // Short guidance right under Start/Stop Fake GPS button to avoid Google Maps rubberbanding
+            Text(
+                text = strings.mockLocationRubberbandHint,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("mock_location_rubberband_hint")
+            )
 
             // Honest non-root disclosure
             Row(
@@ -913,7 +530,7 @@ fun OfflineMockLocationCard(
                                 longitude = coords.second,
                                 isBuiltIn = false
                             )
-                            onSaveFavorites((listOf(newPreset) + savedFavorites).take(10))
+                            onSaveFavorites((listOf(newPreset) + savedFavorites).take(MockLocationPresets.MAX_SAVED))
                         }
                         showSaveDialog = false
                     },
