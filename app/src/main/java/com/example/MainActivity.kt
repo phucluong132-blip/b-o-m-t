@@ -3,7 +3,6 @@ package com.example
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.DownloadManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -122,13 +121,11 @@ import com.example.ui.theme.AegisGuardTheme
 import com.example.ui.theme.VeloTheme
 import com.example.ui.theme.isVeloDarkTheme
 import com.example.ui.viewmodel.AegisViewModel
-import com.example.update.ApkInstallLaunchResult
 import com.example.update.AppUpdateStatus
 import com.example.vpn.VpnConnectionState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import java.io.File
 
 private const val ROUTE_SHIELD = "shield"
 private const val ROUTE_GAME_BOOSTER = "game_booster"
@@ -225,7 +222,6 @@ fun AegisRootApp(
     val nextRotationServer by viewModel.nextRotationServer.collectAsStateWithLifecycle()
     val appUpdateStatus by viewModel.appUpdateStatus.collectAsStateWithLifecycle()
     val rollbackStatus by viewModel.rollbackStatus.collectAsStateWithLifecycle()
-    val pendingInstallApk by viewModel.pendingInstallApk.collectAsStateWithLifecycle()
     val pendingIkev2ConsentIntent by viewModel.pendingIkev2ConsentIntent.collectAsStateWithLifecycle()
     val pendingOpenVpnAuthProfile by viewModel.pendingOpenVpnAuthProfile.collectAsStateWithLifecycle()
     val pendingLaunchGamePackage by viewModel.pendingLaunchGamePackage.collectAsStateWithLifecycle()
@@ -326,57 +322,6 @@ fun AegisRootApp(
                     scope.launch { snackbarHostState.showSnackbar(strings.importRulesErrorMessage) }
                 }
             )
-        }
-    }
-
-    val appUpdateManager = remember(context) {
-        (context.applicationContext as AegisApplication).appUpdateManager
-    }
-    var awaitingInstallPermissionFile by remember { mutableStateOf<File?>(null) }
-
-    val unknownSourcesLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) {
-        val queuedFile = awaitingInstallPermissionFile
-        awaitingInstallPermissionFile = null
-        if (queuedFile != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val granted = runCatching {
-                context.packageManager.canRequestPackageInstalls()
-            }.getOrDefault(false)
-            if (granted) {
-                when (val launchRes = appUpdateManager.launchApkInstaller(context, queuedFile)) {
-                    is ApkInstallLaunchResult.Failed -> {
-                        scope.launch { snackbarHostState.showSnackbar(launchRes.reason) }
-                    }
-                    else -> Unit
-                }
-            } else {
-                scope.launch { snackbarHostState.showSnackbar(strings.appUpdateUnknownSourcesHint) }
-            }
-        }
-    }
-
-    LaunchedEffect(pendingInstallApk) {
-        val apkFile = pendingInstallApk ?: return@LaunchedEffect
-        viewModel.consumePendingInstallApk()
-        when (val result = appUpdateManager.launchApkInstaller(context, apkFile)) {
-            ApkInstallLaunchResult.Launched -> Unit
-            is ApkInstallLaunchResult.NeedsInstallPermission -> {
-                awaitingInstallPermissionFile = result.apkFile
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    val settingsIntent = Intent(
-                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        "package:${context.packageName}".toUri()
-                    )
-                    runCatching { unknownSourcesLauncher.launch(settingsIntent) }
-                        .onFailure {
-                            scope.launch { snackbarHostState.showSnackbar(strings.appUpdateUnknownSourcesHint) }
-                        }
-                }
-            }
-            is ApkInstallLaunchResult.Failed -> {
-                snackbarHostState.showSnackbar(result.reason)
-            }
         }
     }
 
@@ -669,8 +614,7 @@ fun AegisRootApp(
             }
         }
 
-        val hasPendingUpdate = appUpdateStatus is AppUpdateStatus.UpdateAvailable ||
-            appUpdateStatus is AppUpdateStatus.ReadyToInstall
+        val hasPendingUpdate = appUpdateStatus is AppUpdateStatus.UpdateAvailable
         var notifiedTag by remember { mutableStateOf<String?>(null) }
         LaunchedEffect(appUpdateStatus) {
             val available = appUpdateStatus as? AppUpdateStatus.UpdateAvailable ?: return@LaunchedEffect
@@ -1113,8 +1057,7 @@ fun AegisRootApp(
                                 onScreenActiveChanged = viewModel::setAboutScreenVisible,
                                 onRefreshDeviceTelemetry = viewModel::refreshDeviceTelemetry,
                                 onCheckForUpdates = viewModel::checkForAppUpdate,
-                                onDownloadAndInstallUpdate = viewModel::downloadAndInstallUpdate,
-                                onInstallDownloadedApk = viewModel::requestInstallCachedApk,
+                                onOpenUpdateInBrowser = viewModel::openUpdateInBrowser,
                                 onOpenRollbackPicker = viewModel::openRollbackVersionPicker
                             )
                         }
@@ -1173,25 +1116,9 @@ fun AegisRootApp(
         RollbackVersionDialog(
             status = rollbackStatus,
             onRetryFetch = viewModel::openRollbackVersionPicker,
-            onDownloadVersion = viewModel::downloadRollbackRelease,
+            onOpenVersionInBrowser = viewModel::openRollbackReleaseInBrowser,
             onBackToList = viewModel::backToRollbackVersionList,
-            onDismiss = viewModel::dismissRollbackDialog,
-            onUninstallCurrentApp = {
-                val uninstallIntent = Intent(
-                    Intent.ACTION_DELETE,
-                    "package:${context.packageName}".toUri()
-                ).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                runCatching { context.startActivity(uninstallIntent) }
-            },
-            onOpenDownloadsFolder = {
-                val downloadsIntent = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                runCatching { context.startActivity(downloadsIntent) }
-            },
-            onTryDirectInstall = viewModel::requestInstallCachedApk
+            onDismiss = viewModel::dismissRollbackDialog
         )
     }
 }

@@ -15,18 +15,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -53,12 +47,9 @@ import java.util.Locale
 fun RollbackVersionDialog(
     status: RollbackStatus,
     onRetryFetch: () -> Unit,
-    onDownloadVersion: (AppReleaseInfo) -> Unit,
+    onOpenVersionInBrowser: (AppReleaseInfo) -> Unit,
     onBackToList: () -> Unit,
-    onDismiss: () -> Unit,
-    onUninstallCurrentApp: () -> Unit,
-    onOpenDownloadsFolder: () -> Unit,
-    onTryDirectInstall: (String) -> Unit
+    onDismiss: () -> Unit
 ) {
     if (status is RollbackStatus.Hidden) return
     val strings = LocalAppStrings.current
@@ -127,147 +118,10 @@ fun RollbackVersionDialog(
                                 items(status.releases, key = { it.tagName }) { release ->
                                     RollbackReleaseRow(
                                         release = release,
-                                        onDownload = { onDownloadVersion(release) }
+                                        onOpenInBrowser = { onOpenVersionInBrowser(release) }
                                     )
                                 }
                             }
-                        }
-                    }
-                }
-                is RollbackStatus.Downloading -> {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = String.format(
-                                Locale.getDefault(),
-                                strings.rollbackDownloadingFormat,
-                                status.release.tagName,
-                                status.progressPercent
-                            ),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        LinearProgressIndicator(
-                            progress = { (status.progressPercent / 100f).coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth(),
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-                is RollbackStatus.ReadyToReinstall -> {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = String.format(
-                                Locale.getDefault(),
-                                strings.rollbackReadyTitleFormat,
-                                status.release.tagName
-                            ),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = veloColors.emerald
-                        )
-                        Text(
-                            text = String.format(
-                                Locale.getDefault(),
-                                strings.rollbackSavedLocationFormat,
-                                status.savedDisplayPath
-                            ),
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(veloColors.amberDim)
-                                .padding(10.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.WarningAmber,
-                                contentDescription = null,
-                                tint = veloColors.amber,
-                                modifier = Modifier
-                                    .padding(top = 2.dp)
-                                    .size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = strings.rollbackAndroidNotice,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        Button(
-                            onClick = onUninstallCurrentApp,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = veloColors.amber,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("rollback_uninstall_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.DeleteOutline,
-                                contentDescription = strings.rollbackUninstallCurrentButton,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = strings.rollbackUninstallCurrentButton,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (status.savedToPublicDownloads) {
-                            OutlinedButton(
-                                onClick = onOpenDownloadsFolder,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("rollback_open_downloads_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.FolderOpen,
-                                    contentDescription = strings.rollbackOpenDownloadsButton,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = strings.rollbackOpenDownloadsButton,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        OutlinedButton(
-                            onClick = { onTryDirectInstall(status.cachedApkPath) },
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("rollback_direct_install_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.SystemUpdate,
-                                contentDescription = strings.rollbackTryDirectInstallButton,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = strings.rollbackTryDirectInstallButton,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
                         }
                     }
                 }
@@ -308,11 +162,6 @@ fun RollbackVersionDialog(
                         )
                     }
                 }
-                is RollbackStatus.ReadyToReinstall -> {
-                    TextButton(onClick = onBackToList) {
-                        Text(strings.rollbackBackToListButton)
-                    }
-                }
                 else -> Unit
             }
         },
@@ -327,7 +176,7 @@ fun RollbackVersionDialog(
 @Composable
 private fun RollbackReleaseRow(
     release: AppReleaseInfo,
-    onDownload: () -> Unit
+    onOpenInBrowser: () -> Unit
 ) {
     val strings = LocalAppStrings.current
     val veloColors = VeloTheme.colors
@@ -398,14 +247,14 @@ private fun RollbackReleaseRow(
         }
         Spacer(modifier = Modifier.width(8.dp))
         OutlinedButton(
-            onClick = onDownload,
+            onClick = onOpenInBrowser,
             border = BorderStroke(1.dp, veloColors.glassBorder),
             modifier = Modifier
                 .heightIn(min = 48.dp)
                 .testTag("rollback_download_${release.tagName}")
         ) {
             Icon(
-                imageVector = Icons.Filled.CloudDownload,
+                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                 contentDescription = strings.rollbackDownloadVersionButton,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(16.dp)

@@ -76,7 +76,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.io.File
 
 sealed interface ShieldToggleFeedback {
     data object AutoStartShieldNeeded : ShieldToggleFeedback
@@ -303,9 +302,6 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _rollbackStatus = MutableStateFlow<RollbackStatus>(RollbackStatus.Hidden)
     val rollbackStatus: StateFlow<RollbackStatus> = _rollbackStatus.asStateFlow()
-
-    private val _pendingInstallApk = MutableStateFlow<File?>(null)
-    val pendingInstallApk: StateFlow<File?> = _pendingInstallApk.asStateFlow()
 
     private val _pendingIkev2ConsentIntent = MutableStateFlow<Intent?>(null)
     val pendingIkev2ConsentIntent: StateFlow<Intent?> = _pendingIkev2ConsentIntent.asStateFlow()
@@ -1967,8 +1963,6 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun checkForAppUpdateInternal(isAutoCheck: Boolean) {
         updateMutex.withLock {
-            val current = _appUpdateStatus.value
-            if (current is AppUpdateStatus.Downloading) return@withLock
             if (!isAutoCheck) {
                 _appUpdateStatus.value = AppUpdateStatus.Checking
             }
@@ -2026,31 +2020,13 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun downloadAndInstallUpdate(release: AppReleaseInfo) {
-        viewModelScope.launch {
-            updateMutex.withLock {
-                if (_appUpdateStatus.value is AppUpdateStatus.Downloading) return@withLock
-                val isVi = preferences.value.language == AppLanguage.VI
-                _appUpdateStatus.value = AppUpdateStatus.Downloading(release, 0)
-                val downloadResult = updateManager.downloadApk(release) { pct ->
-                    _appUpdateStatus.value = AppUpdateStatus.Downloading(release, pct)
-                }
-                downloadResult.fold(
-                    onSuccess = { apkFile ->
-                        _appUpdateStatus.value = AppUpdateStatus.ReadyToInstall(release, apkFile.absolutePath)
-                        _pendingInstallApk.value = apkFile
-                    },
-                    onFailure = { error ->
-                        val raw = error.localizedMessage ?: error.message ?: "APK download failed"
-                        _appUpdateStatus.value = AppUpdateStatus.Error(
-                            formatUpdateErrorReason(
-                                AppUpdateManager.sanitizeErrorReason(raw),
-                                isVi
-                            )
-                        )
-                    }
-                )
-            }
+    fun openUpdateInBrowser(release: AppReleaseInfo) {
+        val isVi = preferences.value.language == AppLanguage.VI
+        updateManager.openReleaseInBrowser(release).onFailure {
+            _appUpdateStatus.value = AppUpdateStatus.Error(
+                if (isVi) "Không tìm thấy trình duyệt để mở liên kết tải."
+                else "No browser app found to open the download link."
+            )
         }
     }
 
@@ -2079,35 +2055,14 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun downloadRollbackRelease(release: AppReleaseInfo) {
-        rollbackJob?.cancel()
-        rollbackJob = viewModelScope.launch {
-            val isVi = preferences.value.language == AppLanguage.VI
-            val list = cachedRollbackReleases
-            _rollbackStatus.value = RollbackStatus.Downloading(release, list, 0)
-            val result = updateManager.downloadRollbackApk(release) { pct ->
-                _rollbackStatus.value = RollbackStatus.Downloading(release, list, pct)
-            }
-            result.fold(
-                onSuccess = { dl ->
-                    _rollbackStatus.value = RollbackStatus.ReadyToReinstall(
-                        release = release,
-                        releases = list,
-                        cachedApkPath = dl.cacheApkFile.absolutePath,
-                        savedDisplayPath = dl.savedDisplayPath,
-                        savedToPublicDownloads = dl.savedToPublicDownloads
-                    )
-                },
-                onFailure = { err ->
-                    val raw = err.localizedMessage ?: err.message ?: "Download failed"
-                    _rollbackStatus.value = RollbackStatus.Error(
-                        message = formatUpdateErrorReason(
-                            AppUpdateManager.sanitizeErrorReason(raw),
-                            isVi
-                        ),
-                        releases = list
-                    )
-                }
+    fun openRollbackReleaseInBrowser(release: AppReleaseInfo) {
+        val isVi = preferences.value.language == AppLanguage.VI
+        val list = cachedRollbackReleases
+        updateManager.openReleaseInBrowser(release).onFailure {
+            _rollbackStatus.value = RollbackStatus.Error(
+                message = if (isVi) "Không tìm thấy trình duyệt để mở liên kết tải."
+                else "No browser app found to open the download link.",
+                releases = list
             )
         }
     }
@@ -2124,23 +2079,6 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     fun dismissRollbackDialog() {
         rollbackJob?.cancel()
         _rollbackStatus.value = RollbackStatus.Hidden
-    }
-
-    fun requestInstallCachedApk(filePath: String) {
-        val file = File(filePath)
-        if (file.exists() && file.length() > 0L) {
-            _pendingInstallApk.value = file
-        } else {
-            val isVi = preferences.value.language == AppLanguage.VI
-            _appUpdateStatus.value = AppUpdateStatus.Error(
-                if (isVi) "Tệp APK không còn trong bộ nhớ đệm. Hãy tải lại."
-                else "Cached APK file missing. Please download again."
-            )
-        }
-    }
-
-    fun consumePendingInstallApk() {
-        _pendingInstallApk.value = null
     }
 
     private fun formatUpdateErrorReason(rawReason: String, isVi: Boolean): String {

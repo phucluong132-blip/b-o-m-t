@@ -74,8 +74,7 @@ fun AboutScreen(
     onScreenActiveChanged: (Boolean) -> Unit,
     onRefreshDeviceTelemetry: () -> Unit,
     onCheckForUpdates: () -> Unit,
-    onDownloadAndInstallUpdate: (AppReleaseInfo) -> Unit,
-    onInstallDownloadedApk: (String) -> Unit,
+    onOpenUpdateInBrowser: (AppReleaseInfo) -> Unit,
     onOpenRollbackPicker: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -163,8 +162,7 @@ fun AboutScreen(
                         AppUpdateSectionCard(
                             updateStatus = appUpdateStatus,
                             onCheckForUpdates = onCheckForUpdates,
-                            onUpdateNow = onDownloadAndInstallUpdate,
-                            onInstallNow = onInstallDownloadedApk,
+                            onOpenUpdateInBrowser = onOpenUpdateInBrowser,
                             onOpenRollbackPicker = onOpenRollbackPicker
                         )
                     }

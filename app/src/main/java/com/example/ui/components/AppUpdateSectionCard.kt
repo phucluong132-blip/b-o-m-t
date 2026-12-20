@@ -17,7 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -28,7 +27,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -60,18 +58,16 @@ import java.util.Locale
 fun AppUpdateSectionCard(
     updateStatus: AppUpdateStatus,
     onCheckForUpdates: () -> Unit,
-    onUpdateNow: (AppReleaseInfo) -> Unit,
-    onInstallNow: (String) -> Unit,
+    onOpenUpdateInBrowser: (AppReleaseInfo) -> Unit,
     onOpenRollbackPicker: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
     val veloColors = VeloTheme.colors
     val isChecking = updateStatus is AppUpdateStatus.Checking
-    val isDownloading = updateStatus is AppUpdateStatus.Downloading
 
     VeloGlassCard(
-        borderColor = if (updateStatus is AppUpdateStatus.UpdateAvailable || updateStatus is AppUpdateStatus.ReadyToInstall) {
+        borderColor = if (updateStatus is AppUpdateStatus.UpdateAvailable) {
             MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
         } else {
             veloColors.glassBorder
@@ -319,7 +315,7 @@ fun AppUpdateSectionCard(
                             }
                         }
                         Button(
-                            onClick = { onUpdateNow(release) },
+                            onClick = { onOpenUpdateInBrowser(release) },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary
@@ -330,72 +326,12 @@ fun AppUpdateSectionCard(
                                 .testTag("update_now_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.CloudDownload,
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                                 contentDescription = strings.appUpdateNowButton,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(strings.appUpdateNowButton)
-                        }
-                    }
-                }
-                is AppUpdateStatus.Downloading -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = String.format(
-                                Locale.getDefault(),
-                                strings.appUpdateDownloadingFormat,
-                                updateStatus.progressPercent
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        LinearProgressIndicator(
-                            progress = { (updateStatus.progressPercent / 100f).coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth(),
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-                is AppUpdateStatus.ReadyToInstall -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(veloColors.emeraldDim)
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "${strings.appUpdateReadyToInstall}: ${updateStatus.release.apkName}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Button(
-                            onClick = { onInstallNow(updateStatus.apkFilePath) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("install_apk_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.SystemUpdate,
-                                contentDescription = strings.appUpdateInstallNowButton,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(strings.appUpdateInstallNowButton)
                         }
                     }
                 }
@@ -426,7 +362,7 @@ fun AppUpdateSectionCard(
 
             OutlinedButton(
                 onClick = onCheckForUpdates,
-                enabled = !isChecking && !isDownloading,
+                enabled = !isChecking,
                 border = BorderStroke(1.dp, veloColors.glassBorder),
                 colors = ButtonDefaults.outlinedButtonColors(
                     contentColor = MaterialTheme.colorScheme.onSurface
@@ -447,7 +383,7 @@ fun AppUpdateSectionCard(
 
             OutlinedButton(
                 onClick = onOpenRollbackPicker,
-                enabled = !isChecking && !isDownloading,
+                enabled = !isChecking,
                 border = BorderStroke(1.dp, veloColors.glassBorder),
                 colors = ButtonDefaults.outlinedButtonColors(
                     contentColor = MaterialTheme.colorScheme.onSurface

@@ -1,21 +1,14 @@
 package com.example.update
 
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
-import androidx.core.content.FileProvider
+import androidx.core.net.toUri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.io.File
-import java.io.FileOutputStream
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.Locale
@@ -37,8 +30,6 @@ sealed interface AppUpdateStatus {
     data object Checking : AppUpdateStatus
     data class UpToDate(val currentVersion: String) : AppUpdateStatus
     data class UpdateAvailable(val release: AppReleaseInfo) : AppUpdateStatus
-    data class Downloading(val release: AppReleaseInfo, val progressPercent: Int) : AppUpdateStatus
-    data class ReadyToInstall(val release: AppReleaseInfo, val apkFilePath: String) : AppUpdateStatus
     data class Error(val message: String) : AppUpdateStatus
 }
 
@@ -46,28 +37,10 @@ sealed interface RollbackStatus {
     data object Hidden : RollbackStatus
     data object LoadingHistory : RollbackStatus
     data class SelectingVersion(val releases: List<AppReleaseInfo>) : RollbackStatus
-    data class Downloading(
-        val release: AppReleaseInfo,
-        val releases: List<AppReleaseInfo>,
-        val progressPercent: Int
-    ) : RollbackStatus
-    data class ReadyToReinstall(
-        val release: AppReleaseInfo,
-        val releases: List<AppReleaseInfo>,
-        val cachedApkPath: String,
-        val savedDisplayPath: String,
-        val savedToPublicDownloads: Boolean
-    ) : RollbackStatus
     data class Error(
         val message: String,
         val releases: List<AppReleaseInfo> = emptyList()
     ) : RollbackStatus
-}
-
-sealed interface ApkInstallLaunchResult {
-    data object Launched : ApkInstallLaunchResult
-    data class NeedsInstallPermission(val apkFile: File) : ApkInstallLaunchResult
-    data class Failed(val reason: String) : ApkInstallLaunchResult
 }
 
 sealed interface ReleaseCheckResult {
@@ -83,12 +56,6 @@ sealed interface ReleaseHistoryResult {
     data class Success(val releases: List<AppReleaseInfo>) : ReleaseHistoryResult
     data class Failure(val reason: String) : ReleaseHistoryResult
 }
-
-data class RollbackDownloadResult(
-    val cacheApkFile: File,
-    val savedDisplayPath: String,
-    val savedToPublicDownloads: Boolean
-)
 
 class AppUpdateManager(private val context: Context) {
 
@@ -190,10 +157,8 @@ class AppUpdateManager(private val context: Context) {
                     if (parsed.releases.isNotEmpty()) {
                         return@withContext ReleaseHistoryResult.Success(parsed.releases)
                     }
-                    if (!parsed.hadNonDraftRelease) {
-                        // Try web Atom fallback just in case API body was empty/filtered
-                    } else {
-                        return@withContext ReleaseHistoryResult.Failure("No installable APK releases found")
+                    if (parsed.hadNonDraftRelease) {
+                        return@withContext ReleaseHistoryResult.Failure("No published releases found")
                     }
                 } else if (response.code == 403 || response.code == 429) {
                     apiError = formatRateLimitOrHttpError(response.code, response.header("X-RateLimit-Remaining"))
@@ -492,187 +457,22 @@ class AppUpdateManager(private val context: Context) {
         }
     }
 
-    suspend fun downloadApk(
-        release: AppReleaseInfo,
-        onProgress: (Int) -> Unit
-    ): Result<File> = withContext(Dispatchers.IO) {
-        downloadApkToCacheFile(
-            release = release,
-            fileNameOverride = null,
-            onProgress = onProgress
-        )
-    }
-
-    suspend fun downloadRollbackApk(
-        release: AppReleaseInfo,
-        onProgress: (Int) -> Unit
-    ): Result<RollbackDownloadResult> = withContext(Dispatchers.IO) {
-        val versionedName = buildVersionedApkName(release)
-        val cacheResult = downloadApkToCacheFile(
-            release = release,
-            fileNameOverride = versionedName,
-            onProgress = onProgress
-        )
-        cacheResult.map { cacheFile ->
-            val savedPublic = copyApkToPublicDownloads(cacheFile, versionedName)
-            RollbackDownloadResult(
-                cacheApkFile = cacheFile,
-                savedDisplayPath = if (savedPublic) {
-                    "Downloads/VeloVPN/$versionedName"
-                } else {
-                    cacheFile.absolutePath
-                },
-                savedToPublicDownloads = savedPublic
-            )
-        }
-    }
-
-    private fun downloadApkToCacheFile(
-        release: AppReleaseInfo,
-        fileNameOverride: String?,
-        onProgress: (Int) -> Unit
-    ): Result<File> {
+    /**
+     * Opens the release download URL in the system browser via zero-permission Intent.ACTION_VIEW.
+     * Compliant with Google Play Creator Program (no REQUEST_INSTALL_PACKAGES or in-app APK install).
+     */
+    fun openReleaseInBrowser(release: AppReleaseInfo): Result<Unit> {
+        val url = resolveBrowserDownloadUrl(release)
+            ?: return Result.failure(IllegalArgumentException("Insecure or missing release URL"))
         return try {
-            if (!release.apkDownloadUrl.startsWith("https://")) {
-                return Result.failure(IllegalArgumentException("Insecure APK URL"))
+            val viewIntent = Intent(Intent.ACTION_VIEW, url.toUri()).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-
-            val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-            // Clean previous cached APKs to avoid filling app cache
-            updatesDir.listFiles()?.forEach { existing ->
-                if (existing.isFile && (existing.name.endsWith(".apk") || existing.name.endsWith(".tmp"))) {
-                    runCatching { existing.delete() }
-                }
-            }
-
-            val safeName = sanitizeApkFileName(fileNameOverride ?: release.apkName)
-            val tempFile = File(updatesDir, "$safeName.tmp")
-            val finalFile = File(updatesDir, safeName)
-
-            val request = Request.Builder()
-                .url(release.apkDownloadUrl)
-                .header("Accept", "application/octet-stream")
-                .header("User-Agent", "VeloVPN-Android")
-                .get()
-                .build()
-
-            httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    return Result.failure(IllegalStateException("Download HTTP ${response.code}"))
-                }
-                val body = response.body
-                    ?: return Result.failure(IllegalStateException("Empty APK stream"))
-
-                val totalBytes = body.contentLength().takeIf { it > 0L } ?: release.apkSizeBytes
-                var downloadedBytes = 0L
-                var lastReported = -1
-
-                body.byteStream().use { input ->
-                    FileOutputStream(tempFile).use { output ->
-                        val buffer = ByteArray(16 * 1024)
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read == -1) break
-                            output.write(buffer, 0, read)
-                            downloadedBytes += read
-                            if (totalBytes > 0L) {
-                                val pct = ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
-                                if (pct != lastReported) {
-                                    lastReported = pct
-                                    onProgress(pct)
-                                }
-                            }
-                        }
-                        output.flush()
-                    }
-                }
-            }
-
-            if (!tempFile.exists() || tempFile.length() == 0L) {
-                return Result.failure(IllegalStateException("Downloaded APK file is empty"))
-            }
-            if (finalFile.exists()) {
-                finalFile.delete()
-            }
-            if (!tempFile.renameTo(finalFile)) {
-                tempFile.copyTo(finalFile, overwrite = true)
-                tempFile.delete()
-            }
-            onProgress(100)
-            Result.success(finalFile)
-        } catch (ce: CancellationException) {
-            throw ce
+            context.startActivity(viewIntent)
+            Result.success(Unit)
         } catch (t: Throwable) {
             Result.failure(t)
-        }
-    }
-
-    private fun copyApkToPublicDownloads(sourceFile: File, displayName: String): Boolean {
-        if (!sourceFile.exists() || sourceFile.length() == 0L) return false
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            runCatching {
-                val resolver = context.contentResolver
-                val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/VeloVPN"
-                val values = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, displayName)
-                    put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive")
-                    put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
-                    put(MediaStore.Downloads.IS_PENDING, 1)
-                }
-                val uri: Uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    ?: return@runCatching false
-                try {
-                    resolver.openOutputStream(uri)?.use { out ->
-                        sourceFile.inputStream().use { input ->
-                            input.copyTo(out)
-                        }
-                    } ?: error("Cannot open Downloads stream")
-                    val doneValues = ContentValues().apply {
-                        put(MediaStore.Downloads.IS_PENDING, 0)
-                    }
-                    resolver.update(uri, doneValues, null, null)
-                    true
-                } catch (t: Throwable) {
-                    runCatching { resolver.delete(uri, null, null) }
-                    throw t
-                }
-            }.getOrDefault(false)
-        } else {
-            runCatching {
-                @Suppress("DEPRECATION")
-                val downloadsRoot = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                val targetDir = File(downloadsRoot, "VeloVPN").apply { mkdirs() }
-                val dest = File(targetDir, displayName)
-                sourceFile.copyTo(dest, overwrite = true)
-                dest.exists() && dest.length() > 0L
-            }.getOrDefault(false)
-        }
-    }
-
-    fun launchApkInstaller(activityContext: Context, apkFile: File): ApkInstallLaunchResult {
-        if (!apkFile.exists() || apkFile.length() == 0L) {
-            return ApkInstallLaunchResult.Failed("APK file missing in cache")
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val canInstall = runCatching {
-                activityContext.packageManager.canRequestPackageInstalls()
-            }.getOrDefault(false)
-            if (!canInstall) {
-                return ApkInstallLaunchResult.NeedsInstallPermission(apkFile)
-            }
-        }
-        return try {
-            val authority = "${activityContext.packageName}.fileprovider"
-            val contentUri = FileProvider.getUriForFile(activityContext, authority, apkFile)
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(contentUri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            activityContext.startActivity(intent)
-            ApkInstallLaunchResult.Launched
-        } catch (t: Throwable) {
-            ApkInstallLaunchResult.Failed(t.localizedMessage ?: t.message ?: "Unable to launch package installer")
         }
     }
 
@@ -722,6 +522,19 @@ class AppUpdateManager(private val context: Context) {
                 .replace(Regex("https?://[^\\s]+"), "update-server")
                 .ifBlank { "Update server connection error" }
             return sanitized
+        }
+
+        fun resolveBrowserDownloadUrl(release: AppReleaseInfo): String? {
+            val direct = release.apkDownloadUrl.trim()
+            if (direct.startsWith("https://", ignoreCase = true)) {
+                return direct
+            }
+            val cleanTag = release.tagName.trim()
+            return if (cleanTag.isNotBlank()) {
+                "https://github.com/$DEFAULT_UPDATE_REPO/releases/tag/$cleanTag"
+            } else {
+                null
+            }
         }
 
         fun buildVersionedApkName(release: AppReleaseInfo): String {

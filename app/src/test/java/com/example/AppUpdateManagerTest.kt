@@ -277,4 +277,30 @@ class AppUpdateManagerTest {
             compareLink.url
         )
     }
+
+    @Test
+    fun resolveBrowserDownloadUrl_prefersHttpsAssetAndFallsBackToReleaseTag() {
+        val httpsRelease = com.example.update.AppReleaseInfo(
+            tagName = "v1.0.14",
+            versionName = "1.0.14",
+            releaseName = "v1.0.14",
+            releaseNotes = "",
+            apkName = "app-release.apk",
+            apkDownloadUrl = "https://github.com/phucluong132-blip/b-o-m-t/releases/download/v1.0.14/app-release.apk",
+            apkSizeBytes = 1024L
+        )
+        assertEquals(
+            "https://github.com/phucluong132-blip/b-o-m-t/releases/download/v1.0.14/app-release.apk",
+            AppUpdateManager.resolveBrowserDownloadUrl(httpsRelease)
+        )
+
+        val insecureUrlRelease = httpsRelease.copy(apkDownloadUrl = "http://example.com/app.apk")
+        assertEquals(
+            "https://github.com/phucluong132-blip/b-o-m-t/releases/tag/v1.0.14",
+            AppUpdateManager.resolveBrowserDownloadUrl(insecureUrlRelease)
+        )
+
+        val emptyRelease = httpsRelease.copy(tagName = "", apkDownloadUrl = "")
+        assertNull(AppUpdateManager.resolveBrowserDownloadUrl(emptyRelease))
+    }
 }
