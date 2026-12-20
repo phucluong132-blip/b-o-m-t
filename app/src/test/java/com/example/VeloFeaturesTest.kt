@@ -407,7 +407,133 @@ class VeloFeaturesTest {
         assertEquals("Home", decoded[0].label)
         assertEquals(106.70, decoded[1].longitude, 0.0001)
     }
+
+    @Test
+    fun mockLocationSmartPaste_parsesGoogleMapsLinksAndRejectsInvalid() {
+        val parser = com.example.location.MockLocationCoordinateParser
+
+        val atLink = parser.parsePair("https://www.google.com/maps/place/Hanoi/@21.028511,105.854444,17z/data=!3m1")
+        assertTrue(atLink != null)
+        assertEquals(21.028511, atLink!!.first, 0.000001)
+        assertEquals(105.854444, atLink.second, 0.000001)
+
+        val qLink = parser.parsePair("https://maps.google.com/?q=10.776889,106.700806")
+        assertTrue(qLink != null)
+        assertEquals(10.776889, qLink!!.first, 0.000001)
+        assertEquals(106.700806, qLink.second, 0.000001)
+
+        val queryEncoded = parser.parsePair("https://www.google.com/maps/search/?api=1&query=16.054407%2C108.202167")
+        assertTrue(queryEncoded != null)
+        assertEquals(16.054407, queryEncoded!!.first, 0.000001)
+        assertEquals(108.202167, queryEncoded.second, 0.000001)
+
+        val llPlus = parser.parsePair("https://maps.google.com/maps?ll=35.676192+139.650311&z=15")
+        assertTrue(llPlus != null)
+        assertEquals(35.676192, llPlus!!.first, 0.000001)
+        assertEquals(139.650311, llPlus.second, 0.000001)
+
+        val centerLink = parser.parsePair("https://maps.google.com/?center=-33.8688,151.2093")
+        assertTrue(centerLink != null)
+        assertEquals(-33.8688, centerLink!!.first, 0.0001)
+        assertEquals(151.2093, centerLink.second, 0.0001)
+
+        val protoLink = parser.parsePair(
+            "https://www.google.com/maps/place/Spot/@21.0200,105.8400,15z/data=!4m5!3m4!1s0x0!8m2!3d21.028511!4d105.854444"
+        )
+        assertTrue(protoLink != null)
+        assertEquals(21.028511, protoLink!!.first, 0.000001)
+        assertEquals(105.854444, protoLink.second, 0.000001)
+
+        assertEquals(null, parser.parsePair("https://www.google.com/maps/?q=invalid,text"))
+        assertEquals(null, parser.parsePair("https://www.google.com/maps/@95.0,105.0,14z"))
+    }
+
+    @Test
+    fun mockLocationMovementSpeeds_andRouteSimulationMath() {
+        assertEquals(1.4f, com.example.location.MockMovementMode.WALK.baseSpeedMps, 0.001f)
+        assertEquals(10.0f, com.example.location.MockMovementMode.BIKE.baseSpeedMps, 0.001f)
+        assertEquals(17.0f, com.example.location.MockMovementMode.DRIVE.baseSpeedMps, 0.001f)
+
+        val math = com.example.location.MockLocationRouteMath
+        val dist = math.distanceMeters(21.0285, 105.8544, 21.0385, 105.8544)
+        assertTrue(dist in 1050.0..1150.0)
+
+        val bearingNorth = math.bearingDegrees(21.0285, 105.8544, 21.0385, 105.8544)
+        assertTrue(bearingNorth < 2f || bearingNorth > 358f)
+        val bearingEast = math.bearingDegrees(21.0285, 105.8544, 21.0285, 105.8644)
+        assertTrue(bearingEast in 88f..92f)
+
+        val mid = math.interpolate(21.0, 105.0, 22.0, 106.0, 0.5)
+        assertEquals(21.5, mid.first, 0.000001)
+        assertEquals(105.5, mid.second, 0.000001)
+
+        // Advance without loop stops at endpoint
+        val oneWayRoute = com.example.location.MockRoutePlan(21.0, 105.0, 21.0001, 105.0, loop = false)
+        val stopResult = math.advanceRoute(
+            route = oneWayRoute,
+            currentDistanceMeters = 0.0,
+            speedMps = 17.0f,
+            intervalSeconds = 1,
+            reverseLeg = false,
+            random = kotlin.random.Random(1)
+        )
+        assertTrue(stopResult.reachedEnd)
+        assertEquals(0f, stopResult.speedMetersPerSec, 0.001f)
+        assertEquals(21.0001, stopResult.latitude, 0.000001)
+
+        // Advance with loop reverses direction cleanly at end
+        val loopRoute = com.example.location.MockRoutePlan(21.0, 105.0, 21.0001, 105.0, loop = true)
+        val loopResult = math.advanceRoute(
+            route = loopRoute,
+            currentDistanceMeters = 0.0,
+            speedMps = 17.0f,
+            intervalSeconds = 1,
+            reverseLeg = false,
+            random = kotlin.random.Random(1)
+        )
+        assertEquals(false, loopResult.reachedEnd)
+        assertTrue(loopResult.directionReversed)
+        assertEquals(0.0, loopResult.traveledMeters, 0.001)
+        assertTrue(loopResult.speedMetersPerSec > 10f)
+
+        assertEquals(0f, math.vectorToBearing(0f, 1f), 0.1f)
+        assertEquals(90f, math.vectorToBearing(1f, 0f), 0.1f)
+        assertEquals(180f, math.vectorToBearing(0f, -1f), 0.1f)
+        assertEquals(270f, math.vectorToBearing(-1f, 0f), 0.1f)
+    }
+
+    @Test
+    fun mockLocationPresets_mergeRecentDedupesPreservesLabelAndCapsAtTen() {
+        val existing = (1..10).map { i ->
+            com.example.location.MockLocationPreset(
+                id = "p_$i",
+                label = "Spot $i",
+                latitude = 10.0 + i * 0.01,
+                longitude = 106.0,
+                isBuiltIn = false
+            )
+        }
+        // Matching Spot 5 within ~11m moves it to front and preserves its custom label
+        val mergedMatch = com.example.location.MockLocationPresets.mergeRecent(
+            existing = existing,
+            latitude = 10.05005,
+            longitude = 106.00002,
+            nowMillis = 1234L
+        )
+        assertEquals(10, mergedMatch.size)
+        assertEquals("Spot 5", mergedMatch[0].label)
+        assertEquals("p_5", mergedMatch[0].id)
+
+        // Adding a brand new coordinate caps list at 10 and drops oldest
+        val mergedNew = com.example.location.MockLocationPresets.mergeRecent(
+            existing = existing,
+            latitude = 21.0285,
+            longitude = 105.8544,
+            nowMillis = 5678L
+        )
+        assertEquals(10, mergedNew.size)
+        assertEquals("rec_5678", mergedNew[0].id)
+        assertEquals("21.0285, 105.8544", mergedNew[0].label)
+        assertTrue(mergedNew.none { it.id == "p_10" })
+    }
 }
-
-
-

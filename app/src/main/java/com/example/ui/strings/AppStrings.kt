@@ -479,12 +479,26 @@ interface AppStrings {
     val mockLocationModeLabel: String
     val mockLocationModeStationary: String
     val mockLocationModeWalk: String
+    val mockLocationModeBike: String
     val mockLocationModeDrive: String
     val mockLocationAccuracyFormat: String
     val mockLocationIntervalLabel: String
     val mockLocationJoystickLabel: String
     val mockLocationStepFormat: String
     val mockLocationTicksFormat: String
+    val mockLocationPasteHint: String
+    val mockLocationJoystickToggle: String
+    val mockLocationOverlayPermissionHint: String
+    val mockLocationOpenOverlaySettings: String
+    val mockLocationRouteTitle: String
+    val mockLocationRouteStartLabel: String
+    val mockLocationRouteEndLabel: String
+    val mockLocationRouteLoopLabel: String
+    val mockLocationRouteStartButton: String
+    val mockLocationRouteStopButton: String
+    val mockLocationRouteUseCurrent: String
+    val mockLocationRouteProgressFormat: String
+    val mockLocationRouteInvalidCoords: String
 }
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {
