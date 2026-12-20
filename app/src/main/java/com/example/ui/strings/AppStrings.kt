@@ -508,6 +508,9 @@ interface AppStrings {
     val mockLocationRouteUseCurrent: String
     val mockLocationRouteProgressFormat: String
     val mockLocationRouteInvalidCoords: String
+    val securitySectionAppearanceTitle: String
+    val securitySectionSecurityTitle: String
+    val securitySectionSecuritySummary: String
 }
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

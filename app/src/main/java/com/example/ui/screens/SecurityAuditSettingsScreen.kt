@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,17 +30,17 @@ import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PublicOff
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Tonality
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.Wifi
@@ -54,9 +60,15 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -101,6 +113,15 @@ fun SecurityAuditSettingsScreen(
 ) {
     val strings = LocalAppStrings.current
     val veloColors = VeloTheme.colors
+    var appearanceExpanded by rememberSaveable { mutableStateOf(false) }
+    var securityExpanded by rememberSaveable { mutableStateOf(false) }
+
+    val themeLabel = when (preferences.themeMode) {
+        AppThemeMode.SYSTEM -> strings.themeSystemLabel
+        AppThemeMode.DARK -> strings.themeDarkLabel
+        AppThemeMode.LIGHT -> strings.themeLightLabel
+    }
+    val appearanceSummary = "$themeLabel • ${preferences.language.label}"
 
     VeloAmbientBackdrop(
         accentColor = veloColors.emerald,
@@ -123,7 +144,6 @@ fun SecurityAuditSettingsScreen(
                 contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Section 1: DNS / IP Leak & Wi-Fi Security Audit
                 item {
                     Text(
                         text = strings.securityAuditTitle,
@@ -132,12 +152,152 @@ fun SecurityAuditSettingsScreen(
                     )
                 }
 
+                // Section 1: Collapsible Appearance (Giao diện)
                 item {
-                    VeloGlassCard {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
+                    CollapsibleSectionHeader(
+                        icon = Icons.Filled.Palette,
+                        title = strings.securitySectionAppearanceTitle,
+                        summary = appearanceSummary,
+                        expanded = appearanceExpanded,
+                        onToggle = { appearanceExpanded = !appearanceExpanded },
+                        testTag = "security_section_appearance_header"
+                    )
+                }
+
+                item {
+                    AnimatedVisibility(
+                        visible = appearanceExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        VeloGlassCard {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = when (preferences.themeMode) {
+                                            AppThemeMode.DARK -> Icons.Filled.DarkMode
+                                            AppThemeMode.LIGHT -> Icons.Filled.LightMode
+                                            AppThemeMode.SYSTEM -> Icons.Filled.Tonality
+                                        },
+                                        contentDescription = strings.themeModeTitle,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column {
+                                        Text(
+                                            text = strings.themeModeTitle,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = strings.themeModeSubtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    AppThemeMode.entries.forEach { mode ->
+                                        val label = when (mode) {
+                                            AppThemeMode.SYSTEM -> strings.themeSystemLabel
+                                            AppThemeMode.DARK -> strings.themeDarkLabel
+                                            AppThemeMode.LIGHT -> strings.themeLightLabel
+                                        }
+                                        FilterChip(
+                                            selected = preferences.themeMode == mode,
+                                            onClick = { onSelectThemeMode(mode) },
+                                            colors = emeraldChipColors,
+                                            label = {
+                                                Text(
+                                                    text = label,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("theme_chip_${mode.name}")
+                                        )
+                                    }
+                                }
+
+                                HorizontalDivider(color = veloColors.subtleDivider)
+
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Language,
+                                        contentDescription = strings.languageSettingTitle,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = strings.languageSettingTitle,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    AppLanguage.entries.forEach { lang ->
+                                        FilterChip(
+                                            selected = preferences.language == lang,
+                                            onClick = { onSelectLanguage(lang) },
+                                            colors = emeraldChipColors,
+                                            label = {
+                                                Text(
+                                                    text = lang.label,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("lang_chip_${lang.code}")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Section 2: Collapsible Security (Bảo mật)
+                item {
+                    CollapsibleSectionHeader(
+                        icon = Icons.Filled.Security,
+                        title = strings.securitySectionSecurityTitle,
+                        summary = strings.securitySectionSecuritySummary,
+                        expanded = securityExpanded,
+                        onToggle = { securityExpanded = !securityExpanded },
+                        testTag = "security_section_security_header"
+                    )
+                }
+
+                item {
+                    AnimatedVisibility(
+                        visible = securityExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            VeloGlassCard {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
                             if (auditReport == null && !isAuditing) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
@@ -268,125 +428,8 @@ fun SecurityAuditSettingsScreen(
                             }
                         }
                     }
-                }
 
-                // Section 2: Security Settings, Appearance & Language
-                item {
-                    Text(
-                        text = strings.settingsTitle,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.padding(top = 6.dp)
-                    )
-                }
-
-                // Appearance & Language (Grouped)
-                item {
-                    VeloGlassCard {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = when (preferences.themeMode) {
-                                        AppThemeMode.DARK -> Icons.Filled.DarkMode
-                                        AppThemeMode.LIGHT -> Icons.Filled.LightMode
-                                        AppThemeMode.SYSTEM -> Icons.Filled.Tonality
-                                    },
-                                    contentDescription = strings.themeModeTitle,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
-                                    Text(
-                                        text = strings.themeModeTitle,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = strings.themeModeSubtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                AppThemeMode.entries.forEach { mode ->
-                                    val label = when (mode) {
-                                        AppThemeMode.SYSTEM -> strings.themeSystemLabel
-                                        AppThemeMode.DARK -> strings.themeDarkLabel
-                                        AppThemeMode.LIGHT -> strings.themeLightLabel
-                                    }
-                                    FilterChip(
-                                        selected = preferences.themeMode == mode,
-                                        onClick = { onSelectThemeMode(mode) },
-                                        colors = emeraldChipColors,
-                                        label = {
-                                            Text(
-                                                text = label,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .testTag("theme_chip_${mode.name}")
-                                    )
-                                }
-                            }
-
-                            HorizontalDivider(color = veloColors.subtleDivider)
-
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Language,
-                                    contentDescription = strings.languageSettingTitle,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = strings.languageSettingTitle,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                AppLanguage.entries.forEach { lang ->
-                                    FilterChip(
-                                        selected = preferences.language == lang,
-                                        onClick = { onSelectLanguage(lang) },
-                                        colors = emeraldChipColors,
-                                        label = {
-                                            Text(
-                                                text = lang.label,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .testTag("lang_chip_${lang.code}")
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Public Wi-Fi Auto-Protect Watchdog Card
-                item {
+                    // Public Wi-Fi Auto-Protect Watchdog Card
                     VeloGlassCard {
                         Column(
                             modifier = Modifier.padding(16.dp),
@@ -445,10 +488,8 @@ fun SecurityAuditSettingsScreen(
                             }
                         }
                     }
-                }
 
-                // Kill Switch & IPv6 Leak Protection Toggles
-                item {
+                    // Kill Switch & IPv6 Leak Protection Toggles
                     VeloGlassCard {
                         Column(
                             modifier = Modifier.padding(16.dp),
@@ -533,10 +574,8 @@ fun SecurityAuditSettingsScreen(
                             }
                         }
                     }
-                }
 
-                // Xiaomi HyperOS / Background Persistence Keep-Alive Card
-                item {
+                    // Xiaomi HyperOS / Background Persistence Keep-Alive Card
                     BatteryOptimizationCard(
                         isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
                         autoReconnectEnabled = preferences.autoReconnectEnabled,
@@ -545,10 +584,8 @@ fun SecurityAuditSettingsScreen(
                         onOpenAlwaysOnVpnSettings = onOpenAlwaysOnVpnSettings,
                         onOpenAutoStartSettings = onOpenAutoStartSettings
                     )
-                }
 
-                // Offline Mock Location (non-root TestProvider, independent of internet)
-                item {
+                    // Offline Mock Location (non-root TestProvider, independent of internet)
                     OfflineMockLocationCard(
                         savedLat = preferences.mockLocationLat,
                         savedLng = preferences.mockLocationLng,
@@ -556,17 +593,95 @@ fun SecurityAuditSettingsScreen(
                         onSaveCoordinates = onSaveMockLocationCoordinates,
                         onSaveFavorites = onSaveMockLocationFavorites
                     )
-                }
 
-                item {
                     Text(
                         text = strings.notificationInfoNote,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 4.dp)
                     )
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CollapsibleSectionHeader(
+    icon: ImageVector,
+    title: String,
+    summary: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    testTag: String
+) {
+    val veloColors = VeloTheme.colors
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        label = "section_chevron_rotation"
+    )
+
+    VeloGlassCard(
+        borderColor = if (expanded) {
+            veloColors.emerald.copy(alpha = 0.45f)
+        } else {
+            veloColors.glassBorder
+        },
+        modifier = Modifier.testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .clickable(onClick = onToggle)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (expanded) veloColors.emeraldDim else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.size(36.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = title,
+                        tint = if (expanded) veloColors.emerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.Filled.ExpandMore,
+                contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                tint = if (expanded) veloColors.emerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .size(24.dp)
+                    .rotate(chevronRotation)
+            )
         }
     }
 }

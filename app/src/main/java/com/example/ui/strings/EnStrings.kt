@@ -503,4 +503,7 @@ object EnStrings : AppStrings {
     override val mockLocationRouteUseCurrent = "Use Current"
     override val mockLocationRouteProgressFormat = "Route: %.0f / %.0f m"
     override val mockLocationRouteInvalidCoords = "Enter valid start and end coordinates."
+    override val securitySectionAppearanceTitle = "Appearance"
+    override val securitySectionSecurityTitle = "Security"
+    override val securitySectionSecuritySummary = "Leak audit, Wi-Fi, IPv6, battery, Fake GPS"
 }

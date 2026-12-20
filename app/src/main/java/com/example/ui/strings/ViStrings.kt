@@ -503,4 +503,7 @@ object ViStrings : AppStrings {
     override val mockLocationRouteUseCurrent = "Dùng tọa độ hiện tại"
     override val mockLocationRouteProgressFormat = "Tuyến: %.0f / %.0f m"
     override val mockLocationRouteInvalidCoords = "Hãy nhập điểm bắt đầu và điểm kết thúc hợp lệ."
+    override val securitySectionAppearanceTitle = "Giao diện"
+    override val securitySectionSecurityTitle = "Bảo mật"
+    override val securitySectionSecuritySummary = "Kiểm tra rò rỉ, Wi-Fi, IPv6, pin, Fake GPS"
 }
