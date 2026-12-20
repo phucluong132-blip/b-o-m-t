@@ -60,7 +60,6 @@ class GameNetworkVpnService : VpnService() {
     private var networkRestartJob: Job? = null
     private var physicalNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private val networkTransitionTracker = NetworkTransitionTracker(debounceMs = 600L)
-    private var blackholeReadBuffer: ByteArray? = null
     private var activeGamePackage: String = ""
     private var activeGameName: String = ""
     private var activeWhitelistPackages: List<String> = emptyList()
@@ -92,13 +91,13 @@ class GameNetworkVpnService : VpnService() {
         val promoted = promoteForegroundNotification(activeGameName)
         if (!promoted) {
             Log.w(TAG, "Unable to promote GameNetworkVpnService to foreground")
-            stopFirewallInternal(notifyBoosterStopped = false)
+            stopFirewallInternal(notifyBoosterStopped = false, notifyStartFailed = true)
             return START_NOT_STICKY
         }
 
         if (prepare(this) != null) {
             Log.w(TAG, "VPN permission not granted; cannot start GameNetworkVpnService")
-            stopFirewallInternal(notifyBoosterStopped = false)
+            stopFirewallInternal(notifyBoosterStopped = false, notifyStartFailed = true)
             return START_NOT_STICKY
         }
 
@@ -221,7 +220,7 @@ class GameNetworkVpnService : VpnService() {
                 return
             }
             Log.w(TAG, "VpnService.Builder.establish() returned null")
-            stopFirewallInternal(notifyBoosterStopped = false)
+            stopFirewallInternal(notifyBoosterStopped = false, notifyStartFailed = true)
             return
         }
 
@@ -240,7 +239,7 @@ class GameNetworkVpnService : VpnService() {
 
     private fun startBlackholeDrainLoop(tunFd: ParcelFileDescriptor) {
         drainJob?.cancel()
-        val buffer = blackholeReadBuffer ?: ByteArray(32768).also { blackholeReadBuffer = it }
+        val buffer = ByteArray(32768)
         drainJob = serviceScope.launch {
             var droppedPackets = 0L
             var lastPushMs = 0L
@@ -396,10 +395,12 @@ class GameNetworkVpnService : VpnService() {
         drainJob = null
         runCatching { vpnInterface?.close() }
         vpnInterface = null
-        blackholeReadBuffer = null
     }
 
-    private fun stopFirewallInternal(notifyBoosterStopped: Boolean) {
+    private fun stopFirewallInternal(
+        notifyBoosterStopped: Boolean,
+        notifyStartFailed: Boolean = false
+    ) {
         isRunning = false
         currentGamePackage = ""
         unregisterPhysicalNetworkMonitor()
@@ -408,7 +409,7 @@ class GameNetworkVpnService : VpnService() {
         updateStateHolder(active = false, wifiLocked = false, blockedPackets = 0L)
         if (notifyBoosterStopped) {
             (application as? AegisApplication)?.onGameNetworkFirewallStoppedByUser()
-        } else {
+        } else if (notifyStartFailed) {
             (application as? AegisApplication)?.onGameNetworkFirewallStartFailed()
         }
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }

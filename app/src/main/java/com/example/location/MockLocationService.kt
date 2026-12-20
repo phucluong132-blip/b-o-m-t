@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
+import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
@@ -498,7 +499,8 @@ class MockLocationService : Service() {
     private var joystickOverlay: MockJoystickOverlay? = null
     private var joystickSteerJob: Job? = null
 
-    private val registeredProviders = linkedSetOf<String>()
+    private val registeredProviders = CopyOnWriteArraySet<String>()
+    private val injectLock = Any()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -521,7 +523,9 @@ class MockLocationService : Service() {
             }
             ACTION_UPDATE_OPTIONS -> {
                 val modeRaw = intent.getStringExtra(EXTRA_MOVEMENT_MODE)
-                movementMode = MockMovementMode.fromName(modeRaw)
+                if (modeRaw != null) {
+                    movementMode = MockMovementMode.fromName(modeRaw)
+                }
                 targetAccuracyMeters = intent.getFloatExtra(EXTRA_ACCURACY_METERS, targetAccuracyMeters)
                     .coerceIn(MockLocationSampleGenerator.MIN_ACCURACY_METERS, MockLocationSampleGenerator.MAX_ACCURACY_METERS)
                 updateIntervalSeconds = normalizeInterval(intent.getIntExtra(EXTRA_INTERVAL_SECONDS, updateIntervalSeconds))
@@ -826,7 +830,7 @@ class MockLocationService : Service() {
         lm: LocationManager,
         applyMovementStep: Boolean,
         speedOverride: Float? = null
-    ): Boolean {
+    ): Boolean = synchronized(injectLock) {
         val joystickHeld = hypot(joystickEastFraction, joystickNorthFraction) > 0.05f
         val route = activeRoute
         val step = when {
@@ -910,7 +914,7 @@ class MockLocationService : Service() {
                     needsDeveloperOption = true,
                     errorMessage = se.message
                 )
-                return false
+                return@synchronized false
             } catch (t: Throwable) {
                 Log.d(TAG, "Skipping tick for $provider: ${t.message}")
             }
@@ -935,7 +939,7 @@ class MockLocationService : Service() {
             needsDeveloperOption = false,
             errorMessage = null
         )
-        return true
+        return@synchronized true
     }
 
     private fun startUpdateLoop(lm: LocationManager) {
@@ -1075,6 +1079,10 @@ class MockLocationService : Service() {
     private fun stopMockingAndSelf(preserveErrorState: Boolean = false) {
         updateJob?.cancel()
         updateJob = null
+        joystickSteerJob?.cancel()
+        joystickSteerJob = null
+        joystickEastFraction = 0f
+        joystickNorthFraction = 0f
         activeRoute = null
         routeTraveledMeters = 0.0
         routeTotalMeters = 0.0

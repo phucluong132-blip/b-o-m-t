@@ -87,7 +87,8 @@ class GameBoosterSystemController(
     @Volatile
     private var cachedIsCharging: Boolean = false
 
-    @Volatile
+    private val receiverLock = Any()
+    private val batteryReceiverOwners = mutableSetOf<String>()
     private var batteryReceiverRegistered: Boolean = false
 
     private val batteryReceiver = object : BroadcastReceiver() {
@@ -118,24 +119,30 @@ class GameBoosterSystemController(
         }
     }
 
-    fun registerBatteryReceiver() {
-        if (batteryReceiverRegistered) return
-        runCatching {
-            val sticky = ContextCompat.registerReceiver(
-                appContext,
-                batteryReceiver,
-                batteryChangedFilter,
-                ContextCompat.RECEIVER_NOT_EXPORTED
-            )
-            if (sticky != null) parseBatteryIntent(sticky)
-            batteryReceiverRegistered = true
+    fun registerBatteryReceiver(owner: String = "default") {
+        synchronized(receiverLock) {
+            batteryReceiverOwners.add(owner)
+            if (batteryReceiverRegistered) return
+            runCatching {
+                val sticky = ContextCompat.registerReceiver(
+                    appContext,
+                    batteryReceiver,
+                    batteryChangedFilter,
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+                if (sticky != null) parseBatteryIntent(sticky)
+                batteryReceiverRegistered = true
+            }
         }
     }
 
-    fun unregisterBatteryReceiver() {
-        if (!batteryReceiverRegistered) return
-        runCatching { appContext.unregisterReceiver(batteryReceiver) }
-        batteryReceiverRegistered = false
+    fun unregisterBatteryReceiver(owner: String = "default") {
+        synchronized(receiverLock) {
+            batteryReceiverOwners.remove(owner)
+            if (batteryReceiverOwners.isNotEmpty() || !batteryReceiverRegistered) return
+            runCatching { appContext.unregisterReceiver(batteryReceiver) }
+            batteryReceiverRegistered = false
+        }
     }
 
     fun hasDndPermission(): Boolean {
@@ -325,11 +332,13 @@ class GameBoosterSystemController(
         }.getOrDefault(false)
 
         if (sysWritten && activity != null) {
-            runCatching {
-                activity.requestedOrientation = if (lockLandscape) {
-                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                } else {
-                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            activity.runOnUiThread {
+                runCatching {
+                    activity.requestedOrientation = if (lockLandscape) {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }
                 }
             }
         }

@@ -45,7 +45,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -96,7 +95,6 @@ fun QrCameraScannerDialog(
     onQrDetected: (String) -> Unit
 ) {
     val strings = LocalAppStrings.current
-    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
     val scanner = remember {
@@ -107,12 +105,16 @@ fun QrCameraScannerDialog(
         )
     }
     var hasDeliveredResult by remember { mutableStateOf(false) }
+    var isDisposed by remember { mutableStateOf(false) }
+    var boundProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
 
     DisposableEffect(Unit) {
         onDispose {
-            runCatching {
-                ProcessCameraProvider.getInstance(context).get().unbindAll()
+            isDisposed = true
+            boundProvider?.let { provider ->
+                runCatching { provider.unbindAll() }
             }
+            boundProvider = null
             runCatching { scanner.close() }
             cameraExecutor.shutdown()
         }
@@ -179,6 +181,11 @@ fun QrCameraScannerDialog(
                                 {
                                     runCatching {
                                         val provider = providerFuture.get()
+                                        if (isDisposed) {
+                                            runCatching { provider.unbindAll() }
+                                            return@addListener
+                                        }
+                                        boundProvider = provider
                                         val preview = Preview.Builder().build().also {
                                             it.surfaceProvider = previewView.surfaceProvider
                                         }
@@ -187,26 +194,32 @@ fun QrCameraScannerDialog(
                                             .build()
                                         analysis.setAnalyzer(cameraExecutor) { imageProxy ->
                                             val mediaImage = imageProxy.image
-                                            if (mediaImage != null && !hasDeliveredResult) {
+                                            if (mediaImage != null && !hasDeliveredResult && !isDisposed) {
                                                 val inputImage = InputImage.fromMediaImage(
                                                     mediaImage,
                                                     imageProxy.imageInfo.rotationDegrees
                                                 )
-                                                scanner.process(inputImage)
-                                                    .addOnSuccessListener { barcodes ->
-                                                        val value = barcodes.firstOrNull {
-                                                            !it.rawValue.isNullOrBlank()
-                                                        }?.rawValue
-                                                        if (value != null && !hasDeliveredResult) {
-                                                            hasDeliveredResult = true
-                                                            previewView.post {
-                                                                onQrDetected(value)
+                                                runCatching {
+                                                    scanner.process(inputImage)
+                                                        .addOnSuccessListener { barcodes ->
+                                                            val value = barcodes.firstOrNull {
+                                                                !it.rawValue.isNullOrBlank()
+                                                            }?.rawValue
+                                                            if (value != null && !hasDeliveredResult && !isDisposed) {
+                                                                hasDeliveredResult = true
+                                                                previewView.post {
+                                                                    if (!isDisposed) {
+                                                                        onQrDetected(value)
+                                                                    }
+                                                                }
                                                             }
                                                         }
-                                                    }
-                                                    .addOnCompleteListener {
-                                                        imageProxy.close()
-                                                    }
+                                                        .addOnCompleteListener {
+                                                            imageProxy.close()
+                                                        }
+                                                }.onFailure {
+                                                    imageProxy.close()
+                                                }
                                             } else {
                                                 imageProxy.close()
                                             }

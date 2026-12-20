@@ -145,6 +145,7 @@ private data class NavDestinationItem(
 class MainActivity : ComponentActivity() {
     private val viewModel: AegisViewModel by viewModels()
     private val pendingShortcutGamePackage = MutableStateFlow<String?>(null)
+    private val pendingOpenAboutTab = MutableStateFlow(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -178,7 +179,9 @@ class MainActivity : ComponentActivity() {
                 AegisRootApp(
                     viewModel = viewModel,
                     pendingShortcutPackageFlow = pendingShortcutGamePackage,
-                    onConsumeShortcutPackage = { pendingShortcutGamePackage.value = null }
+                    onConsumeShortcutPackage = { pendingShortcutGamePackage.value = null },
+                    pendingOpenAboutFlow = pendingOpenAboutTab,
+                    onConsumeOpenAbout = { pendingOpenAboutTab.value = false }
                 )
             }
         }
@@ -199,14 +202,20 @@ class MainActivity : ComponentActivity() {
                 pendingShortcutGamePackage.value = pkg
             }
         }
+        if (intent?.getBooleanExtra(com.example.update.UpdateCheckWorker.EXTRA_OPEN_ABOUT, false) == true) {
+            pendingOpenAboutTab.value = true
+            intent.removeExtra(com.example.update.UpdateCheckWorker.EXTRA_OPEN_ABOUT)
+        }
     }
 }
 
 @Composable
 fun AegisRootApp(
     viewModel: AegisViewModel,
-    pendingShortcutPackageFlow: StateFlow<String?> = MutableStateFlow(null),
-    onConsumeShortcutPackage: () -> Unit = {}
+    pendingShortcutPackageFlow: StateFlow<String?>? = null,
+    onConsumeShortcutPackage: () -> Unit = {},
+    pendingOpenAboutFlow: StateFlow<Boolean>? = null,
+    onConsumeOpenAbout: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -225,7 +234,10 @@ fun AegisRootApp(
     val pendingIkev2ConsentIntent by viewModel.pendingIkev2ConsentIntent.collectAsStateWithLifecycle()
     val pendingOpenVpnAuthProfile by viewModel.pendingOpenVpnAuthProfile.collectAsStateWithLifecycle()
     val pendingLaunchGamePackage by viewModel.pendingLaunchGamePackage.collectAsStateWithLifecycle()
-    val pendingShortcutPackage by pendingShortcutPackageFlow.collectAsStateWithLifecycle()
+    val fallbackShortcutFlow = remember { MutableStateFlow<String?>(null) }
+    val pendingShortcutPackage by (pendingShortcutPackageFlow ?: fallbackShortcutFlow).collectAsStateWithLifecycle()
+    val fallbackOpenAboutFlow = remember { MutableStateFlow(false) }
+    val pendingOpenAbout by (pendingOpenAboutFlow ?: fallbackOpenAboutFlow).collectAsStateWithLifecycle()
     var pendingGameBoostItem by remember { mutableStateOf<com.example.data.repository.InstalledAppItem?>(null) }
     var pendingNetworkFirewallToggle by remember { mutableStateOf(false) }
     var pendingExportRulePackJson by remember { mutableStateOf<String?>(null) }
@@ -628,6 +640,12 @@ fun AegisRootApp(
                 if (res == SnackbarResult.ActionPerformed) {
                     navigateTo(ROUTE_ABOUT)
                 }
+            }
+        }
+        LaunchedEffect(pendingOpenAbout) {
+            if (pendingOpenAbout) {
+                onConsumeOpenAbout()
+                navigateTo(ROUTE_ABOUT)
             }
         }
 
@@ -1057,7 +1075,10 @@ fun AegisRootApp(
                                 onScreenActiveChanged = viewModel::setAboutScreenVisible,
                                 onRefreshDeviceTelemetry = viewModel::refreshDeviceTelemetry,
                                 onCheckForUpdates = viewModel::checkForAppUpdate,
+                                onStartUpdateDownload = viewModel::startUpdateDownload,
                                 onOpenUpdateInBrowser = viewModel::openUpdateInBrowser,
+                                onCancelUpdateDownload = viewModel::cancelUpdateDownload,
+                                onOpenDownloads = viewModel::openSystemDownloads,
                                 onOpenRollbackPicker = viewModel::openRollbackVersionPicker
                             )
                         }

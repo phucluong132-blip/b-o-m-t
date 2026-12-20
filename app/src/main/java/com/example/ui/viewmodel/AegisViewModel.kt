@@ -40,6 +40,8 @@ import com.example.update.AppUpdateStatus
 import com.example.update.ReleaseCheckResult
 import com.example.update.ReleaseHistoryResult
 import com.example.update.RollbackStatus
+import com.example.update.UpdateDownloadProgress
+import com.example.update.UpdateDownloadStartResult
 import com.example.vpn.AegisVpnService
 import com.example.vpn.AppAttributionHelper
 import com.example.vpn.DomainFilterEngine
@@ -315,7 +317,9 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     private val vpnControlMutex = app.vpnControlMutex
     private val updateMutex = Mutex()
     private var rollbackJob: Job? = null
+    private var updateDownloadPollJob: Job? = null
     private var cachedRollbackReleases: List<AppReleaseInfo> = emptyList()
+    private var lastKnownUpdateRelease: AppReleaseInfo? = null
     private var ipRefreshJob: Job? = null
     private var isGameBoosterScreenVisible: Boolean = false
     private var isAboutScreenVisible: Boolean = false
@@ -334,7 +338,10 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             loadInstalledApps()
             refreshBatteryOptimizationStatus()
             runCatching { app.evaluatePublicWifiWatchdog() }
-            checkForAppUpdateInternal(isAutoCheck = true)
+            val restoredActiveDownload = restoreActiveUpdateDownloadIfAny()
+            if (!restoredActiveDownload) {
+                checkForAppUpdateInternal(isAutoCheck = true)
+            }
         }
         startRotationTicker()
     }
@@ -347,7 +354,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun syncTelemetryLoops(shouldRun: Boolean) {
         if (shouldRun) {
-            gameBoosterSystemController.registerBatteryReceiver()
+            gameBoosterSystemController.registerBatteryReceiver("viewmodel")
             refreshSystemTelemetry()
             if (telemetryLoopJob?.isActive != true) {
                 telemetryLoopJob = viewModelScope.launch {
@@ -387,12 +394,17 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             pingLoopJob = null
             pingNetworkChangeJob?.cancel()
             pingNetworkChangeJob = null
-            gameBoosterSystemController.unregisterBatteryReceiver()
+            gameBoosterSystemController.unregisterBatteryReceiver("viewmodel")
         }
     }
 
     fun refreshSystemTelemetry() {
-        _systemTelemetry.value = gameBoosterSystemController.readSystemTelemetry()
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val telemetry = runCatching { gameBoosterSystemController.readSystemTelemetry() }.getOrNull()
+            if (telemetry != null) {
+                _systemTelemetry.value = telemetry
+            }
+        }
     }
 
     fun syncGameBoosterPermissionsOnResume() {
@@ -423,6 +435,9 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         isAboutScreenVisible = visible
         if (visible) {
             refreshDeviceTelemetry()
+            viewModelScope.launch {
+                restoreActiveUpdateDownloadIfAny()
+            }
             if (aboutTelemetryLoopJob?.isActive != true) {
                 aboutTelemetryLoopJob = viewModelScope.launch {
                     while (isActive) {
@@ -434,6 +449,8 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             aboutTelemetryLoopJob?.cancel()
             aboutTelemetryLoopJob = null
+            updateDownloadPollJob?.cancel()
+            updateDownloadPollJob = null
         }
     }
 
@@ -454,9 +471,10 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         telemetryLoopJob?.cancel()
         aboutTelemetryLoopJob?.cancel()
+        updateDownloadPollJob?.cancel()
         pingLoopJob?.cancel()
         pingNetworkChangeJob?.cancel()
-        gameBoosterSystemController.unregisterBatteryReceiver()
+        gameBoosterSystemController.unregisterBatteryReceiver("viewmodel")
         super.onCleared()
     }
 
@@ -922,13 +940,15 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                     val effectiveAutoHud = (profile?.autoHud ?: latestPrefs.gameFloatingHudEnabled) &&
                         gameBoosterSystemController.hasOverlayPermission()
 
-                    val boostExec = gameBoosterSystemController.performSystemBoost(
-                        enableDnd = latestPrefs.gameOptimizeDndEnabled && gameBoosterSystemController.hasDndPermission(),
-                        lockLandscape = effectiveRotationLock,
-                        activity = activity,
-                        lockBrightness = effectiveBrightnessLock,
-                        targetBrightness = profile?.lockedBrightnessValue?.takeIf { it > 0 }
-                    )
+                    val boostExec = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        gameBoosterSystemController.performSystemBoost(
+                            enableDnd = latestPrefs.gameOptimizeDndEnabled && gameBoosterSystemController.hasDndPermission(),
+                            lockLandscape = effectiveRotationLock,
+                            activity = activity,
+                            lockBrightness = effectiveBrightnessLock,
+                            targetBrightness = profile?.lockedBrightnessValue?.takeIf { it > 0 }
+                        )
+                    }
                     _lastBoostExecution.value = boostExec
                     refreshSystemTelemetry()
 
@@ -1041,7 +1061,9 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cleanRamForGamingNow(onDone: (Long) -> Unit = { _ -> }) {
         viewModelScope.launch {
-            val freedMb = gameBoosterSystemController.cleanRam()
+            val freedMb = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                gameBoosterSystemController.cleanRam()
+            }
             refreshSystemTelemetry()
             onDone(freedMb)
         }
@@ -1974,7 +1996,11 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                 )
             ) {
                 is ReleaseCheckResult.Available -> {
-                    _appUpdateStatus.value = AppUpdateStatus.UpdateAvailable(result.release)
+                    lastKnownUpdateRelease = result.release
+                    val restored = restoreActiveUpdateDownloadIfAny(fallbackRelease = result.release)
+                    if (!restored) {
+                        _appUpdateStatus.value = AppUpdateStatus.UpdateAvailable(result.release)
+                    }
                 }
                 is ReleaseCheckResult.UpToDate -> {
                     _appUpdateStatus.value = AppUpdateStatus.UpToDate(BuildConfig.VERSION_NAME)
@@ -2016,6 +2042,194 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                         AppUpdateStatus.Error(formatUpdateErrorReason(result.reason, isVi))
                     }
                 }
+            }
+        }
+    }
+
+    fun startUpdateDownload(release: AppReleaseInfo) {
+        lastKnownUpdateRelease = release
+        val isVi = preferences.value.language == AppLanguage.VI
+        when (val start = updateManager.startUpdateDownload(release)) {
+            is UpdateDownloadStartResult.Enqueued -> {
+                _appUpdateStatus.value = AppUpdateStatus.Downloading(
+                    release = release,
+                    downloadId = start.downloadId,
+                    percent = 0,
+                    bytesDownloaded = 0L,
+                    totalBytes = release.apkSizeBytes.coerceAtLeast(0L),
+                    isPaused = false
+                )
+                viewModelScope.launch {
+                    runCatching {
+                        app.preferencesRepository.setActiveUpdateDownload(
+                            downloadId = start.downloadId,
+                            tagName = release.tagName,
+                            fileName = start.fileName
+                        )
+                    }
+                }
+                startUpdateDownloadPolling(start.downloadId, release, start.fileName)
+            }
+            UpdateDownloadStartResult.OpenedInBrowser -> {
+                // Direct APK asset URL was unavailable or DownloadManager rejected it; browser fallback opened.
+            }
+            is UpdateDownloadStartResult.Failed -> {
+                _appUpdateStatus.value = AppUpdateStatus.Error(
+                    if (isVi) "Không thể bắt đầu tải xuống: ${start.reason}"
+                    else "Unable to start download: ${start.reason}"
+                )
+            }
+        }
+    }
+
+    fun cancelUpdateDownload(downloadId: Long) {
+        updateDownloadPollJob?.cancel()
+        updateDownloadPollJob = null
+        updateManager.cancelDownload(downloadId)
+        viewModelScope.launch {
+            runCatching { app.preferencesRepository.clearActiveUpdateDownload() }
+        }
+        val known = lastKnownUpdateRelease
+        _appUpdateStatus.value = if (known != null) {
+            AppUpdateStatus.UpdateAvailable(known)
+        } else {
+            AppUpdateStatus.Idle
+        }
+    }
+
+    fun openSystemDownloads() {
+        val isVi = preferences.value.language == AppLanguage.VI
+        updateManager.openSystemDownloads().onFailure {
+            _appUpdateStatus.value = AppUpdateStatus.Error(
+                if (isVi) "Không thể mở thư mục Tải xuống trên thiết bị này."
+                else "Unable to open the Downloads app on this device."
+            )
+        }
+    }
+
+    private suspend fun restoreActiveUpdateDownloadIfAny(
+        fallbackRelease: AppReleaseInfo? = null
+    ): Boolean {
+        val prefs = runCatching { app.preferencesRepository.preferencesFlow.first() }.getOrNull()
+            ?: return false
+        val downloadId = prefs.activeUpdateDownloadId
+        if (downloadId <= 0L) return false
+
+        val savedTag = prefs.activeUpdateDownloadTag.trim()
+        val savedFile = prefs.activeUpdateDownloadFileName.trim()
+            .ifBlank { AppUpdateManager.buildVersionedApkName(
+                fallbackRelease ?: AppReleaseInfo(
+                    tagName = savedTag,
+                    versionName = AppUpdateManager.stripVersionPrefix(savedTag),
+                    releaseName = savedTag,
+                    releaseNotes = "",
+                    apkName = "",
+                    apkDownloadUrl = "",
+                    apkSizeBytes = 0L
+                )
+            ) }
+        val release = lastKnownUpdateRelease
+            ?.takeIf { savedTag.isBlank() || it.tagName.equals(savedTag, ignoreCase = true) }
+            ?: fallbackRelease
+            ?: AppReleaseInfo(
+                tagName = savedTag.ifBlank { "update" },
+                versionName = AppUpdateManager.stripVersionPrefix(savedTag),
+                releaseName = savedTag,
+                releaseNotes = "",
+                apkName = savedFile,
+                apkDownloadUrl = "",
+                apkSizeBytes = 0L
+            )
+
+        val progress = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            updateManager.queryDownloadProgress(downloadId, release.tagName)
+        }
+        if (progress == null) {
+            runCatching { app.preferencesRepository.clearActiveUpdateDownload() }
+            return false
+        }
+        return when (progress.status) {
+            UpdateDownloadProgress.Status.QUEUED,
+            UpdateDownloadProgress.Status.RUNNING,
+            UpdateDownloadProgress.Status.PAUSED -> {
+                _appUpdateStatus.value = AppUpdateStatus.Downloading(
+                    release = release,
+                    downloadId = downloadId,
+                    percent = progress.percent,
+                    bytesDownloaded = progress.bytesDownloaded,
+                    totalBytes = progress.totalBytes,
+                    isPaused = progress.status == UpdateDownloadProgress.Status.PAUSED
+                )
+                if (isAboutScreenVisible) {
+                    startUpdateDownloadPolling(downloadId, release, savedFile)
+                }
+                true
+            }
+            UpdateDownloadProgress.Status.SUCCESSFUL -> {
+                _appUpdateStatus.value = AppUpdateStatus.DownloadCompleted(
+                    release = release,
+                    downloadId = downloadId,
+                    fileName = savedFile
+                )
+                true
+            }
+            UpdateDownloadProgress.Status.FAILED,
+            UpdateDownloadProgress.Status.UNKNOWN -> {
+                runCatching { app.preferencesRepository.clearActiveUpdateDownload() }
+                false
+            }
+        }
+    }
+
+    private fun startUpdateDownloadPolling(
+        downloadId: Long,
+        release: AppReleaseInfo,
+        fileName: String
+    ) {
+        updateDownloadPollJob?.cancel()
+        updateDownloadPollJob = viewModelScope.launch {
+            val isVi = preferences.value.language == AppLanguage.VI
+            while (isActive) {
+                val progress = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    updateManager.queryDownloadProgress(downloadId, release.tagName)
+                }
+                if (progress == null) {
+                    runCatching { app.preferencesRepository.clearActiveUpdateDownload() }
+                    _appUpdateStatus.value = AppUpdateStatus.UpdateAvailable(release)
+                    break
+                }
+                when (progress.status) {
+                    UpdateDownloadProgress.Status.QUEUED,
+                    UpdateDownloadProgress.Status.RUNNING,
+                    UpdateDownloadProgress.Status.PAUSED -> {
+                        _appUpdateStatus.value = AppUpdateStatus.Downloading(
+                            release = release,
+                            downloadId = downloadId,
+                            percent = progress.percent,
+                            bytesDownloaded = progress.bytesDownloaded,
+                            totalBytes = progress.totalBytes,
+                            isPaused = progress.status == UpdateDownloadProgress.Status.PAUSED
+                        )
+                    }
+                    UpdateDownloadProgress.Status.SUCCESSFUL -> {
+                        _appUpdateStatus.value = AppUpdateStatus.DownloadCompleted(
+                            release = release,
+                            downloadId = downloadId,
+                            fileName = fileName
+                        )
+                        break
+                    }
+                    UpdateDownloadProgress.Status.FAILED,
+                    UpdateDownloadProgress.Status.UNKNOWN -> {
+                        runCatching { app.preferencesRepository.clearActiveUpdateDownload() }
+                        _appUpdateStatus.value = AppUpdateStatus.Error(
+                            if (isVi) "Tải xuống thất bại. Hãy thử lại hoặc mở trình duyệt."
+                            else "Download failed. Retry or open in browser."
+                        )
+                        break
+                    }
+                }
+                delay(1500L)
             }
         }
     }

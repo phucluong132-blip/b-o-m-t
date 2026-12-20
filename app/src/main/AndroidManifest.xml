@@ -185,6 +185,14 @@
                 <action android:name="com.example.vpn.ACTION_RESTORE_VPN" />
             </intent-filter>
         </receiver>
+
+        <receiver
+            android:name=".update.UpdateDownloadActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.example.update.ACTION_DOWNLOAD_UPDATE" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>

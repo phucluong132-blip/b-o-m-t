@@ -175,6 +175,7 @@ class GameHudOverlayService : Service() {
         speedValueText?.setTextSize(TypedValue.COMPLEX_UNIT_PX, fixedTextPx)
         batteryValueText?.setTextSize(TypedValue.COMPLEX_UNIT_PX, fixedTextPx)
         rootContainer?.post {
+            if (!isRunning) return@post
             if (isExpanded) {
                 expandedPillContainer?.requestLayout()
                 updateExpandedHudLabels()
@@ -618,7 +619,7 @@ class GameHudOverlayService : Service() {
             interpolator = DecelerateInterpolator()
             addUpdateListener { anim ->
                 if (!container.isAttachedToWindow) return@addUpdateListener
-                params.x = anim.animatedValue as Int
+                params.x = (anim.animatedValue as? Int) ?: return@addUpdateListener
                 runCatching { wm.updateViewLayout(container, params) }
             }
             start()
@@ -671,17 +672,17 @@ class GameHudOverlayService : Service() {
         val controller = (application as? AegisApplication)?.gameBoosterSystemController
         if (isExpanded && isRunning) {
             stopCollapsedMonitor()
-            controller?.registerBatteryReceiver()
+            controller?.registerBatteryReceiver("hud_service")
             startMetricsLoop()
         } else if (isRunning) {
             // Stop ALL UI/network/TrafficStats polling while collapsed; run only lightweight 3.5s thermal/low-RAM guard
             stopMetricsPolling()
-            controller?.unregisterBatteryReceiver()
+            controller?.unregisterBatteryReceiver("hud_service")
             startCollapsedMonitor()
         } else {
             stopMetricsPolling()
             stopCollapsedMonitor()
-            controller?.unregisterBatteryReceiver()
+            controller?.unregisterBatteryReceiver("hud_service")
         }
     }
 
@@ -1114,7 +1115,7 @@ class GameHudOverlayService : Service() {
         prefsObserverJob?.cancel()
         prefsObserverJob = null
         detachAndClearOverlayViews()
-        (application as? AegisApplication)?.gameBoosterSystemController?.unregisterBatteryReceiver()
+        (application as? AegisApplication)?.gameBoosterSystemController?.unregisterBatteryReceiver("hud_service")
         GameHudQuickSettingsTileService.requestRefresh(this)
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf()
@@ -1129,7 +1130,7 @@ class GameHudOverlayService : Service() {
         prefsObserverJob?.cancel()
         prefsObserverJob = null
         detachAndClearOverlayViews()
-        (application as? AegisApplication)?.gameBoosterSystemController?.unregisterBatteryReceiver()
+        (application as? AegisApplication)?.gameBoosterSystemController?.unregisterBatteryReceiver("hud_service")
         GameHudQuickSettingsTileService.requestRefresh(this)
         serviceScope.cancel()
         super.onDestroy()

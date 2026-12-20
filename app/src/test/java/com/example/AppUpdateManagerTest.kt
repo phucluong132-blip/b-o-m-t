@@ -303,4 +303,53 @@ class AppUpdateManagerTest {
         val emptyRelease = httpsRelease.copy(tagName = "", apkDownloadUrl = "")
         assertNull(AppUpdateManager.resolveBrowserDownloadUrl(emptyRelease))
     }
+
+    @Test
+    fun canEnqueueDirectApkDownload_validatesHttpsApkUrlsOnly() {
+        val base = com.example.update.AppReleaseInfo(
+            tagName = "v1.0.15",
+            versionName = "1.0.15",
+            releaseName = "v1.0.15",
+            releaseNotes = "",
+            apkName = "VeloVPN-v1.0.15.apk",
+            apkDownloadUrl = "https://github.com/phucluong132-blip/b-o-m-t/releases/download/v1.0.15/app-release.apk",
+            apkSizeBytes = 2048L
+        )
+        assertTrue(AppUpdateManager.canEnqueueDirectApkDownload(base))
+        assertTrue(
+            AppUpdateManager.canEnqueueDirectApkDownload(
+                base.copy(apkDownloadUrl = "https://objects.githubusercontent.com/file.apk?token=abc")
+            )
+        )
+        assertFalse(
+            AppUpdateManager.canEnqueueDirectApkDownload(
+                base.copy(apkDownloadUrl = "http://github.com/a/b/releases/download/v1/app.apk")
+            )
+        )
+        assertFalse(
+            AppUpdateManager.canEnqueueDirectApkDownload(
+                base.copy(apkDownloadUrl = "https://github.com/phucluong132-blip/b-o-m-t/releases/tag/v1.0.15")
+            )
+        )
+        assertFalse(AppUpdateManager.canEnqueueDirectApkDownload(base.copy(apkDownloadUrl = "")))
+    }
+
+    @Test
+    fun computeDownloadPercent_handlesEdgeCasesSafely() {
+        assertEquals(0, AppUpdateManager.computeDownloadPercent(0L, 100L))
+        assertEquals(0, AppUpdateManager.computeDownloadPercent(50L, 0L))
+        assertEquals(0, AppUpdateManager.computeDownloadPercent(50L, -1L))
+        assertEquals(50, AppUpdateManager.computeDownloadPercent(500L, 1000L))
+        assertEquals(100, AppUpdateManager.computeDownloadPercent(1200L, 1000L))
+    }
+
+    @Test
+    fun shouldNotifyForRelease_deduplicatesMatchingTagsAndVersions() {
+        assertTrue(com.example.update.UpdateCheckWorker.shouldNotifyForRelease("v1.0.15", "1.0.15", ""))
+        assertFalse(com.example.update.UpdateCheckWorker.shouldNotifyForRelease("v1.0.15", "1.0.15", "v1.0.15"))
+        assertFalse(com.example.update.UpdateCheckWorker.shouldNotifyForRelease("v1.0.15", "1.0.15", "1.0.15"))
+        assertFalse(com.example.update.UpdateCheckWorker.shouldNotifyForRelease("V1.0.15", "1.0.15", "v1.0.15"))
+        assertTrue(com.example.update.UpdateCheckWorker.shouldNotifyForRelease("v1.0.16", "1.0.16", "v1.0.15"))
+        assertFalse(com.example.update.UpdateCheckWorker.shouldNotifyForRelease("", "", "v1.0.15"))
+    }
 }

@@ -1,7 +1,10 @@
 package com.example.update
 
+import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.os.Environment
 import androidx.core.net.toUri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -30,7 +33,45 @@ sealed interface AppUpdateStatus {
     data object Checking : AppUpdateStatus
     data class UpToDate(val currentVersion: String) : AppUpdateStatus
     data class UpdateAvailable(val release: AppReleaseInfo) : AppUpdateStatus
+    data class Downloading(
+        val release: AppReleaseInfo,
+        val downloadId: Long,
+        val percent: Int,
+        val bytesDownloaded: Long,
+        val totalBytes: Long,
+        val isPaused: Boolean = false
+    ) : AppUpdateStatus
+    data class DownloadCompleted(
+        val release: AppReleaseInfo,
+        val downloadId: Long,
+        val fileName: String
+    ) : AppUpdateStatus
     data class Error(val message: String) : AppUpdateStatus
+}
+
+sealed interface UpdateDownloadStartResult {
+    data class Enqueued(val downloadId: Long, val fileName: String) : UpdateDownloadStartResult
+    data object OpenedInBrowser : UpdateDownloadStartResult
+    data class Failed(val reason: String) : UpdateDownloadStartResult
+}
+
+data class UpdateDownloadProgress(
+    val downloadId: Long,
+    val tagName: String,
+    val status: Status,
+    val bytesDownloaded: Long,
+    val totalBytes: Long,
+    val percent: Int,
+    val reasonCode: Int = 0
+) {
+    enum class Status {
+        QUEUED,
+        RUNNING,
+        PAUSED,
+        SUCCESSFUL,
+        FAILED,
+        UNKNOWN
+    }
 }
 
 sealed interface RollbackStatus {
@@ -476,6 +517,127 @@ class AppUpdateManager(private val context: Context) {
         }
     }
 
+    /**
+     * Enqueues the APK download in the system DownloadManager (runs outside the app process,
+     * survives backgrounding, screen off, and process eviction).
+     * Falls back to Intent.ACTION_VIEW when no direct HTTPS .apk asset URL is present.
+     * Does NOT use REQUEST_INSTALL_PACKAGES or in-app APK installation.
+     */
+    fun startUpdateDownload(release: AppReleaseInfo): UpdateDownloadStartResult {
+        if (!canEnqueueDirectApkDownload(release)) {
+            return openReleaseInBrowser(release).fold(
+                onSuccess = { UpdateDownloadStartResult.OpenedInBrowser },
+                onFailure = { UpdateDownloadStartResult.Failed(it.localizedMessage ?: it.message ?: "No browser app found") }
+            )
+        }
+
+        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+            ?: return openReleaseInBrowser(release).fold(
+                onSuccess = { UpdateDownloadStartResult.OpenedInBrowser },
+                onFailure = { UpdateDownloadStartResult.Failed("DownloadManager unavailable") }
+            )
+
+        val directUrl = release.apkDownloadUrl.trim()
+        val fileName = buildVersionedApkName(release)
+        val versionLabel = release.tagName.trim().ifBlank { "v${release.versionName}" }
+
+        return try {
+            val request = DownloadManager.Request(directUrl.toUri()).apply {
+                setTitle("Velo VPN $versionLabel")
+                setDescription(fileName)
+                setMimeType("application/vnd.android.package-archive")
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setAllowedNetworkTypes(
+                    DownloadManager.Request.NETWORK_WIFI or DownloadManager.Request.NETWORK_MOBILE
+                )
+                setAllowedOverMetered(true)
+                setAllowedOverRoaming(true)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                } else {
+                    try {
+                        setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                    } catch (_: SecurityException) {
+                        setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, fileName)
+                    }
+                }
+            }
+            val downloadId = dm.enqueue(request)
+            UpdateDownloadStartResult.Enqueued(downloadId = downloadId, fileName = fileName)
+        } catch (t: Throwable) {
+            // Graceful fallback to browser if DownloadManager rejects the request on this device
+            openReleaseInBrowser(release).fold(
+                onSuccess = { UpdateDownloadStartResult.OpenedInBrowser },
+                onFailure = {
+                    UpdateDownloadStartResult.Failed(
+                        t.localizedMessage ?: t.message ?: "Unable to start download"
+                    )
+                }
+            )
+        }
+    }
+
+    fun queryDownloadProgress(downloadId: Long, tagName: String = ""): UpdateDownloadProgress? {
+        if (downloadId <= 0L) return null
+        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager ?: return null
+        return runCatching {
+            val query = DownloadManager.Query().setFilterById(downloadId)
+            dm.query(query)?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use null
+                val statusIdx = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
+                val downloadedIdx = cursor.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+                val totalIdx = cursor.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                val reasonIdx = cursor.getColumnIndex(DownloadManager.COLUMN_REASON)
+
+                val rawStatus = if (statusIdx >= 0) cursor.getInt(statusIdx) else -1
+                val bytesDownloaded = if (downloadedIdx >= 0) cursor.getLong(downloadedIdx).coerceAtLeast(0L) else 0L
+                val totalBytes = if (totalIdx >= 0) cursor.getLong(totalIdx) else -1L
+                val reasonCode = if (reasonIdx >= 0) cursor.getInt(reasonIdx) else 0
+
+                val status = when (rawStatus) {
+                    DownloadManager.STATUS_PENDING -> UpdateDownloadProgress.Status.QUEUED
+                    DownloadManager.STATUS_RUNNING -> UpdateDownloadProgress.Status.RUNNING
+                    DownloadManager.STATUS_PAUSED -> UpdateDownloadProgress.Status.PAUSED
+                    DownloadManager.STATUS_SUCCESSFUL -> UpdateDownloadProgress.Status.SUCCESSFUL
+                    DownloadManager.STATUS_FAILED -> UpdateDownloadProgress.Status.FAILED
+                    else -> UpdateDownloadProgress.Status.UNKNOWN
+                }
+                val percent = if (status == UpdateDownloadProgress.Status.SUCCESSFUL) {
+                    100
+                } else {
+                    computeDownloadPercent(bytesDownloaded, totalBytes)
+                }
+                UpdateDownloadProgress(
+                    downloadId = downloadId,
+                    tagName = tagName,
+                    status = status,
+                    bytesDownloaded = bytesDownloaded,
+                    totalBytes = totalBytes.coerceAtLeast(0L),
+                    percent = percent,
+                    reasonCode = reasonCode
+                )
+            }
+        }.getOrNull()
+    }
+
+    fun cancelDownload(downloadId: Long): Boolean {
+        if (downloadId <= 0L) return false
+        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager ?: return false
+        return runCatching { dm.remove(downloadId) > 0 }.getOrDefault(false)
+    }
+
+    fun openSystemDownloads(): Result<Unit> {
+        return try {
+            val intent = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
     data class ParsedReleaseList(
         val bestRelease: AppReleaseInfo?,
         val hadNonDraftRelease: Boolean,
@@ -535,6 +697,18 @@ class AppUpdateManager(private val context: Context) {
             } else {
                 null
             }
+        }
+
+        fun canEnqueueDirectApkDownload(release: AppReleaseInfo): Boolean {
+            val direct = release.apkDownloadUrl.trim()
+            if (!direct.startsWith("https://", ignoreCase = true)) return false
+            val withoutQuery = direct.substringBefore('?').substringBefore('#')
+            return withoutQuery.endsWith(".apk", ignoreCase = true)
+        }
+
+        fun computeDownloadPercent(bytesDownloaded: Long, totalBytes: Long): Int {
+            if (totalBytes <= 0L || bytesDownloaded <= 0L) return 0
+            return ((bytesDownloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
         }
 
         fun buildVersionedApkName(release: AppReleaseInfo): String {

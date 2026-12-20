@@ -154,6 +154,7 @@ class AegisApplication : Application() {
 
         registerNetworkRecoveryCallback()
         startSpeedSampler()
+        com.example.update.UpdateCheckWorker.schedule(this)
 
         appScope.launch {
             runCatching { repository.ensureSeeded() }

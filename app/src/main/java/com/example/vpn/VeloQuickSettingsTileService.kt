@@ -20,7 +20,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class VeloQuickSettingsTileService : TileService() {
@@ -62,7 +61,7 @@ class VeloQuickSettingsTileService : TileService() {
 
         if (isActive) {
             app.disconnectAllByUserAsync {
-                updateTileFromState(app)
+                scope.launch { updateTileFromState(app) }
             }
             return
         }
@@ -80,7 +79,7 @@ class VeloQuickSettingsTileService : TileService() {
 
             runCatching { app.repository.setVpnDesiredActive(true) }
             app.restoreDesiredVpnAsync {
-                updateTileFromState(app)
+                scope.launch { updateTileFromState(app) }
             }
         }
     }

@@ -17,6 +17,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -27,6 +30,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -58,7 +62,10 @@ import java.util.Locale
 fun AppUpdateSectionCard(
     updateStatus: AppUpdateStatus,
     onCheckForUpdates: () -> Unit,
+    onStartUpdateDownload: (AppReleaseInfo) -> Unit,
     onOpenUpdateInBrowser: (AppReleaseInfo) -> Unit,
+    onCancelUpdateDownload: (Long) -> Unit,
+    onOpenDownloads: () -> Unit,
     onOpenRollbackPicker: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -315,7 +322,7 @@ fun AppUpdateSectionCard(
                             }
                         }
                         Button(
-                            onClick = { onOpenUpdateInBrowser(release) },
+                            onClick = { onStartUpdateDownload(release) },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary
@@ -326,12 +333,184 @@ fun AppUpdateSectionCard(
                                 .testTag("update_now_button")
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                contentDescription = strings.appUpdateNowButton,
+                                imageVector = Icons.Filled.Download,
+                                contentDescription = strings.appUpdateDownloadNowButton,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(strings.appUpdateNowButton)
+                            Text(strings.appUpdateDownloadNowButton)
+                        }
+                        TextButton(
+                            onClick = { onOpenUpdateInBrowser(release) },
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .heightIn(min = 48.dp)
+                                .testTag("update_open_browser_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = strings.appUpdateOpenBrowserFallback,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = strings.appUpdateOpenBrowserFallback,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+                }
+                is AppUpdateStatus.Downloading -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(veloColors.emeraldDim)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val headline = when {
+                            updateStatus.isPaused -> strings.appUpdateDownloadPaused
+                            updateStatus.percent > 0 -> String.format(
+                                Locale.getDefault(),
+                                strings.appUpdateDownloadingFormat,
+                                updateStatus.percent
+                            )
+                            else -> strings.appUpdateDownloadQueued
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = headline,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (updateStatus.totalBytes > 0L) {
+                                Text(
+                                    text = String.format(
+                                        Locale.US,
+                                        "%.1f / %.1f MB",
+                                        updateStatus.bytesDownloaded / (1024.0 * 1024.0),
+                                        updateStatus.totalBytes / (1024.0 * 1024.0)
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (updateStatus.percent > 0 && updateStatus.totalBytes > 0L) {
+                            LinearProgressIndicator(
+                                progress = { (updateStatus.percent / 100f).coerceIn(0f, 1f) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(4.dp)),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.surfaceVariant
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(4.dp)),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.surfaceVariant
+                            )
+                        }
+                        Text(
+                            text = strings.appUpdateDownloadBackgroundHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(
+                                onClick = onOpenDownloads,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("update_view_downloads_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.FolderOpen,
+                                    contentDescription = strings.appUpdateOpenDownloadsButton,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(strings.appUpdateOpenDownloadsButton)
+                            }
+                            TextButton(
+                                onClick = { onCancelUpdateDownload(updateStatus.downloadId) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("update_cancel_download_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = strings.appUpdateCancelDownloadButton,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(strings.appUpdateCancelDownloadButton)
+                            }
+                        }
+                    }
+                }
+                is AppUpdateStatus.DownloadCompleted -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(veloColors.emeraldDim)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CheckCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = String.format(
+                                    Locale.getDefault(),
+                                    strings.appUpdateDownloadSavedFormat,
+                                    updateStatus.fileName
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Button(
+                            onClick = onOpenDownloads,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("update_open_downloads_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.FolderOpen,
+                                contentDescription = strings.appUpdateOpenDownloadsButton,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(strings.appUpdateOpenDownloadsButton)
                         }
                     }
                 }

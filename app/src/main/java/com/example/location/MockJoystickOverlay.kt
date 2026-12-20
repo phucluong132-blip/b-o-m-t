@@ -127,7 +127,7 @@ internal class MockJoystickOverlay(
         onVectorChanged(0f, 0f)
         val view = rootContainer
         val wm = windowManager
-        if (view != null && wm != null) {
+        if (view != null && wm != null && view.isAttachedToWindow) {
             runCatching { wm.removeView(view) }
         }
         rootContainer = null
@@ -343,7 +343,9 @@ internal class MockJoystickOverlay(
                         // Gravity is BOTTOM | START so y increases upward
                         lp.x = (startX + dx.roundToInt()).coerceIn(0, maxW)
                         lp.y = (startY - dy.roundToInt()).coerceIn(0, maxH)
-                        runCatching { wm.updateViewLayout(root, lp) }
+                        if (root.isAttachedToWindow) {
+                            runCatching { wm.updateViewLayout(root, lp) }
+                        }
                     }
                     true
                 }

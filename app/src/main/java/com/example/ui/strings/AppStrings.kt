@@ -165,6 +165,15 @@ interface AppStrings {
     val appUpdateInstallNowButton: String
     val appUpdateNoReleaseYet: String
     val appUpdateUnknownSourcesHint: String
+    val appUpdateDownloadNowButton: String
+    val appUpdateOpenBrowserFallback: String
+    val appUpdateDownloadQueued: String
+    val appUpdateDownloadPaused: String
+    val appUpdateDownloadBackgroundHint: String
+    val appUpdateDownloadSavedFormat: String
+    val appUpdateOpenDownloadsButton: String
+    val appUpdateCancelDownloadButton: String
+    val appUpdateDownloadFailed: String
     val originalIpDnsOnlyLabel: String
     val quickSwitchToWireGuardButton: String
     val batteryOptTitle: String

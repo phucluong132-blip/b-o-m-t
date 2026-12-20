@@ -102,9 +102,10 @@ fun AsyncAppIcon(
     }
 
     val shape = RoundedCornerShape(cornerRadius)
-    if (bitmap != null) {
+    val iconBitmap = bitmap
+    if (iconBitmap != null) {
         Image(
-            bitmap = bitmap!!,
+            bitmap = iconBitmap,
             contentDescription = contentDescription,
             modifier = modifier
                 .size(size)

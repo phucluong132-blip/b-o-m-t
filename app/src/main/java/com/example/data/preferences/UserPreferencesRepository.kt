@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -120,7 +121,11 @@ data class UserSecurityPreferences(
     val mockLocationLat: String = "21.028511",
     val mockLocationLng: String = "105.854444",
     val mockLocationFavorites: List<com.example.location.MockLocationPreset> = emptyList(),
-    val updateRepo: String = AppUpdateManager.DEFAULT_UPDATE_REPO
+    val updateRepo: String = AppUpdateManager.DEFAULT_UPDATE_REPO,
+    val lastNotifiedUpdateVersion: String = "",
+    val activeUpdateDownloadId: Long = -1L,
+    val activeUpdateDownloadTag: String = "",
+    val activeUpdateDownloadFileName: String = ""
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -166,6 +171,10 @@ class UserPreferencesRepository(private val context: Context) {
         val MOCK_LOCATION_LAT = stringPreferencesKey("mock_location_lat")
         val MOCK_LOCATION_LNG = stringPreferencesKey("mock_location_lng")
         val MOCK_LOCATION_FAVORITES_JSON = stringPreferencesKey("mock_location_favorites_json")
+        val LAST_NOTIFIED_UPDATE_VERSION = stringPreferencesKey("last_notified_update_version")
+        val ACTIVE_UPDATE_DOWNLOAD_ID = longPreferencesKey("active_update_download_id")
+        val ACTIVE_UPDATE_DOWNLOAD_TAG = stringPreferencesKey("active_update_download_tag")
+        val ACTIVE_UPDATE_DOWNLOAD_FILE_NAME = stringPreferencesKey("active_update_download_file_name")
     }
 
     val preferencesFlow: Flow<UserSecurityPreferences> = context.aegisDataStore.data.map { prefs ->
@@ -227,8 +236,32 @@ class UserPreferencesRepository(private val context: Context) {
             mockLocationLat = prefs[Keys.MOCK_LOCATION_LAT].orEmpty().ifBlank { "21.028511" },
             mockLocationLng = prefs[Keys.MOCK_LOCATION_LNG].orEmpty().ifBlank { "105.854444" },
             mockLocationFavorites = decodeMockFavorites(prefs[Keys.MOCK_LOCATION_FAVORITES_JSON]),
-            updateRepo = AppUpdateManager.DEFAULT_UPDATE_REPO
+            updateRepo = AppUpdateManager.DEFAULT_UPDATE_REPO,
+            lastNotifiedUpdateVersion = prefs[Keys.LAST_NOTIFIED_UPDATE_VERSION].orEmpty(),
+            activeUpdateDownloadId = prefs[Keys.ACTIVE_UPDATE_DOWNLOAD_ID] ?: -1L,
+            activeUpdateDownloadTag = prefs[Keys.ACTIVE_UPDATE_DOWNLOAD_TAG].orEmpty(),
+            activeUpdateDownloadFileName = prefs[Keys.ACTIVE_UPDATE_DOWNLOAD_FILE_NAME].orEmpty()
         )
+    }
+
+    suspend fun setLastNotifiedUpdateVersion(tagOrVersion: String) {
+        context.aegisDataStore.edit { it[Keys.LAST_NOTIFIED_UPDATE_VERSION] = tagOrVersion.trim() }
+    }
+
+    suspend fun setActiveUpdateDownload(downloadId: Long, tagName: String, fileName: String) {
+        context.aegisDataStore.edit {
+            it[Keys.ACTIVE_UPDATE_DOWNLOAD_ID] = downloadId
+            it[Keys.ACTIVE_UPDATE_DOWNLOAD_TAG] = tagName.trim()
+            it[Keys.ACTIVE_UPDATE_DOWNLOAD_FILE_NAME] = fileName.trim()
+        }
+    }
+
+    suspend fun clearActiveUpdateDownload() {
+        context.aegisDataStore.edit {
+            it.remove(Keys.ACTIVE_UPDATE_DOWNLOAD_ID)
+            it.remove(Keys.ACTIVE_UPDATE_DOWNLOAD_TAG)
+            it.remove(Keys.ACTIVE_UPDATE_DOWNLOAD_FILE_NAME)
+        }
     }
 
     suspend fun setLanguage(language: AppLanguage) {

@@ -97,8 +97,6 @@ class AegisVpnService : VpnService() {
     private var physicalNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private val networkTransitionTracker = NetworkTransitionTracker(debounceMs = 600L)
 
-    private var tunReadBuffer: ByteArray? = null
-    private var writePacketBuffer: ByteArray? = null
     private val scratchPoolLock = Any()
     private val dnsScratchPool = ArrayDeque<ByteArray>(MAX_SCRATCH_POOL_SIZE)
 
@@ -281,7 +279,7 @@ class AegisVpnService : VpnService() {
     private fun startForegroundWithNotification(): Boolean {
         return try {
             createChannels()
-            val app = application as AegisApplication
+            val app = application as? AegisApplication ?: return false
             val notification = buildServiceNotification(app)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -379,7 +377,10 @@ class AegisVpnService : VpnService() {
             null
         }
 
-        val app = application as AegisApplication
+        val app = application as? AegisApplication ?: run {
+            stopVpnTunnel()
+            return
+        }
         tunnelJob = serviceScope.launch {
             try {
                 val repo = app.repository
@@ -553,9 +554,8 @@ class AegisVpnService : VpnService() {
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                isRunning = false
                 app.vpnStateHolder.setError(t.message ?: "VPN tunnel error")
-                stopSelf()
+                stopVpnTunnel()
             }
         }
     }
@@ -583,7 +583,7 @@ class AegisVpnService : VpnService() {
     }
 
     private fun observeRulesReactively() {
-        val app = application as AegisApplication
+        val app = application as? AegisApplication ?: return
         rulesObserverJob?.cancel()
         rulesObserverJob = serviceScope.launch {
             runCatching {
@@ -603,7 +603,7 @@ class AegisVpnService : VpnService() {
     }
 
     private suspend fun reloadRulesSnapshot() {
-        val app = application as AegisApplication
+        val app = application as? AegisApplication ?: return
         app.repository.ensureSeeded()
         val rules = app.repository.getEnabledRules()
         val prefs = app.repository.preferencesFlow.first()
@@ -653,8 +653,6 @@ class AegisVpnService : VpnService() {
     }
 
     private fun clearPacketBuffers() {
-        tunReadBuffer = null
-        writePacketBuffer = null
         synchronized(scratchPoolLock) {
             dnsScratchPool.clear()
         }
@@ -665,9 +663,10 @@ class AegisVpnService : VpnService() {
         fallbackDnsIp: String,
         dropAllTunTraffic: Boolean
     ) {
-        val buffer = tunReadBuffer ?: ByteArray(32767).also { tunReadBuffer = it }
-        val outPacketBuffer = writePacketBuffer ?: ByteArray(DNS_SCRATCH_BUFFER_SIZE).also { writePacketBuffer = it }
-        val app = application as AegisApplication
+        // Allocate per-loop buffers so make-before-break handoff never races old/new read-write loops
+        val buffer = ByteArray(32767)
+        val outPacketBuffer = ByteArray(DNS_SCRATCH_BUFFER_SIZE)
+        val app = application as? AegisApplication ?: return
         val writeLock = Any()
         val dnsSemaphore = Semaphore(permits = 16)
         val workersJob = SupervisorJob()
@@ -850,6 +849,7 @@ class AegisVpnService : VpnService() {
         queryPayload: ByteArray,
         outBuffer: ByteArray
     ): Int {
+        if (dnsServerIp.isBlank()) return -1
         return try {
             DatagramSocket().use { socket ->
                 protect(socket)
@@ -874,12 +874,14 @@ class AegisVpnService : VpnService() {
     }
 
     override fun onRevoke() {
-        val app = application as AegisApplication
-        serviceScope.launch {
-            runCatching { app.repository.setVpnDesiredActive(false) }
-            val prefs = runCatching { app.repository.preferencesFlow.first() }.getOrNull()
-            if (prefs?.killSwitchAlertEnabled == true) {
-                showKillSwitchAlert(prefs.language)
+        val app = application as? AegisApplication
+        if (app != null) {
+            serviceScope.launch {
+                runCatching { app.repository.setVpnDesiredActive(false) }
+                val prefs = runCatching { app.repository.preferencesFlow.first() }.getOrNull()
+                if (prefs?.killSwitchAlertEnabled == true) {
+                    showKillSwitchAlert(prefs.language)
+                }
             }
         }
         stopVpnTunnel()
@@ -889,7 +891,7 @@ class AegisVpnService : VpnService() {
     private fun showKillSwitchAlert(language: AppLanguage) {
         runCatching {
             createChannels()
-            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             val title = if (language == AppLanguage.VI) {
                 "Cảnh báo mất kết nối VPN"
             } else {
@@ -937,7 +939,7 @@ class AegisVpnService : VpnService() {
 
     private fun createChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             val vpnChannel = NotificationChannel(
                 CHANNEL_ID,
                 "Velo VPN Status",

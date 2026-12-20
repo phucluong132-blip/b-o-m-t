@@ -170,33 +170,39 @@ class NetworkAuditEngine(private val context: Context) {
         }
 
         val probeClient = buildFreshProbeClient(vpnNetwork)
+        try {
+            val ipEndpoints = listOf(
+                "https://api.ipify.org",
+                "https://icanhazip.com",
+                "https://ifconfig.me/ip"
+            )
 
-        val ipEndpoints = listOf(
-            "https://api.ipify.org",
-            "https://icanhazip.com",
-            "https://ifconfig.me/ip"
-        )
+            var resolvedIp = ""
+            for (url in ipEndpoints) {
+                val candidate = queryPlainIp(probeClient, url)
+                if (candidate.isNotBlank()) {
+                    resolvedIp = candidate
+                    break
+                }
+            }
 
-        var resolvedIp = ""
-        for (url in ipEndpoints) {
-            val candidate = queryPlainIp(probeClient, url)
-            if (candidate.isNotBlank()) {
-                resolvedIp = candidate
-                break
+            if (resolvedIp.isBlank()) {
+                return@withContext PublicIpInfo(ip = "Unavailable")
+            }
+
+            val geo = fetchGeoLocationForIp(probeClient, resolvedIp)
+            PublicIpInfo(
+                ip = resolvedIp,
+                country = geo.country,
+                countryCode = geo.countryCode,
+                isp = geo.isp
+            )
+        } finally {
+            runCatching {
+                probeClient.connectionPool.evictAll()
+                probeClient.dispatcher.executorService.shutdown()
             }
         }
-
-        if (resolvedIp.isBlank()) {
-            return@withContext PublicIpInfo(ip = "Unavailable")
-        }
-
-        val geo = fetchGeoLocationForIp(probeClient, resolvedIp)
-        PublicIpInfo(
-            ip = resolvedIp,
-            country = geo.country,
-            countryCode = geo.countryCode,
-            isp = geo.isp
-        )
     }
 
     private fun queryPlainIp(client: OkHttpClient, url: String): String {
