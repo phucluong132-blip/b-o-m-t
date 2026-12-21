@@ -38,22 +38,33 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.VpnLock
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
@@ -108,95 +119,6 @@ import com.example.vpn.VpnRuntimeState
 import kotlinx.coroutines.launch
 
 @Composable
-fun ServersAndAppsHub(
-    serversContent: @Composable () -> Unit,
-    appsContent: @Composable () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val strings = LocalAppStrings.current
-    val veloColors = VeloTheme.colors
-    var selectedSegment by remember { mutableIntStateOf(0) }
-
-    BackHandler(enabled = selectedSegment == 1) {
-        selectedSegment = 0
-    }
-
-    Column(modifier = modifier.fillMaxSize()) {
-        val segmentChipColors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = veloColors.emeraldDim,
-            selectedLabelColor = veloColors.emerald,
-            selectedLeadingIconColor = veloColors.emerald
-        )
-        Surface(
-            color = Color.Transparent,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 680.dp)
-                    .padding(horizontal = 18.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                FilterChip(
-                    selected = selectedSegment == 0,
-                    onClick = { selectedSegment = 0 },
-                    colors = segmentChipColors,
-                    label = {
-                        Text(
-                            text = strings.serversTabServersSegment,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Filled.Dns,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("segment_servers")
-                )
-                FilterChip(
-                    selected = selectedSegment == 1,
-                    onClick = { selectedSegment = 1 },
-                    colors = segmentChipColors,
-                    label = {
-                        Text(
-                            text = strings.serversTabAppsSegment,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Filled.Shield,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("segment_split_apps")
-                )
-            }
-        }
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (selectedSegment == 0) {
-                serversContent()
-            } else {
-                appsContent()
-            }
-        }
-    }
-}
-
-@Composable
 fun ServersScreen(
     servers: List<VpnServerProfile>,
     vpnState: VpnRuntimeState,
@@ -234,6 +156,11 @@ fun ServersScreen(
     ) -> Unit,
     onShowMessage: (String) -> Unit,
     onDeleteServer: (Long) -> Unit,
+    favoriteServerIds: Set<String> = emptySet(),
+    onToggleFavoriteServer: (Long) -> Unit = {},
+    onUpdateCustomServer: (id: Long, name: String, host: String, port: Int) -> Unit = { _, _, _, _ -> },
+    onPingSingleServer: (VpnServerProfile) -> Unit = {},
+    onSelectFastestServer: () -> Unit = {},
     hasFloatingBottomBar: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -247,9 +174,23 @@ fun ServersScreen(
     var showLiveQrScanner by remember { mutableStateOf(false) }
     var pendingOvpnCredentialsPrompt by remember { mutableStateOf<Pair<String, String>?>(null) }
     var advancedExpanded by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var activeFilterChip by rememberSaveable { mutableStateOf(ServerFilterChip.ALL) }
+    var sortByPing by rememberSaveable { mutableStateOf(false) }
+    var editingServer by remember { mutableStateOf<VpnServerProfile?>(null) }
 
-    val localDnsServers = remember(servers) { servers.filter { it.isLocalDnsOnly } }
+    val selectedServer = remember(servers) { servers.firstOrNull { it.isSelected } }
     val remoteVpnServers = remember(servers) { servers.filter { !it.isLocalDnsOnly } }
+    val filteredServers = remember(servers, searchQuery, activeFilterChip, favoriteServerIds, sortByPing) {
+        ServersFilterHelper.filterAndSort(
+            servers = servers,
+            query = searchQuery,
+            chip = activeFilterChip,
+            favoriteIds = favoriteServerIds,
+            sortByPing = sortByPing
+        )
+    }
+    val hasLocalDnsInList = remember(servers) { servers.any { it.isLocalDnsOnly } }
 
     fun handleImportOutcome(outcome: VpnImportOutcome, onImportedCloseDialog: () -> Unit = {}) {
         when (outcome) {
@@ -376,52 +317,247 @@ fun ServersScreen(
                         }
                     }
 
-                    // Header + quick Ping button (prioritizes server list & latency)
+                    // 1. Compact Active DNS / Local Shield Hero Card (or selected server)
                     item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Spacer(modifier = Modifier.width(1.dp))
-                            OutlinedButton(
-                                onClick = onPingAll,
-                                enabled = !isPinging,
-                                border = BorderStroke(1.dp, veloColors.glassBorder),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                                    contentColor = MaterialTheme.colorScheme.onSurface
-                                ),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("ping_servers_button")
-                            ) {
-                                if (isPinging) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = veloColors.emerald
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Filled.Speed,
-                                        contentDescription = strings.pingAllAction,
-                                        tint = veloColors.emerald,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = strings.pingAllAction,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
+                        ActiveDnsHeroCard(
+                            provider = selectedDnsProvider,
+                            latencyMs = dnsLatencies[selectedDnsProvider],
+                            isPinging = isPingingDns,
+                            onRetest = onPingAllDns
+                        )
+                    }
+
+                    selectedServer?.takeIf { !it.isLocalDnsOnly }?.let { current ->
+                        item {
+                            SelectedServerTopBanner(
+                                profile = current,
+                                isFavorite = current.id.toString() in favoriteServerIds,
+                                onToggleFavorite = { onToggleFavoriteServer(current.id) },
+                                onTestConnection = { onPingSingleServer(current) }
+                            )
                         }
                     }
 
-                    // Collapsible Add / Import / QR / IKEv2 / Auto-IP Rotation
+                    // 2. Search input + protocol/favorites filter chips + ping controls
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                placeholder = { Text(strings.serversSearchPlaceholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Search,
+                                        contentDescription = strings.serversSearchPlaceholder,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                trailingIcon = if (searchQuery.isNotEmpty()) {
+                                    {
+                                        IconButton(onClick = { searchQuery = "" }) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Close,
+                                                contentDescription = strings.cancelAction,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                } else null,
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("servers_search_input")
+                            )
+
+                            val chipColors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = veloColors.emeraldDim,
+                                selectedLabelColor = veloColors.emerald,
+                                selectedLeadingIconColor = veloColors.emerald
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val chipItems = listOf(
+                                    ServerFilterChip.ALL to strings.serversFilterAll,
+                                    ServerFilterChip.FAVORITES to strings.serversFilterFavorites,
+                                    ServerFilterChip.WIREGUARD to strings.serversFilterWireGuard,
+                                    ServerFilterChip.OPENVPN to strings.serversFilterOpenVpn,
+                                    ServerFilterChip.IKEV2 to strings.serversFilterIkev2
+                                )
+                                chipItems.forEach { (chip, label) ->
+                                    FilterChip(
+                                        selected = activeFilterChip == chip,
+                                        onClick = { activeFilterChip = chip },
+                                        colors = chipColors,
+                                        leadingIcon = if (chip == ServerFilterChip.FAVORITES) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Star,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            }
+                                        } else null,
+                                        label = {
+                                            Text(
+                                                text = label,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("servers_filter_${chip.name}")
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    onClick = onPingAll,
+                                    enabled = !isPinging,
+                                    border = BorderStroke(1.dp, veloColors.glassBorder),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                        contentColor = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("ping_servers_button")
+                                ) {
+                                    if (isPinging) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = veloColors.emerald
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Filled.Speed,
+                                            contentDescription = strings.pingAllAction,
+                                            tint = veloColors.emerald,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = strings.pingAllAction,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                Button(
+                                    onClick = onSelectFastestServer,
+                                    enabled = !isPinging && servers.isNotEmpty(),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = veloColors.emeraldDim,
+                                        contentColor = veloColors.emerald
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("select_fastest_server_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Bolt,
+                                        contentDescription = strings.serversFastestButton,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = strings.serversFastestButton,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            FilterChip(
+                                selected = sortByPing,
+                                onClick = { sortByPing = !sortByPing },
+                                colors = chipColors,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Speed,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = strings.serversSortPingLabel,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("servers_sort_ping_chip")
+                            )
+                        }
+                    }
+
+                    // 3. Filtered & sorted server list right at top
+                    if (filteredServers.isEmpty()) {
+                        item {
+                            VeloGlassCard {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(18.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.VpnLock,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                    Text(
+                                        text = if (servers.isEmpty() || (remoteVpnServers.isEmpty() && activeFilterChip != ServerFilterChip.ALL)) {
+                                            strings.emptyWireGuardHint
+                                        } else {
+                                            strings.serversEmptyFilterHint
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        items(filteredServers, key = { it.id }) { server ->
+                            ServerProfileCard(
+                                profile = server,
+                                isFavorite = server.id.toString() in favoriteServerIds,
+                                onSelect = { onSelectServer(server) },
+                                onToggleFavorite = { onToggleFavoriteServer(server.id) },
+                                onTestConnection = { onPingSingleServer(server) },
+                                onEdit = { editingServer = server },
+                                onDelete = { onDeleteServer(server.id) }
+                            )
+                        }
+                    }
+
+                    // 4. Default-collapsed Advanced / Add / Import / QR / IKEv2 / DNS Picker / Auto-Rotate
                     item {
                         VeloCollapsibleSectionHeader(
                             icon = Icons.Filled.Add,
@@ -476,6 +612,61 @@ fun ServersScreen(
                                             .testTag("add_ikev2_button")
                                     )
                                 }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                                            as? android.content.ClipboardManager
+                                        val clipText = cm?.primaryClip?.takeIf { it.itemCount > 0 }
+                                            ?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+                                        if (clipText.isBlank()) {
+                                            onShowMessage(strings.serversPasteClipboardEmpty)
+                                        } else {
+                                            val autoFileName = if (clipText.contains("remote ", ignoreCase = true) ||
+                                                clipText.contains("<ca>", ignoreCase = true)
+                                            ) {
+                                                "clipboard.ovpn"
+                                            } else {
+                                                "clipboard.conf"
+                                            }
+                                            onImportVpnConfig(clipText, autoFileName, "", "") { outcome ->
+                                                handleImportOutcome(outcome)
+                                            }
+                                        }
+                                    },
+                                    border = BorderStroke(1.dp, veloColors.emerald.copy(alpha = 0.45f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = veloColors.emeraldDim.copy(alpha = 0.45f),
+                                        contentColor = veloColors.emerald
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("servers_paste_clipboard_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ContentPaste,
+                                        contentDescription = strings.serversPasteClipboardButton,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = strings.serversPasteClipboardButton,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                if (hasLocalDnsInList) {
+                                    DnsQuickPickerCard(
+                                        selectedProvider = selectedDnsProvider,
+                                        latencies = dnsLatencies,
+                                        isPinging = isPingingDns,
+                                        onSelectProvider = onSelectDnsProvider,
+                                        onPingAll = onPingAllDns
+                                    )
+                                }
+
                                 AutoIpRotationCard(
                                     autoRotateEnabled = autoRotateEnabled,
                                     intervalMinutes = rotateIntervalMinutes,
@@ -488,98 +679,6 @@ fun ServersScreen(
                                     onRotateNow = onRotateIpNow
                                 )
                             }
-                        }
-                    }
-
-                    // Section 1: Local DNS Shield (Keeps Original IP) + Quick DNS Picker & Ping
-                    if (localDnsServers.isNotEmpty()) {
-                        item {
-                            MinimalSectionHeader(
-                                icon = Icons.Filled.Shield,
-                                title = strings.localDnsSectionTitle,
-                                description = strings.localDnsSectionDesc
-                            )
-                        }
-
-                        items(localDnsServers, key = { it.id }) { server ->
-                            ServerProfileCard(
-                                profile = server,
-                                onSelect = { onSelectServer(server) },
-                                onDelete = { onDeleteServer(server.id) }
-                            )
-                        }
-
-                        item {
-                            DnsQuickPickerCard(
-                                selectedProvider = selectedDnsProvider,
-                                latencies = dnsLatencies,
-                                isPinging = isPingingDns,
-                                onSelectProvider = onSelectDnsProvider,
-                                onPingAll = onPingAllDns
-                            )
-                        }
-                    }
-
-                    // Section 2: Remote VPN Profiles (WireGuard / OpenVPN / IKEv2)
-                    item {
-                        MinimalSectionHeader(
-                            icon = Icons.Filled.VpnLock,
-                            title = strings.remoteVpnSectionTitle,
-                            description = strings.remoteVpnSectionDesc,
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
-                    }
-
-                    if (remoteVpnServers.isEmpty()) {
-                        item {
-                            VeloGlassCard {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(18.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.VpnLock,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(30.dp)
-                                    )
-                                    Text(
-                                        text = strings.emptyWireGuardHint,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    OutlinedButton(
-                                        onClick = { confPickerLauncher.launch(arrayOf("*/*")) },
-                                        border = BorderStroke(1.dp, veloColors.glassBorder),
-                                        colors = ButtonDefaults.outlinedButtonColors(
-                                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                                            contentColor = MaterialTheme.colorScheme.onSurface
-                                        ),
-                                        modifier = Modifier.heightIn(min = 48.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.FileOpen,
-                                            contentDescription = strings.importWireGuardButton,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(strings.importWireGuardButton)
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        items(remoteVpnServers, key = { it.id }) { server ->
-                            ServerProfileCard(
-                                profile = server,
-                                onSelect = { onSelectServer(server) },
-                                onDelete = { onDeleteServer(server.id) }
-                            )
                         }
                     }
                 }
@@ -723,6 +822,17 @@ fun ServersScreen(
             }
         )
     }
+
+    editingServer?.let { target ->
+        EditServerProfileDialog(
+            profile = target,
+            onDismiss = { editingServer = null },
+            onSave = { name, host, port ->
+                editingServer = null
+                onUpdateCustomServer(target.id, name, host, port)
+            }
+        )
+    }
 }
 
 @Composable
@@ -795,34 +905,23 @@ private fun DnsQuickPickerCard(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                DnsProvider.entries.forEachIndexed { index, provider ->
-                    if (index > 0) {
-                        HorizontalDivider(color = veloColors.subtleDivider)
-                    }
-                    val isSelected = provider == selectedProvider
-                    val pingMs = latencies[provider]
-                    val pingColor = when {
-                        pingMs == null -> MaterialTheme.colorScheme.onSurfaceVariant
-                        pingMs < 60 -> veloColors.emerald
-                        pingMs < 130 -> veloColors.amber
-                        else -> veloColors.crimson
-                    }
+            // Compact 2-column DNS grid
+            val dnsRows = remember { DnsProvider.entries.chunked(2) }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                dnsRows.forEach { pair ->
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                if (isSelected) veloColors.emeraldDim
-                                else Color.Transparent
-                            )
-                            .clickable { onSelectProvider(provider) }
-                            .padding(horizontal = 10.dp, vertical = 10.dp)
-                            .testTag("dns_quick_option_${provider.name}"),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        pair.forEach { provider ->
+                            val isSelected = provider == selectedProvider
+                            val pingMs = latencies[provider]
+                            val pingColor = when {
+                                pingMs == null -> MaterialTheme.colorScheme.onSurfaceVariant
+                                pingMs < 60 -> veloColors.emerald
+                                pingMs < 130 -> veloColors.amber
+                                else -> veloColors.crimson
+                            }
                             val providerLabel = if (provider == DnsProvider.DEFAULT) {
                                 strings.dnsDefaultLabel
                             } else {
@@ -833,41 +932,190 @@ private fun DnsQuickPickerCard(
                             } else {
                                 provider.ipAddress
                             }
-                            Text(
-                                text = providerLabel,
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) veloColors.emeraldDim else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelected) veloColors.emerald.copy(alpha = 0.6f) else veloColors.glassBorder
                                 ),
-                                color = if (isSelected) veloColors.emerald else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = providerDetail,
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 60.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onSelectProvider(provider) }
+                                    .testTag("dns_quick_option_${provider.name}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = providerLabel,
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                            ),
+                                            color = if (isSelected) veloColors.emerald else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CheckCircle,
+                                                contentDescription = strings.activeTag,
+                                                tint = veloColors.emerald,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = providerDetail,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (pingMs != null) {
+                                            Text(
+                                                text = "${pingMs}ms",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                    fontWeight = FontWeight.SemiBold
+                                                ),
+                                                color = pingColor,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        if (pingMs != null) {
-                            Text(
-                                text = "$pingMs ms",
-                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFontFamily),
-                                color = pingColor,
-                                modifier = Modifier.padding(end = 8.dp)
-                            )
-                        }
-                        if (isSelected) {
-                            Icon(
-                                imageVector = Icons.Filled.CheckCircle,
-                                contentDescription = strings.activeTag,
-                                tint = veloColors.emerald,
-                                modifier = Modifier.size(18.dp)
-                            )
+                        if (pair.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveDnsHeroCard(
+    provider: DnsProvider,
+    latencyMs: Int?,
+    isPinging: Boolean,
+    onRetest: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val veloColors = VeloTheme.colors
+    val pingColor = when {
+        latencyMs == null || latencyMs <= 0 -> MaterialTheme.colorScheme.onSurfaceVariant
+        latencyMs < 60 -> veloColors.emerald
+        latencyMs < 130 -> veloColors.amber
+        else -> veloColors.crimson
+    }
+    val providerLabel = if (provider == DnsProvider.DEFAULT) strings.dnsDefaultLabel else provider.label
+    val providerIp = if (provider == DnsProvider.DEFAULT) strings.dnsDefaultDesc else provider.ipAddress
+
+    VeloGlassCard(
+        elevated = true,
+        borderColor = veloColors.emerald.copy(alpha = 0.4f),
+        modifier = Modifier.testTag("servers_hero_dns_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Dns,
+                contentDescription = strings.serversHeroDnsTitle,
+                tint = veloColors.emerald,
+                modifier = Modifier.size(24.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = strings.serversHeroDnsTitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+                Text(
+                    text = providerLabel,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = providerIp,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (latencyMs != null && latencyMs > 0) {
+                        Text(
+                            text = "${latencyMs}ms",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = pingColor,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            OutlinedButton(
+                onClick = onRetest,
+                enabled = !isPinging,
+                border = BorderStroke(1.dp, veloColors.glassBorder),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("servers_hero_retest_button")
+            ) {
+                if (isPinging) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = veloColors.emerald
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.Speed,
+                        contentDescription = strings.serversHeroRetestButton,
+                        tint = veloColors.emerald,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = strings.serversHeroRetestButton,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
     }
@@ -985,35 +1233,121 @@ private fun MinimalSectionHeader(
 }
 
 @Composable
-private fun ServerProfileCard(
+private fun SelectedServerTopBanner(
     profile: VpnServerProfile,
-    onSelect: () -> Unit,
-    onDelete: () -> Unit
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
+    onTestConnection: () -> Unit
 ) {
     val strings = LocalAppStrings.current
     val veloColors = VeloTheme.colors
-    val latencyColor = when {
-        profile.latencyMs <= 0 -> MaterialTheme.colorScheme.onSurfaceVariant
+    val pingColor = when {
+        profile.latencyMs < 0 -> veloColors.crimson
+        profile.latencyMs == 0 -> MaterialTheme.colorScheme.onSurfaceVariant
         profile.latencyMs < 60 -> veloColors.emerald
         profile.latencyMs < 130 -> veloColors.amber
         else -> veloColors.crimson
     }
+    val pingText = when {
+        profile.latencyMs < 0 -> strings.serversPingTimeout
+        profile.latencyMs > 0 -> "${profile.latencyMs} ms"
+        else -> "—"
+    }
 
-    val badgeLabel = when {
+    VeloGlassCard(
+        elevated = true,
+        borderColor = veloColors.emerald.copy(alpha = 0.55f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("selected_server_banner")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Filled.CheckCircle,
+                contentDescription = strings.serversSelectedLabel,
+                tint = veloColors.emerald,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${strings.serversSelectedLabel}: ${profile.name}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${profile.countryCode} • ${profile.protocol} • $pingText",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                    color = pingColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(
+                onClick = onToggleFavorite,
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = if (isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                    contentDescription = strings.serversStarFavoriteDesc,
+                    tint = if (isFavorite) veloColors.amber else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            IconButton(
+                onClick = onTestConnection,
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Speed,
+                    contentDescription = strings.serversMenuTest,
+                    tint = veloColors.emerald,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ServerProfileCard(
+    profile: VpnServerProfile,
+    isFavorite: Boolean,
+    onSelect: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onTestConnection: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val veloColors = VeloTheme.colors
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    val latencyColor = when {
+        profile.latencyMs < 0 -> veloColors.crimson
+        profile.latencyMs == 0 -> MaterialTheme.colorScheme.onSurfaceVariant
+        profile.latencyMs < 60 -> veloColors.emerald
+        profile.latencyMs < 130 -> veloColors.amber
+        else -> veloColors.crimson
+    }
+    val latencyLabel = when {
+        profile.latencyMs < 0 -> strings.serversPingTimeout
+        profile.latencyMs > 0 -> "${profile.latencyMs} ms"
+        else -> "—"
+    }
+
+    val protocolLabel = when {
         profile.isLocalDnsOnly -> strings.keepOriginalIpBadge
         profile.protocol == VpnProtocol.OPENVPN.name -> strings.openVpnBadge
         profile.protocol == VpnProtocol.IKEV2.name -> strings.ikev2Badge
         else -> strings.maskIpBadge
-    }
-    val badgeTextColor = if (profile.isSelected) {
-        veloColors.emerald
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    val badgeBg = if (profile.isSelected) {
-        veloColors.emeraldDim
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
     }
 
     VeloGlassCard(
@@ -1027,13 +1361,13 @@ private fun ServerProfileCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(start = 12.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(
                         if (profile.isSelected) veloColors.emeraldDim
                         else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
@@ -1050,105 +1384,163 @@ private fun ServerProfileCard(
                 )
             }
 
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(10.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = profile.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = badgeBg
-                    ) {
-                        Text(
-                            text = badgeLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = badgeTextColor,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = profile.regionLabel,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = profile.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Filled.Dns,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    val detailLine = when {
-                        profile.isLocalDnsOnly || profile.rawConfig.isBlank() ->
-                            "DNS ${profile.dnsServer}"
-                        else ->
-                            "${profile.host}:${profile.port}"
-                    }
+                Spacer(modifier = Modifier.height(2.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Text(
-                        text = detailLine,
+                        text = protocolLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (profile.isSelected) veloColors.emerald else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                }
-            }
-
-            Spacer(modifier = Modifier.width(6.dp))
-
-            Column(horizontalAlignment = Alignment.End) {
-                if (profile.latencyMs > 0) {
                     Text(
-                        text = "${profile.latencyMs} ms",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = "• $latencyLabel",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                         color = latencyColor,
                         maxLines = 1,
                         softWrap = false
                     )
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (profile.isCustom) {
-                        IconButton(
-                            onClick = onDelete,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.DeleteOutline,
-                                contentDescription = strings.deleteServer,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
+            }
+
+            IconButton(
+                onClick = onToggleFavorite,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("server_star_${profile.id}")
+            ) {
+                Icon(
+                    imageVector = if (isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                    contentDescription = strings.serversStarFavoriteDesc,
+                    tint = if (isFavorite) veloColors.amber else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("server_menu_${profile.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = strings.serversMoreActionsDesc,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(strings.serversMenuTest) },
+                        leadingIcon = { Icon(Icons.Filled.Speed, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onTestConnection()
                         }
-                    }
-                    if (profile.isSelected) {
-                        Icon(
-                            imageVector = Icons.Filled.CheckCircle,
-                            contentDescription = strings.activeTag,
-                            tint = veloColors.emerald,
-                            modifier = Modifier.size(22.dp)
+                    )
+                    if (profile.isCustom) {
+                        DropdownMenuItem(
+                            text = { Text(strings.serversMenuEdit) },
+                            leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onEdit()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(strings.serversMenuDelete, color = veloColors.crimson) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Filled.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = veloColors.crimson
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onDelete()
+                            }
                         )
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun EditServerProfileDialog(
+    profile: VpnServerProfile,
+    onDismiss: () -> Unit,
+    onSave: (name: String, host: String, port: Int) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    var name by remember(profile.id) { mutableStateOf(profile.name) }
+    var host by remember(profile.id) { mutableStateOf(profile.host) }
+    var portText by remember(profile.id) { mutableStateOf(profile.port.toString()) }
+    val parsedPort = portText.trim().toIntOrNull()
+    val valid = name.isNotBlank() && host.isNotBlank() && parsedPort != null && parsedPort in 1..65535
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings.serversEditDialogTitle) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(strings.serversEditNameLabel) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = host,
+                    onValueChange = { host = it },
+                    label = { Text(strings.serversEditHostLabel) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = portText,
+                    onValueChange = { portText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text(strings.serversEditPortLabel) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { if (parsedPort != null) onSave(name.trim(), host.trim(), parsedPort) },
+                enabled = valid
+            ) {
+                Text(strings.saveServerAction)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.cancelAction)
+            }
+        }
+    )
 }
 
 @Composable

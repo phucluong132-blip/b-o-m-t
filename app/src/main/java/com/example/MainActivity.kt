@@ -46,12 +46,14 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material3.AlertDialog
@@ -114,8 +116,8 @@ import com.example.ui.screens.AppsScreen
 import com.example.ui.screens.GameBoosterScreen
 import com.example.ui.screens.OpenVpnCredentialsDialog
 import com.example.ui.screens.SecurityAuditSettingsScreen
-import com.example.ui.screens.ServersAndAppsHub
 import com.example.ui.screens.ServersScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.ShieldScreen
 import com.example.ui.strings.LocalAppStrings
 import com.example.ui.strings.stringsFor
@@ -134,6 +136,7 @@ private const val ROUTE_GAME_BOOSTER = "game_booster"
 private const val ROUTE_SERVERS = "servers"
 private const val ROUTE_APPS = "apps"
 private const val ROUTE_SECURITY = "security"
+private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_ABOUT = "about"
 
 private data class NavDestinationItem(
@@ -247,6 +250,11 @@ fun AegisRootApp(
     var pendingExportBackupJson by remember { mutableStateOf<String?>(null) }
     var showWhatsNewDialog by remember { mutableStateOf(false) }
     var diagnosticsTick by remember { mutableStateOf(0) }
+    var wifiAuditTick by remember { mutableStateOf(0) }
+    var isAppLocked by remember { mutableStateOf(false) }
+    var wentToBackground by remember { mutableStateOf(false) }
+    var isPromptShowing by remember { mutableStateOf(false) }
+    var didInitialAppLockCheck by remember { mutableStateOf(false) }
     val wireGuardPoolCount = remember(servers) {
         servers.count { !it.isLocalDnsOnly && it.rawConfig.isNotBlank() }
     }
@@ -270,13 +278,99 @@ fun AegisRootApp(
         }
     }
 
+    val appLockAvailability = remember(diagnosticsTick, preferences.appLockEnabled) {
+        com.example.system.AppLockHelper.checkAvailability(context)
+    }
+
+    val strings = stringsFor(preferences.language)
+    val veloColors = VeloTheme.colors
+
+    val deviceCredentialLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        isPromptShowing = false
+        if (result.resultCode == Activity.RESULT_OK) {
+            isAppLocked = false
+        }
+    }
+
+    val triggerAppLockPrompt: () -> Unit = {
+        val hostActivity = context.findHostActivity()
+        if (hostActivity == null ||
+            com.example.system.AppLockHelper.checkAvailability(context) != com.example.system.AppLockAvailability.READY
+        ) {
+            isAppLocked = false
+        } else if (!isPromptShowing) {
+            isPromptShowing = true
+            com.example.system.AppLockHelper.promptAuthenticate(
+                activity = hostActivity,
+                title = strings.appLockPromptTitle,
+                subtitle = strings.appLockPromptSubtitle,
+                cancelText = strings.cancelAction,
+                onSuccess = {
+                    isPromptShowing = false
+                    isAppLocked = false
+                },
+                onFallbackRequired = {
+                    val fallbackIntent = com.example.system.AppLockHelper.buildDeviceCredentialFallbackIntent(
+                        context = hostActivity,
+                        title = strings.appLockPromptTitle,
+                        subtitle = strings.appLockPromptSubtitle
+                    )
+                    if (fallbackIntent != null && runCatching { deviceCredentialLauncher.launch(fallbackIntent) }.isSuccess) {
+                        // keep isPromptShowing = true until result returns
+                    } else {
+                        isPromptShowing = false
+                        isAppLocked = false
+                    }
+                },
+                onCancelledOrError = {
+                    isPromptShowing = false
+                }
+            )
+        }
+    }
+
+    LaunchedEffect(preferences.appLockEnabled) {
+        if (!didInitialAppLockCheck) {
+            didInitialAppLockCheck = true
+            if (preferences.appLockEnabled &&
+                com.example.system.AppLockHelper.checkAvailability(context) == com.example.system.AppLockAvailability.READY
+            ) {
+                isAppLocked = true
+                triggerAppLockPrompt()
+            }
+        } else if (!preferences.appLockEnabled) {
+            isAppLocked = false
+        }
+    }
+
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, preferences.appLockEnabled) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refreshBatteryOptimizationStatus()
-                viewModel.syncGameBoosterPermissionsOnResume()
-                diagnosticsTick++
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    val changingConfig = context.findHostActivity()?.isChangingConfigurations == true
+                    if (!changingConfig && !isPromptShowing && preferences.appLockEnabled) {
+                        wentToBackground = true
+                    }
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    viewModel.refreshBatteryOptimizationStatus()
+                    viewModel.syncGameBoosterPermissionsOnResume()
+                    diagnosticsTick++
+                    wifiAuditTick++
+                    if (wentToBackground) {
+                        wentToBackground = false
+                        if (preferences.appLockEnabled &&
+                            com.example.system.AppLockHelper.checkAvailability(context) == com.example.system.AppLockAvailability.READY
+                        ) {
+                            isAppLocked = true
+                            triggerAppLockPrompt()
+                        }
+                    }
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -296,9 +390,6 @@ fun AegisRootApp(
             launcher = batteryOptLauncher
         )
     }
-
-    val strings = stringsFor(preferences.language)
-    val veloColors = VeloTheme.colors
 
     val exportRulePackLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -397,6 +488,13 @@ fun AegisRootApp(
             killSwitchAlertEnabled = preferences.killSwitchAlertEnabled,
             ipv6ProtectionEnabled = preferences.ipv6LeakProtection,
             isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations
+        )
+    }
+
+    val wifiSecuritySnapshot = remember(wifiAuditTick, vpnState.connectionState) {
+        com.example.system.WifiSecurityAuditHelper.inspect(
+            context = context,
+            isVpnActive = vpnState.connectionState == VpnConnectionState.CONNECTED
         )
     }
 
@@ -684,7 +782,7 @@ fun AegisRootApp(
             NavDestinationItem(ROUTE_GAME_BOOSTER, strings.navGameBooster, Icons.Filled.SportsEsports, Icons.Outlined.SportsEsports, "nav_game_booster"),
             NavDestinationItem(ROUTE_SERVERS, strings.navServers, Icons.Filled.Dns, Icons.Outlined.Dns, "nav_servers"),
             NavDestinationItem(ROUTE_SECURITY, strings.navSecurity, Icons.Filled.Security, Icons.Outlined.Security, "nav_security"),
-            NavDestinationItem(ROUTE_ABOUT, strings.navAbout, Icons.Filled.Info, Icons.Outlined.Info, "nav_about")
+            NavDestinationItem(ROUTE_SETTINGS, strings.navSettings, Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings")
         )
 
         val navigateTo: (String) -> Unit = { route ->
@@ -701,22 +799,22 @@ fun AegisRootApp(
         var notifiedTag by remember { mutableStateOf<String?>(null) }
         LaunchedEffect(appUpdateStatus) {
             val available = appUpdateStatus as? AppUpdateStatus.UpdateAvailable ?: return@LaunchedEffect
-            if (notifiedTag != available.release.tagName && currentRoute != ROUTE_ABOUT) {
+            if (notifiedTag != available.release.tagName && currentRoute != ROUTE_SETTINGS && currentRoute != ROUTE_ABOUT) {
                 notifiedTag = available.release.tagName
                 val res = snackbarHostState.showSnackbar(
                     message = "${strings.appUpdateAvailableTitle}: ${available.release.tagName}",
-                    actionLabel = strings.navAbout,
+                    actionLabel = strings.navSettings,
                     duration = SnackbarDuration.Long
                 )
                 if (res == SnackbarResult.ActionPerformed) {
-                    navigateTo(ROUTE_ABOUT)
+                    navigateTo(ROUTE_SETTINGS)
                 }
             }
         }
         LaunchedEffect(pendingOpenAbout) {
             if (pendingOpenAbout) {
                 onConsumeOpenAbout()
-                navigateTo(ROUTE_ABOUT)
+                navigateTo(ROUTE_SETTINGS)
             }
         }
 
@@ -747,12 +845,13 @@ fun AegisRootApp(
                             ) {
                                 navItems.forEach { item ->
                                     val selected = currentRoute == item.route ||
-                                        (item.route == ROUTE_SERVERS && currentRoute == ROUTE_APPS)
+                                        (item.route == ROUTE_SECURITY && currentRoute == ROUTE_APPS) ||
+                                        (item.route == ROUTE_SETTINGS && currentRoute == ROUTE_ABOUT)
                                     NavigationRailItem(
                                         selected = selected,
                                         onClick = { navigateTo(item.route) },
                                         icon = {
-                                            if (item.route == ROUTE_ABOUT && hasPendingUpdate) {
+                                            if (item.route == ROUTE_SETTINGS && hasPendingUpdate) {
                                                 BadgedBox(badge = { Badge() }) {
                                                     Icon(
                                                         imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
@@ -843,6 +942,19 @@ fun AegisRootApp(
                                 onDismissPublicWifiWarning = viewModel::dismissPublicWifiWarning,
                                 onRefreshIp = { viewModel.refreshPublicIp() },
                                 onRunQuickDnsCheck = viewModel::runQuickDnsLatencyCheck,
+                                onQuickConnectionCheck = {
+                                    viewModel.runQuickConnectionCheck { latencyMs, providerLabel ->
+                                        scope.launch {
+                                            val msg = if (latencyMs > 0) {
+                                                String.format(strings.shieldCheckResultFormat, latencyMs, providerLabel)
+                                            } else {
+                                                val isVi = preferences.language == com.example.data.preferences.AppLanguage.VI
+                                                if (isVi) "Không thể đo độ trễ DNS lúc này." else "Unable to measure DNS latency right now."
+                                            }
+                                            snackbarHostState.showSnackbar(msg)
+                                        }
+                                    }
+                                },
                                 onRunSpeedBenchmark = viewModel::runTunnelSpeedBenchmark,
                                 onSelectGameApp = viewModel::selectGameForBooster,
                                 onMeasureGamingLatency = viewModel::measureGamingPingAndJitter,
@@ -903,10 +1015,26 @@ fun AegisRootApp(
                                             com.example.data.preferences.SecurityQuickMode.NONE -> ""
                                         }
                                         if (label.isNotBlank()) {
+                                            val isConnected = vpnState.connectionState == VpnConnectionState.CONNECTED
+                                            val actionLabel = when {
+                                                mode == com.example.data.preferences.SecurityQuickMode.GAMING ->
+                                                    strings.quickModeOpenGameAction
+                                                !isConnected -> strings.quickModeTurnOnVpnAction
+                                                else -> null
+                                            }
                                             scope.launch {
-                                                snackbarHostState.showSnackbar(
-                                                    String.format(strings.quickModeAppliedFormat, label)
+                                                val res = snackbarHostState.showSnackbar(
+                                                    message = String.format(strings.quickModeAppliedFormat, label),
+                                                    actionLabel = actionLabel,
+                                                    duration = SnackbarDuration.Short
                                                 )
+                                                if (res == SnackbarResult.ActionPerformed) {
+                                                    if (mode == com.example.data.preferences.SecurityQuickMode.GAMING) {
+                                                        navigateTo(ROUTE_GAME_BOOSTER)
+                                                    } else if (!isConnected) {
+                                                        requestToggleVpn()
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -996,89 +1124,48 @@ fun AegisRootApp(
                             val isPingingDnsProviders by viewModel.isPingingDnsProviders.collectAsStateWithLifecycle()
                             val rotationCountdownSeconds by viewModel.rotationCountdownSeconds.collectAsStateWithLifecycle()
                             val isPinging by viewModel.isPingingServers.collectAsStateWithLifecycle()
-                            val filteredApps by viewModel.filteredApps.collectAsStateWithLifecycle()
-                            val appSearchQuery by viewModel.appSearchQuery.collectAsStateWithLifecycle()
-                            val selectedSplitCount by viewModel.selectedSplitCount.collectAsStateWithLifecycle()
-                            val topTrackingApps by viewModel.topTrackingApps.collectAsStateWithLifecycle()
 
-                            ServersAndAppsHub(
-                                serversContent = {
-                                    ServersScreen(
-                                        servers = servers,
-                                        vpnState = vpnState,
-                                        selectedDnsProvider = preferences.dnsProvider,
-                                        dnsLatencies = dnsProviderLatencies,
-                                        isPingingDns = isPingingDnsProviders,
-                                        autoRotateEnabled = preferences.autoIpRotationEnabled,
-                                        rotateIntervalMinutes = preferences.autoIpRotationIntervalMinutes,
-                                        rotationCountdownSeconds = rotationCountdownSeconds,
-                                        nextRotationServer = nextRotationServer,
-                                        isPinging = isPinging,
-                                        onSelectServer = viewModel::selectServer,
-                                        onSelectDnsProvider = viewModel::setDnsProvider,
-                                        onPingAllDns = viewModel::pingAllDnsProviders,
-                                        onPingAll = viewModel::pingAllServers,
-                                        onToggleAutoRotate = viewModel::setAutoIpRotationEnabled,
-                                        onSelectRotateInterval = viewModel::setAutoIpRotationInterval,
-                                        onRotateIpNow = requestRotateIpNow,
-                                        onImportVpnConfig = viewModel::importVpnConfigAuto,
-                                        onSaveIkev2Profile = { name, serverAddr, identity, authType, username, passwordOrPsk, caCertPem, onResult ->
-                                            viewModel.saveIkev2Profile(
-                                                name = name,
-                                                serverAddr = serverAddr,
-                                                identity = identity,
-                                                authType = authType,
-                                                username = username,
-                                                passwordOrPsk = passwordOrPsk,
-                                                caCertPem = caCertPem,
-                                                onResult = onResult
-                                            )
-                                        },
-                                        onShowMessage = { msg ->
-                                            scope.launch { snackbarHostState.showSnackbar(msg) }
-                                        },
-                                        onDeleteServer = viewModel::deleteCustomServer,
-                                        hasFloatingBottomBar = !isWideScreen
+                            ServersScreen(
+                                servers = servers,
+                                vpnState = vpnState,
+                                selectedDnsProvider = preferences.dnsProvider,
+                                dnsLatencies = dnsProviderLatencies,
+                                isPingingDns = isPingingDnsProviders,
+                                autoRotateEnabled = preferences.autoIpRotationEnabled,
+                                rotateIntervalMinutes = preferences.autoIpRotationIntervalMinutes,
+                                rotationCountdownSeconds = rotationCountdownSeconds,
+                                nextRotationServer = nextRotationServer,
+                                isPinging = isPinging,
+                                onSelectServer = viewModel::selectServer,
+                                onSelectDnsProvider = viewModel::setDnsProvider,
+                                onPingAllDns = viewModel::pingAllDnsProviders,
+                                onPingAll = viewModel::pingAllServers,
+                                onToggleAutoRotate = viewModel::setAutoIpRotationEnabled,
+                                onSelectRotateInterval = viewModel::setAutoIpRotationInterval,
+                                onRotateIpNow = requestRotateIpNow,
+                                onImportVpnConfig = viewModel::importVpnConfigAuto,
+                                onSaveIkev2Profile = { name, serverAddr, identity, authType, username, passwordOrPsk, caCertPem, onResult ->
+                                    viewModel.saveIkev2Profile(
+                                        name = name,
+                                        serverAddr = serverAddr,
+                                        identity = identity,
+                                        authType = authType,
+                                        username = username,
+                                        passwordOrPsk = passwordOrPsk,
+                                        caCertPem = caCertPem,
+                                        onResult = onResult
                                     )
                                 },
-                                appsContent = {
-                                    val isGameNetHolding = (preferences.gameBoosterEnabled && vpnState.isGameBoosterActive) ||
-                                        vpnState.isGameNetworkFirewallActive
-                                    val activeBoostedLabel = if (isGameNetHolding) {
-                                        vpnState.boostedGameName
-                                            .ifBlank { selectedGameApp?.appName.orEmpty() }
-                                            .ifBlank { preferences.gameBoosterAppName }
-                                            .ifBlank { preferences.gameBoosterPackage }
-                                            .ifBlank { strings.gameOptNetworkFirewallTitle }
-                                    } else {
-                                        ""
-                                    }
-                                    AppsScreen(
-                                        apps = filteredApps,
-                                        searchQuery = appSearchQuery,
-                                        splitMode = preferences.splitTunnelMode,
-                                        selectedCount = selectedSplitCount,
-                                        pendingApply = vpnState.splitTunnelPendingApply,
-                                        selectedDnsProvider = preferences.dnsProvider,
-                                        topTrackingApps = topTrackingApps,
-                                        isIkev2Selected = selectedServer?.protocol == VpnProtocol.IKEV2.name,
-                                        activeBoostedGameName = activeBoostedLabel,
-                                        onStopGameBooster = viewModel::deactivateGameBooster,
-                                        onSearchChange = viewModel::updateAppSearchQuery,
-                                        onModeChange = viewModel::setSplitTunnelMode,
-                                        onSelectDnsProvider = viewModel::setDnsProvider,
-                                        onToggleApp = viewModel::toggleSplitApp,
-                                        onApplyVpnChanges = viewModel::restartVpnIfConnected,
-                                        onWhitelistDomain = { domain ->
-                                            viewModel.whitelistThreatLogDomain(domain)
-                                            scope.launch {
-                                                snackbarHostState.showSnackbar(
-                                                    String.format(strings.whitelistAddedMessageFormat, domain)
-                                                )
-                                            }
-                                        }
-                                    )
-                                }
+                                onShowMessage = { msg ->
+                                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                                },
+                                onDeleteServer = viewModel::deleteCustomServer,
+                                favoriteServerIds = preferences.favoriteServerIds,
+                                onToggleFavoriteServer = viewModel::toggleFavoriteServer,
+                                onUpdateCustomServer = viewModel::updateCustomServerProfile,
+                                onPingSingleServer = viewModel::pingSingleServer,
+                                onSelectFastestServer = viewModel::selectFastestServer,
+                                hasFloatingBottomBar = !isWideScreen
                             )
                         }
 
@@ -1130,25 +1217,57 @@ fun AegisRootApp(
                             val isAuditing by viewModel.isAuditing.collectAsStateWithLifecycle()
                             val quickDnsCheckResult by viewModel.quickDnsCheckResult.collectAsStateWithLifecycle()
                             val isCheckingQuickDns by viewModel.isCheckingQuickDns.collectAsStateWithLifecycle()
+                            val permissionAuditEntries by viewModel.permissionAuditEntries.collectAsStateWithLifecycle()
+                            val hasScannedPermissions by viewModel.hasScannedPermissions.collectAsStateWithLifecycle()
+                            val isScanningPermissions by viewModel.isScanningPermissions.collectAsStateWithLifecycle()
+                            val sideloadAuditEntries by viewModel.sideloadAuditEntries.collectAsStateWithLifecycle()
+                            val hasScannedSideload by viewModel.hasScannedSideload.collectAsStateWithLifecycle()
+                            val isScanningSideload by viewModel.isScanningSideload.collectAsStateWithLifecycle()
+                            val securityLogEntries by viewModel.securityLogEntries.collectAsStateWithLifecycle()
+                            val filteredApps by viewModel.filteredApps.collectAsStateWithLifecycle()
+                            val appSearchQuery by viewModel.appSearchQuery.collectAsStateWithLifecycle()
+                            val selectedSplitCount by viewModel.selectedSplitCount.collectAsStateWithLifecycle()
+                            val topTrackingApps by viewModel.topTrackingApps.collectAsStateWithLifecycle()
+
+                            val privateDnsSnapshot = remember(
+                                context,
+                                preferences.dnsProvider,
+                                vpnState.connectionState,
+                                wifiAuditTick,
+                                diagnosticsTick
+                            ) {
+                                com.example.system.PrivateDnsAuditHelper.evaluateStatus(
+                                    context = context,
+                                    activeProvider = preferences.dnsProvider,
+                                    isVpnConnected = vpnState.connectionState == VpnConnectionState.CONNECTED
+                                )
+                            }
+
+                            val isGameNetHolding = (preferences.gameBoosterEnabled && vpnState.isGameBoosterActive) ||
+                                vpnState.isGameNetworkFirewallActive
+                            val activeBoostedLabel = if (isGameNetHolding) {
+                                vpnState.boostedGameName
+                                    .ifBlank { selectedGameApp?.appName.orEmpty() }
+                                    .ifBlank { preferences.gameBoosterAppName }
+                                    .ifBlank { preferences.gameBoosterPackage }
+                                    .ifBlank { strings.gameOptNetworkFirewallTitle }
+                            } else {
+                                ""
+                            }
 
                             SecurityAuditSettingsScreen(
                                 preferences = preferences,
                                 auditReport = auditReport,
                                 isAuditing = isAuditing,
-                                isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
                                 quickDnsResult = quickDnsCheckResult,
                                 isCheckingQuickDns = isCheckingQuickDns,
                                 onRunQuickDnsCheck = viewModel::runQuickDnsLatencyCheck,
                                 onRunAudit = viewModel::runNetworkAudit,
-                                onSelectLanguage = viewModel::setLanguage,
-                                onSelectThemeMode = viewModel::setThemeMode,
                                 onSelectPublicWifiMode = viewModel::setPublicWifiMode,
                                 onToggleKillSwitchAlert = viewModel::setKillSwitchAlert,
-                                onToggleAutoReconnect = viewModel::setAutoReconnectEnabled,
                                 onToggleIpv6Protection = viewModel::setIpv6Protection,
                                 onRequestIgnoreBatteryOptimization = requestIgnoreBatteryOptimization,
                                 onOpenAlwaysOnVpnSettings = { openAlwaysOnVpnSettings(context) },
-                                onOpenAutoStartSettings = { OemBatteryHelper.openOemAutoStartSettings(context) },
                                 onSaveMockLocationCoordinates = viewModel::setMockLocationCoordinates,
                                 onSaveMockLocationFavorites = viewModel::setMockLocationFavorites,
                                 diagnosticsSnapshot = diagnosticsSnapshot,
@@ -1170,6 +1289,100 @@ fun AegisRootApp(
                                         )
                                     }
                                 },
+                                wifiSecuritySnapshot = wifiSecuritySnapshot,
+                                onRefreshWifiSecurity = { wifiAuditTick++ },
+                                onProtectWithVpnFromAudit = {
+                                    if (vpnState.connectionState != VpnConnectionState.CONNECTED &&
+                                        vpnState.connectionState != VpnConnectionState.CONNECTING
+                                    ) {
+                                        requestToggleVpn()
+                                    }
+                                },
+                                privateDnsSnapshot = privateDnsSnapshot,
+                                onOpenNetworkSettings = {
+                                    runCatching {
+                                        context.startActivity(
+                                            com.example.system.PrivateDnsAuditHelper.buildNetworkSettingsIntent()
+                                        )
+                                    }.onFailure {
+                                        runCatching {
+                                            context.startActivity(
+                                                com.example.system.PrivateDnsAuditHelper.buildFallbackSettingsIntent()
+                                            )
+                                        }
+                                    }
+                                },
+                                onAddCustomDnsBlock = viewModel::addCustomDnsBlockDomain,
+                                onAddCustomDnsAllow = viewModel::addCustomDnsAllowDomain,
+                                onRemoveCustomDnsDomain = viewModel::removeCustomDnsDomain,
+                                permissionAuditEntries = permissionAuditEntries,
+                                hasScannedPermissions = hasScannedPermissions,
+                                isScanningPermissions = isScanningPermissions,
+                                onScanSensitivePermissions = viewModel::scanSensitivePermissions,
+                                onOpenAppPermissionSettings = { pkg ->
+                                    runCatching {
+                                        context.startActivity(
+                                            com.example.system.PermissionAuditHelper.buildAppDetailsIntent(pkg)
+                                        )
+                                    }
+                                },
+                                sideloadAuditEntries = sideloadAuditEntries,
+                                hasScannedSideload = hasScannedSideload,
+                                isScanningSideload = isScanningSideload,
+                                onScanSideloadedApps = viewModel::scanSideloadedApps,
+                                securityLogEntries = securityLogEntries,
+                                onClearSecurityLog = viewModel::clearSecurityLog,
+                                selectedSplitCount = selectedSplitCount,
+                                splitTunnelContent = {
+                                    AppsScreen(
+                                        apps = filteredApps,
+                                        searchQuery = appSearchQuery,
+                                        splitMode = preferences.splitTunnelMode,
+                                        selectedCount = selectedSplitCount,
+                                        pendingApply = vpnState.splitTunnelPendingApply,
+                                        selectedDnsProvider = preferences.dnsProvider,
+                                        topTrackingApps = topTrackingApps,
+                                        isIkev2Selected = selectedServer?.protocol == VpnProtocol.IKEV2.name,
+                                        activeBoostedGameName = activeBoostedLabel,
+                                        onStopGameBooster = viewModel::deactivateGameBooster,
+                                        onSearchChange = viewModel::updateAppSearchQuery,
+                                        onModeChange = viewModel::setSplitTunnelMode,
+                                        onSelectDnsProvider = viewModel::setDnsProvider,
+                                        onToggleApp = viewModel::toggleSplitApp,
+                                        onApplyVpnChanges = viewModel::restartVpnIfConnected,
+                                        onWhitelistDomain = { domain ->
+                                            viewModel.whitelistThreatLogDomain(domain)
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    String.format(strings.whitelistAddedMessageFormat, domain)
+                                                )
+                                            }
+                                        }
+                                    )
+                                },
+                                onPanicReset = {
+                                    viewModel.panicReset {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(strings.securityPanicDoneMessage)
+                                        }
+                                    }
+                                }
+                            )
+                        }
+
+                        composable(ROUTE_SETTINGS) {
+                            SettingsScreen(
+                                preferences = preferences,
+                                isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
+                                appLockAvailability = appLockAvailability,
+                                appUpdateStatus = appUpdateStatus,
+                                onSelectThemeMode = viewModel::setThemeMode,
+                                onSelectLanguage = viewModel::setLanguage,
+                                onToggleAppLock = viewModel::setAppLockEnabled,
+                                onToggleAutoReconnect = viewModel::setAutoReconnectEnabled,
+                                onRequestIgnoreBatteryOptimization = requestIgnoreBatteryOptimization,
+                                onOpenAlwaysOnVpnSettings = { openAlwaysOnVpnSettings(context) },
+                                onOpenAutoStartSettings = { OemBatteryHelper.openOemAutoStartSettings(context) },
                                 onExportBackupJson = {
                                     viewModel.exportFullBackupJson { json ->
                                         pendingExportBackupJson = json
@@ -1178,7 +1391,14 @@ fun AegisRootApp(
                                 },
                                 onImportBackupJson = {
                                     importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                                }
+                                },
+                                onCheckForUpdates = viewModel::checkForAppUpdate,
+                                onStartUpdateDownload = viewModel::startUpdateDownload,
+                                onOpenUpdateInBrowser = viewModel::openUpdateInBrowser,
+                                onCancelUpdateDownload = viewModel::cancelUpdateDownload,
+                                onOpenDownloads = viewModel::openSystemDownloads,
+                                onOpenRollbackPicker = viewModel::openRollbackVersionPicker,
+                                onOpenWhatsNew = { showWhatsNewDialog = true }
                             )
                         }
 
@@ -1268,12 +1488,18 @@ fun AegisRootApp(
             onDismiss = viewModel::dismissRollbackDialog
         )
 
-        if (showWhatsNewDialog && !shouldShowOnboarding && !showDisclosureDialog) {
+        if (showWhatsNewDialog && !shouldShowOnboarding && !showDisclosureDialog && !isAppLocked) {
             com.example.ui.components.WhatsNewDialog(
                 onDismiss = {
                     showWhatsNewDialog = false
                     viewModel.markWhatsNewSeen(com.example.BuildConfig.VERSION_NAME)
                 }
+            )
+        }
+
+        if (isAppLocked) {
+            com.example.ui.components.AppLockOverlay(
+                onUnlockClick = triggerAppLockPrompt
             )
         }
     }
@@ -1306,8 +1532,9 @@ private fun VeloFloatingBottomBar(
         ) {
             items.forEach { item ->
                 val selected = currentRoute == item.route ||
-                    (item.route == ROUTE_SERVERS && currentRoute == ROUTE_APPS)
-                val showUpdateBadge = item.route == ROUTE_ABOUT && hasPendingUpdate
+                    (item.route == ROUTE_SECURITY && currentRoute == ROUTE_APPS) ||
+                    (item.route == ROUTE_SETTINGS && currentRoute == ROUTE_ABOUT)
+                val showUpdateBadge = item.route == ROUTE_SETTINGS && hasPendingUpdate
                 val iconTint = if (selected) {
                     veloColors.emerald
                 } else {

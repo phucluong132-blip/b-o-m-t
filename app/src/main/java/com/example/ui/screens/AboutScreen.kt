@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,10 +23,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -38,11 +44,16 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -59,11 +70,13 @@ import com.example.game.ThermalSource
 import com.example.game.VeloShieldStateKind
 import com.example.ui.components.AppUpdateSectionCard
 import com.example.ui.components.VeloAmbientBackdrop
+import com.example.ui.components.VeloCollapsibleSectionHeader
 import com.example.ui.components.VeloGlassCard
 import com.example.ui.strings.LocalAppStrings
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.VeloTheme
 import com.example.update.AppReleaseInfo
+import com.example.update.AppUpdateManager
 import com.example.update.AppUpdateStatus
 import java.util.Locale
 
@@ -139,40 +152,112 @@ fun AboutScreen(
                     }
                 }
 
-                // Section 1: App Introduction & Core Features Summary
+                // Section 1: App Updates & Version Rollback (prominently placed near top)
+                item {
+                    AppUpdateSectionCard(
+                        updateStatus = appUpdateStatus,
+                        onCheckForUpdates = onCheckForUpdates,
+                        onStartUpdateDownload = onStartUpdateDownload,
+                        onOpenUpdateInBrowser = onOpenUpdateInBrowser,
+                        onCancelUpdateDownload = onCancelUpdateDownload,
+                        onOpenDownloads = onOpenDownloads,
+                        onOpenRollbackPicker = onOpenRollbackPicker
+                    )
+                }
+
+                // Section 2: App Introduction, What's New, Share & Feedback
                 item {
                     AppOverviewSectionCard(onOpenWhatsNew = onOpenWhatsNew)
                 }
 
-                // Section 2: Device Hardware & Live Network Telemetry
+                // Section 3: Collapsible Privacy & Licenses
+                item {
+                    val context = LocalContext.current
+                    var privacyExpanded by rememberSaveable { mutableStateOf(false) }
+                    val githubReleasesUrl = "https://github.com/${AppUpdateManager.DEFAULT_UPDATE_REPO}/releases"
+                    val githubIssuesUrl = "https://github.com/${AppUpdateManager.DEFAULT_UPDATE_REPO}/issues"
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(
+                                            Intent.EXTRA_TEXT,
+                                            String.format(
+                                                strings.aboutShareGitHubMessageFormat,
+                                                BuildConfig.VERSION_NAME,
+                                                githubReleasesUrl
+                                            )
+                                        )
+                                    }
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent.createChooser(shareIntent, strings.aboutShareGitHubButton)
+                                        )
+                                    }
+                                },
+                                border = BorderStroke(1.dp, veloColors.glassBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("about_share_github_button")
+                            ) {
+                                Icon(Icons.Filled.Share, contentDescription = strings.aboutShareGitHubButton, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(strings.aboutShareGitHubButton, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(githubIssuesUrl)).apply {
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                        )
+                                    }
+                                },
+                                border = BorderStroke(1.dp, veloColors.glassBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("about_report_issue_button")
+                            ) {
+                                Icon(Icons.Filled.BugReport, contentDescription = strings.aboutReportIssueButton, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(strings.aboutReportIssueButton, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        VeloCollapsibleSectionHeader(
+                            icon = Icons.Filled.PrivacyTip,
+                            title = strings.aboutPrivacyLicensesTitle,
+                            summary = strings.aboutPrivacyLicensesSummary,
+                            expanded = privacyExpanded,
+                            onToggle = { privacyExpanded = !privacyExpanded },
+                            testTag = "about_privacy_licenses_header"
+                        )
+                        AnimatedVisibility(visible = privacyExpanded) {
+                            VeloGlassCard {
+                                Text(
+                                    text = strings.aboutPrivacyLocalOnlyBody,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Section 4: Device Hardware & Live Network Telemetry
                 item {
                     DeviceTelemetrySectionCard(
                         telemetry = deviceTelemetry,
                         onRefresh = onRefreshDeviceTelemetry
                     )
-                }
-
-                // Section 3: App Updates & Version Rollback
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = strings.aboutUpdateSectionSubtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 4.dp)
-                        )
-                        AppUpdateSectionCard(
-                            updateStatus = appUpdateStatus,
-                            onCheckForUpdates = onCheckForUpdates,
-                            onStartUpdateDownload = onStartUpdateDownload,
-                            onOpenUpdateInBrowser = onOpenUpdateInBrowser,
-                            onCancelUpdateDownload = onCancelUpdateDownload,
-                            onOpenDownloads = onOpenDownloads,
-                            onOpenRollbackPicker = onOpenRollbackPicker
-                        )
-                    }
                 }
             }
         }

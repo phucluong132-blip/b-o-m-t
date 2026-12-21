@@ -33,6 +33,16 @@ class DomainFilterEngine {
                 blocks[clean] = cat
             }
         }
+        // User-defined custom DNS rules from Security tab (allowlist takes highest priority)
+        for (raw in preferences.customDnsBlocklist) {
+            val clean = CustomDnsRulesHelper.normalizeDomain(raw) ?: continue
+            blocks[clean] = RuleCategory.CUSTOM_BLOCK
+        }
+        for (raw in preferences.customDnsAllowlist) {
+            val clean = CustomDnsRulesHelper.normalizeDomain(raw) ?: continue
+            allows.add(clean)
+            blocks.remove(clean)
+        }
         snapshot = FilterSnapshot(
             allowlist = allows,
             blockMap = blocks,

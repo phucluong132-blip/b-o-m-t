@@ -193,11 +193,20 @@ class AegisApplication : Application() {
                         vpnStateHolder.updateSpeedStats(0L, 0L)
                         return@collectLatest
                     }
+                    val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
                     var lastRx = readTotalRxBytes()
                     var lastTx = readTotalTxBytes()
                     var lastSampleMs = System.currentTimeMillis()
                     while (true) {
-                        delay(2000L)
+                        val screenOn = runCatching { pm?.isInteractive ?: true }.getOrDefault(true)
+                        if (!screenOn) {
+                            delay(10_000L)
+                            lastRx = readTotalRxBytes()
+                            lastTx = readTotalTxBytes()
+                            lastSampleMs = System.currentTimeMillis()
+                            continue
+                        }
+                        delay(2500L)
                         val now = System.currentTimeMillis()
                         val currentRx = readTotalRxBytes()
                         val currentTx = readTotalTxBytes()

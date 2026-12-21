@@ -140,7 +140,11 @@ data class UserSecurityPreferences(
     val activeUpdateDownloadTag: String = "",
     val activeUpdateDownloadFileName: String = "",
     val lastSeenWhatsNewVersion: String = "",
-    val activeQuickMode: SecurityQuickMode = SecurityQuickMode.NONE
+    val activeQuickMode: SecurityQuickMode = SecurityQuickMode.NONE,
+    val appLockEnabled: Boolean = false,
+    val customDnsBlocklist: Set<String> = emptySet(),
+    val customDnsAllowlist: Set<String> = emptySet(),
+    val favoriteServerIds: Set<String> = emptySet()
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -193,6 +197,10 @@ class UserPreferencesRepository(private val context: Context) {
         val ACTIVE_UPDATE_DOWNLOAD_FILE_NAME = stringPreferencesKey("active_update_download_file_name")
         val LAST_SEEN_WHATS_NEW_VERSION = stringPreferencesKey("last_seen_whats_new_version")
         val ACTIVE_QUICK_MODE = stringPreferencesKey("active_quick_mode")
+        val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
+        val CUSTOM_DNS_BLOCKLIST = stringSetPreferencesKey("custom_dns_blocklist")
+        val CUSTOM_DNS_ALLOWLIST = stringSetPreferencesKey("custom_dns_allowlist")
+        val FAVORITE_SERVER_IDS = stringSetPreferencesKey("favorite_server_ids")
     }
 
     val preferencesFlow: Flow<UserSecurityPreferences> = context.aegisDataStore.data.map { prefs ->
@@ -261,7 +269,11 @@ class UserPreferencesRepository(private val context: Context) {
             activeUpdateDownloadTag = prefs[Keys.ACTIVE_UPDATE_DOWNLOAD_TAG].orEmpty(),
             activeUpdateDownloadFileName = prefs[Keys.ACTIVE_UPDATE_DOWNLOAD_FILE_NAME].orEmpty(),
             lastSeenWhatsNewVersion = prefs[Keys.LAST_SEEN_WHATS_NEW_VERSION].orEmpty(),
-            activeQuickMode = SecurityQuickMode.fromName(prefs[Keys.ACTIVE_QUICK_MODE])
+            activeQuickMode = SecurityQuickMode.fromName(prefs[Keys.ACTIVE_QUICK_MODE]),
+            appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: false,
+            customDnsBlocklist = prefs[Keys.CUSTOM_DNS_BLOCKLIST] ?: emptySet(),
+            customDnsAllowlist = prefs[Keys.CUSTOM_DNS_ALLOWLIST] ?: emptySet(),
+            favoriteServerIds = prefs[Keys.FAVORITE_SERVER_IDS] ?: emptySet()
         )
     }
 
@@ -494,6 +506,38 @@ class UserPreferencesRepository(private val context: Context) {
         context.aegisDataStore.edit { it[Keys.LAST_SEEN_WHATS_NEW_VERSION] = versionName.trim() }
     }
 
+    suspend fun setAppLockEnabled(enabled: Boolean) {
+        context.aegisDataStore.edit { it[Keys.APP_LOCK_ENABLED] = enabled }
+    }
+
+    suspend fun setCustomDnsLists(blocklist: Set<String>, allowlist: Set<String>) {
+        context.aegisDataStore.edit {
+            it[Keys.CUSTOM_DNS_BLOCKLIST] = blocklist
+            it[Keys.CUSTOM_DNS_ALLOWLIST] = allowlist
+        }
+    }
+
+    suspend fun toggleFavoriteServerId(serverId: Long) {
+        val key = serverId.toString()
+        context.aegisDataStore.edit { prefs ->
+            val updated = (prefs[Keys.FAVORITE_SERVER_IDS] ?: emptySet()).toMutableSet()
+            if (!updated.add(key)) {
+                updated.remove(key)
+            }
+            prefs[Keys.FAVORITE_SERVER_IDS] = updated
+        }
+    }
+
+    suspend fun removeFavoriteServerId(serverId: Long) {
+        val key = serverId.toString()
+        context.aegisDataStore.edit { prefs ->
+            val current = prefs[Keys.FAVORITE_SERVER_IDS] ?: return@edit
+            if (key in current) {
+                prefs[Keys.FAVORITE_SERVER_IDS] = current - key
+            }
+        }
+    }
+
     suspend fun applySecurityQuickMode(mode: SecurityQuickMode) {
         context.aegisDataStore.edit { prefs ->
             prefs[Keys.ACTIVE_QUICK_MODE] = mode.name
@@ -514,11 +558,14 @@ class UserPreferencesRepository(private val context: Context) {
                 SecurityQuickMode.GAMING -> {
                     prefs[Keys.DNS_PROVIDER] = DnsProvider.CLOUDFLARE.name
                     prefs[Keys.IPV6_PROTECTION] = true
-                    prefs[Keys.KILL_SWITCH_ALERT] = true
+                    prefs[Keys.KILL_SWITCH_ALERT] = false
                     prefs[Keys.AUTO_RECONNECT] = true
                     prefs[Keys.AUTO_IP_ROTATION_ENABLED] = false
                     prefs[Keys.MALWARE_BLOCK] = true
                     prefs[Keys.AD_BLOCK] = true
+                    prefs[Keys.TRACKER_BLOCK] = false
+                    prefs[Keys.SOCIAL_BLOCK] = false
+                    prefs[Keys.GAMBLING_BLOCK] = false
                 }
                 SecurityQuickMode.BATTERY_SAVER -> {
                     prefs[Keys.AUTO_IP_ROTATION_ENABLED] = false

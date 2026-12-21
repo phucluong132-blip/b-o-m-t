@@ -64,7 +64,7 @@ import java.util.Locale
 import androidx.compose.foundation.gestures.detectTapGestures
 
 object AppIconMemoryCache {
-    private val cache = LruCache<String, ImageBitmap>(64)
+    private val cache = LruCache<String, ImageBitmap>(40)
 
     fun get(key: String): ImageBitmap? = synchronized(cache) { cache.get(key) }
     fun put(key: String, bmp: ImageBitmap) = synchronized(cache) { cache.put(key, bmp) }
@@ -94,7 +94,7 @@ fun AsyncAppIcon(
             value = it
             return@produceState
         }
-        value = withContext(Dispatchers.Default) {
+        value = withContext(Dispatchers.IO) {
             loadAppIconBitmap(context, packageName)?.also {
                 AppIconMemoryCache.put(packageName, it)
             }
@@ -132,7 +132,7 @@ fun AsyncAppIcon(
 private fun loadAppIconBitmap(context: Context, packageName: String): ImageBitmap? {
     return runCatching {
         val drawable = context.packageManager.getApplicationIcon(packageName)
-        drawable.toBitmap(72, 72).asImageBitmap()
+        drawable.toBitmap(64, 64).asImageBitmap()
     }.getOrNull()
 }
 

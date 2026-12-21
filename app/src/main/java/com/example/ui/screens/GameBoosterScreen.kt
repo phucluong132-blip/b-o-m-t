@@ -673,8 +673,8 @@ fun GameBoosterScreen(
                                             icon = Icons.Filled.PictureInPictureAlt,
                                             title = strings.profileAutoHudLabel,
                                             subtitle = strings.gameOptHudDesc,
-                                            checked = !preferences.gameTurboCompatMode && currentProfile.autoHud && systemTelemetry.hasOverlayPermission,
-                                            enabled = !preferences.gameTurboCompatMode,
+                                            checked = currentProfile.autoHud && systemTelemetry.hasOverlayPermission,
+                                            enabled = true,
                                             testTag = "profile_auto_hud_switch",
                                             onCheckedChange = { enable ->
                                                 if (enable && !systemTelemetry.hasOverlayPermission) {
@@ -1039,8 +1039,8 @@ fun GameBoosterScreen(
                                     icon = Icons.Filled.PictureInPictureAlt,
                                     title = strings.gameOptHudTitle,
                                     subtitle = strings.gameOptHudDesc,
-                                    checked = !preferences.gameTurboCompatMode && preferences.gameFloatingHudEnabled && systemTelemetry.hasOverlayPermission,
-                                    enabled = !preferences.gameTurboCompatMode,
+                                    checked = preferences.gameFloatingHudEnabled && systemTelemetry.hasOverlayPermission,
+                                    enabled = true,
                                     testTag = "game_opt_hud_switch",
                                     onCheckedChange = { wantEnable ->
                                         if (wantEnable && !systemTelemetry.hasOverlayPermission) {
@@ -1791,29 +1791,66 @@ private fun GameWhitelistPickerDialog(
     val strings = LocalAppStrings.current
     val veloColors = VeloTheme.colors
     var search by remember { mutableStateOf("") }
-    val filtered = remember(allApps, search) {
+    var showSelectedOnly by remember { mutableStateOf(false) }
+    val filtered = remember(allApps, selectedPackages, search, showSelectedOnly) {
         val q = search.trim().lowercase()
         allApps.filter { app ->
-            q.isEmpty() || app.appName.lowercase().contains(q) || app.packageName.lowercase().contains(q)
-        }.take(60)
+            val matchesFilter = !showSelectedOnly || selectedPackages.contains(app.packageName)
+            matchesFilter && (q.isEmpty() || app.appName.lowercase().contains(q) || app.packageName.lowercase().contains(q))
+        }.sortedByDescending { selectedPackages.contains(it.packageName) }.take(80)
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(strings.gameWhitelistTitle) },
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(strings.gameWhitelistTitle, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = String.format(strings.gamePickerSelectedCountFormat, selectedPackages.size),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = veloColors.emerald
+                )
+            }
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = strings.gameWhitelistSubtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !showSelectedOnly,
+                        onClick = { showSelectedOnly = false },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = veloColors.emeraldDim,
+                            selectedLabelColor = veloColors.emerald
+                        ),
+                        label = { Text(strings.gamePickerFilterAll, maxLines = 1) },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("game_whitelist_filter_all")
+                    )
+                    FilterChip(
+                        selected = showSelectedOnly,
+                        onClick = { showSelectedOnly = true },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = veloColors.emeraldDim,
+                            selectedLabelColor = veloColors.emerald
+                        ),
+                        label = { Text("${strings.gamePickerFilterSelected} (${selectedPackages.size})", maxLines = 1) },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("game_whitelist_filter_selected")
+                    )
+                }
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
                     placeholder = { Text(strings.searchAppsHint) },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("game_whitelist_search_input")
                 )
                 LazyColumn(
                     modifier = Modifier

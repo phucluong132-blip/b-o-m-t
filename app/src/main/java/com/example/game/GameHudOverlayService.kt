@@ -16,6 +16,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.TrafficStats
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.TextUtils
@@ -96,6 +97,9 @@ class GameHudOverlayService : Service() {
     private var isAutoFadeEnabled: Boolean = true
     @Volatile
     private var thermalAlertThresholdC: Int = 42
+    @Volatile
+    private var isGameTurboCompatMode: Boolean = false
+    private var powerManager: PowerManager? = null
 
     private var cachedRefreshHz: Int = -1
     private var metricsJob: Job? = null
@@ -269,8 +273,9 @@ class GameHudOverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dp(6)
-            y = dp(120)
+            // Offset away from Xiaomi/HyperOS Game Turbo sidebar edge when compat mode is ON
+            x = if (isGameTurboCompatMode) dp(28) else dp(6)
+            y = if (isGameTurboCompatMode) dp(190) else dp(120)
         }
         layoutParams = params
 
@@ -695,6 +700,18 @@ class GameHudOverlayService : Service() {
                 val fadeChanged = isAutoFadeEnabled != prefs.hudAutoFadeEnabled
                 isAutoFadeEnabled = prefs.hudAutoFadeEnabled
                 thermalAlertThresholdC = prefs.thermalAlertThresholdC
+                val compatChanged = isGameTurboCompatMode != prefs.gameTurboCompatMode
+                isGameTurboCompatMode = prefs.gameTurboCompatMode
+                if (compatChanged && !isPositionLocked) {
+                    val container = rootContainer
+                    val params = layoutParams
+                    val wm = windowManager
+                    if (container != null && params != null && wm != null && container.isAttachedToWindow) {
+                        params.x = if (isGameTurboCompatMode) dp(28) else dp(6)
+                        params.y = if (isGameTurboCompatMode) dp(190) else dp(120)
+                        runCatching { wm.updateViewLayout(container, params) }
+                    }
+                }
                 if (fadeChanged) {
                     restoreHudOpacityAndScheduleFade(scheduleNext = isAutoFadeEnabled)
                 }
@@ -729,14 +746,26 @@ class GameHudOverlayService : Service() {
         collapsedMonitorJob = null
     }
 
+    private fun isDeviceInteractive(): Boolean {
+        val pm = powerManager ?: (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.also {
+            powerManager = it
+        }
+        return runCatching { pm?.isInteractive ?: true }.getOrDefault(true)
+    }
+
     private fun startCollapsedMonitor() {
         if (isExpanded || !isRunning) return
         if (collapsedMonitorJob?.isActive == true) return
         val app = application as? AegisApplication ?: return
         collapsedMonitorJob = serviceScope.launch {
             while (isActive && isRunning && !isExpanded) {
+                if (!isDeviceInteractive()) {
+                    delay(SCREEN_OFF_POLL_INTERVAL_MS)
+                    continue
+                }
                 delay(COLLAPSED_MONITOR_INTERVAL_MS)
                 if (!isActive || !isRunning || isExpanded) break
+                if (!isDeviceInteractive()) continue
                 app.gameBoosterSystemController.readFastHudMetrics(fastHudMetrics)
                 evaluateThermalAndRamAlerts(app)
             }
@@ -786,6 +815,10 @@ class GameHudOverlayService : Service() {
         metricsJob = serviceScope.launch {
             var tick = 0
             while (isActive && isRunning && isExpanded) {
+                if (!isDeviceInteractive()) {
+                    delay(SCREEN_OFF_POLL_INTERVAL_MS)
+                    continue
+                }
                 sampleTrafficStatsSpeed()
                 // Measure real TCP 1.1.1.1:53 ping immediately on expand and every 2nd tick (~3.6s)
                 if (tick % 2 == 0 && app != null) {
@@ -1161,6 +1194,7 @@ class GameHudOverlayService : Service() {
         private const val NOTIFICATION_ID_LOW_RAM_ALERT = 1015
         private const val METRICS_POLL_INTERVAL_MS = 1800L
         private const val COLLAPSED_MONITOR_INTERVAL_MS = 3500L
+        private const val SCREEN_OFF_POLL_INTERVAL_MS = 10_000L
         private const val AUTO_FADE_DELAY_MS = 3000L
         private const val AUTO_FADE_ALPHA = 0.45f
         private const val COLLAPSED_DOT_SIZE_DP = 40

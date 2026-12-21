@@ -166,6 +166,10 @@ class SecurityDataRepository(
         serverDao.updateCredentials(id, username, password)
     }
 
+    suspend fun updateCustomServerProfile(id: Long, name: String, host: String, port: Int) = withContext(Dispatchers.IO) {
+        serverDao.updateCustomProfile(id, name.trim(), host.trim(), port.coerceIn(1, 65535))
+    }
+
     suspend fun addCustomRule(domain: String, category: RuleCategory) = withContext(Dispatchers.IO) {
         val normalized = domain.trim().lowercase()
             .removePrefix("https://")
@@ -394,6 +398,11 @@ class SecurityDataRepository(
         prefsRepo.setLastSeenWhatsNewVersion(versionName)
     suspend fun applySecurityQuickMode(mode: com.example.data.preferences.SecurityQuickMode) =
         prefsRepo.applySecurityQuickMode(mode)
+    suspend fun setAppLockEnabled(enabled: Boolean) = prefsRepo.setAppLockEnabled(enabled)
+    suspend fun setCustomDnsLists(blocklist: Set<String>, allowlist: Set<String>) =
+        prefsRepo.setCustomDnsLists(blocklist, allowlist)
+    suspend fun toggleFavoriteServerId(serverId: Long) = prefsRepo.toggleFavoriteServerId(serverId)
+    suspend fun removeFavoriteServerId(serverId: Long) = prefsRepo.removeFavoriteServerId(serverId)
 
     suspend fun exportFullBackupJson(): String = withContext(Dispatchers.IO) {
         val prefs = prefsRepo.preferencesFlow.first()

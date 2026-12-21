@@ -155,6 +155,29 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _allApps = MutableStateFlow<List<InstalledAppItem>>(emptyList())
 
+    private val _permissionAuditEntries = MutableStateFlow<List<com.example.system.SensitiveAppEntry>>(emptyList())
+    val permissionAuditEntries: StateFlow<List<com.example.system.SensitiveAppEntry>> =
+        _permissionAuditEntries.asStateFlow()
+
+    private val _hasScannedPermissions = MutableStateFlow(false)
+    val hasScannedPermissions: StateFlow<Boolean> = _hasScannedPermissions.asStateFlow()
+
+    private val _isScanningPermissions = MutableStateFlow(false)
+    val isScanningPermissions: StateFlow<Boolean> = _isScanningPermissions.asStateFlow()
+
+    private val _sideloadAuditEntries = MutableStateFlow<List<com.example.system.SideloadAppEntry>>(emptyList())
+    val sideloadAuditEntries: StateFlow<List<com.example.system.SideloadAppEntry>> =
+        _sideloadAuditEntries.asStateFlow()
+
+    private val _hasScannedSideload = MutableStateFlow(false)
+    val hasScannedSideload: StateFlow<Boolean> = _hasScannedSideload.asStateFlow()
+
+    private val _isScanningSideload = MutableStateFlow(false)
+    val isScanningSideload: StateFlow<Boolean> = _isScanningSideload.asStateFlow()
+
+    val securityLogEntries: StateFlow<List<com.example.system.SecurityLogEntry>> =
+        com.example.system.SecurityLogStore.entriesFlow
+
     val topTrackingApps: StateFlow<List<AppTrackerInsight>> = combine(
         threatLogs,
         _allApps
@@ -332,6 +355,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         get() = wgManager.isTunnelRunning || openVpnManager.isTunnelRunning || ikev2Manager.isTunnelRunning
 
     init {
+        com.example.system.SecurityLogStore.ensureLoaded(app)
         viewModelScope.launch {
             runCatching { repository.ensureSeeded() }
             refreshPublicIp()
@@ -927,9 +951,11 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                 val latestPrefs = preferences.value
                 val compatMode = latestPrefs.gameTurboCompatMode
                 val profile = latestPrefs.perGameProfiles[game.packageName]
+                val effectiveAutoHud = (profile?.autoHud ?: latestPrefs.gameFloatingHudEnabled) &&
+                    gameBoosterSystemController.hasOverlayPermission()
                 if (compatMode) {
-                    // Yield HUD, DND, brightness, and rotation lock to the device's built-in Game Turbo.
-                    GameHudOverlayService.stop(app)
+                    // Keep Game Turbo in charge of DND/rotation/brightness, while still allowing
+                    // our lightweight FPS/Ping HUD shifted clear of the Game Turbo sidebar.
                     _lastBoostExecution.value = null
                     refreshSystemTelemetry()
                 } else {
@@ -937,8 +963,6 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                         gameBoosterSystemController.hasWriteSettingsPermission()
                     val effectiveBrightnessLock = (profile?.brightnessLock ?: false) &&
                         gameBoosterSystemController.hasWriteSettingsPermission()
-                    val effectiveAutoHud = (profile?.autoHud ?: latestPrefs.gameFloatingHudEnabled) &&
-                        gameBoosterSystemController.hasOverlayPermission()
 
                     val boostExec = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                         gameBoosterSystemController.performSystemBoost(
@@ -951,10 +975,9 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     _lastBoostExecution.value = boostExec
                     refreshSystemTelemetry()
-
-                    if (effectiveAutoHud) {
-                        GameHudOverlayService.start(app)
-                    }
+                }
+                if (effectiveAutoHud) {
+                    GameHudOverlayService.start(app)
                 }
 
                 vpnControlMutex.withLock {
@@ -1148,12 +1171,6 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setGameFloatingHudEnabled(enabled: Boolean) {
         viewModelScope.launch {
-            if (enabled && preferences.value.gameTurboCompatMode) {
-                runCatching { repository.setGameFloatingHudEnabled(false) }
-                GameHudOverlayService.stop(app)
-                refreshSystemTelemetry()
-                return@launch
-            }
             if (enabled && !gameBoosterSystemController.hasOverlayPermission()) {
                 runCatching { repository.setGameFloatingHudEnabled(false) }
                 refreshSystemTelemetry()
@@ -1172,10 +1189,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     fun setGameTurboCompatMode(enabled: Boolean) {
         viewModelScope.launch {
             runCatching { repository.setGameTurboCompatMode(enabled) }
-            if (enabled) {
-                GameHudOverlayService.stop(app)
-                runCatching { repository.setGameFloatingHudEnabled(false) }
-            }
+            // Keep existing HUD visible if enabled; GameHudOverlayService shifts edge offset automatically.
             refreshSystemTelemetry()
         }
     }
@@ -1245,8 +1259,10 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             val state = vpnState.value
             val isActiveForGame = (state.isGameBoosterActive || state.isGameNetworkFirewallActive) &&
                 state.boostedGamePackage == profile.packageName
-            if (isActiveForGame && !preferences.value.gameTurboCompatMode) {
-                if (gameBoosterSystemController.hasWriteSettingsPermission()) {
+            if (isActiveForGame) {
+                if (!preferences.value.gameTurboCompatMode &&
+                    gameBoosterSystemController.hasWriteSettingsPermission()
+                ) {
                     gameBoosterSystemController.applyRotationLock(profile.rotationLock, activity)
                     gameBoosterSystemController.applyBrightnessLock(
                         lockBrightness = profile.brightnessLock,
@@ -1305,21 +1321,27 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun runQuickDnsLatencyCheck() {
+        runQuickConnectionCheck()
+    }
+
+    fun runQuickConnectionCheck(onDone: ((Int, String) -> Unit)? = null) {
         viewModelScope.launch {
             _isCheckingQuickDns.value = true
             try {
                 val isVpn = vpnState.value.connectionState == VpnConnectionState.CONNECTED
                 val isLocalDns = isVpn && !isAnyRemoteTunnelRunning
+                val provider = preferences.value.dnsProvider
                 val res = auditEngine.runQuickDnsAndLatencyCheck(
                     vpnActive = isVpn,
                     isLocalDnsOnly = isLocalDns,
-                    selectedDnsProvider = preferences.value.dnsProvider
+                    selectedDnsProvider = provider
                 )
                 _quickDnsCheckResult.value = res
+                onDone?.invoke(res.latencyMs, provider.label)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Throwable) {
-                // Keep UI responsive
+                onDone?.invoke(-1, preferences.value.dnsProvider.label)
             } finally {
                 _isCheckingQuickDns.value = false
             }
@@ -1684,9 +1706,59 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             vpnControlMutex.withLock {
                 val wasSelected = serverProfiles.value.firstOrNull { it.id == id }?.isSelected == true
                 runCatching { repository.deleteCustomServer(id) }
+                runCatching { repository.removeFavoriteServerId(id) }
                 if (wasSelected && vpnState.value.connectionState == VpnConnectionState.CONNECTED) {
                     startVpnServiceLocked()
                 }
+            }
+        }
+    }
+
+    fun toggleFavoriteServer(serverId: Long) {
+        viewModelScope.launch {
+            runCatching { repository.toggleFavoriteServerId(serverId) }
+        }
+    }
+
+    fun updateCustomServerProfile(id: Long, name: String, host: String, port: Int) {
+        viewModelScope.launch {
+            if (name.isBlank() || host.isBlank() || port !in 1..65535) return@launch
+            runCatching { repository.updateCustomServerProfile(id, name, host, port) }
+        }
+    }
+
+    fun pingSingleServer(profile: VpnServerProfile) {
+        viewModelScope.launch {
+            val ms = runCatching {
+                auditEngine.measureTcpLatency(profile.host, profile.port, timeoutMs = 1500)
+            }.getOrDefault(-1)
+            runCatching { repository.updateServerLatency(profile.id, if (ms > 0) ms else -1) }
+        }
+    }
+
+    fun selectFastestServer() {
+        viewModelScope.launch {
+            _isPingingServers.value = true
+            try {
+                val list = serverProfiles.value
+                val measuredList = list.map { server ->
+                    val ms = runCatching {
+                        auditEngine.measureTcpLatency(server.host, server.port, timeoutMs = 1200)
+                    }.getOrDefault(-1)
+                    val normalized = if (ms > 0) ms else -1
+                    runCatching { repository.updateServerLatency(server.id, normalized) }
+                    server.copy(latencyMs = normalized)
+                }
+                val fastest = com.example.ui.screens.ServersFilterHelper.pickFastestServer(measuredList)
+                if (fastest != null) {
+                    selectServer(fastest)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Ignore transient ping errors
+            } finally {
+                _isPingingServers.value = false
             }
         }
     }
@@ -1697,10 +1769,10 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val list = serverProfiles.value
                 for (server in list) {
-                    val ms = auditEngine.measureTcpLatency(server.host, server.port)
-                    if (ms > 0) {
-                        repository.updateServerLatency(server.id, ms)
-                    }
+                    val ms = runCatching {
+                        auditEngine.measureTcpLatency(server.host, server.port, timeoutMs = 1500)
+                    }.getOrDefault(-1)
+                    runCatching { repository.updateServerLatency(server.id, if (ms > 0) ms else -1) }
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -1709,6 +1781,138 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             } finally {
                 _isPingingServers.value = false
             }
+        }
+    }
+
+    fun setAppLockEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching { repository.setAppLockEnabled(enabled) }
+        }
+    }
+
+    fun addCustomDnsBlockDomain(rawDomain: String, onError: (String?) -> Unit) {
+        val current = preferences.value
+        val result = com.example.vpn.CustomDnsRulesHelper.addToBlocklist(
+            blocklist = current.customDnsBlocklist,
+            allowlist = current.customDnsAllowlist,
+            rawDomain = rawDomain
+        )
+        result.fold(
+            onSuccess = { (nextBlock, nextAllow) ->
+                viewModelScope.launch {
+                    runCatching { repository.setCustomDnsLists(nextBlock, nextAllow) }
+                    com.example.system.SecurityLogStore.appendEvent(
+                        context = app,
+                        type = com.example.system.SecurityLogType.DNS_RULE_CHANGE,
+                        message = "Block: ${rawDomain.trim()}"
+                    )
+                    notifyServiceReloadRules()
+                }
+                onError(null)
+            },
+            onFailure = { err -> onError(err.message) }
+        )
+    }
+
+    fun addCustomDnsAllowDomain(rawDomain: String, onError: (String?) -> Unit) {
+        val current = preferences.value
+        val result = com.example.vpn.CustomDnsRulesHelper.addToAllowlist(
+            blocklist = current.customDnsBlocklist,
+            allowlist = current.customDnsAllowlist,
+            rawDomain = rawDomain
+        )
+        result.fold(
+            onSuccess = { (nextBlock, nextAllow) ->
+                viewModelScope.launch {
+                    runCatching { repository.setCustomDnsLists(nextBlock, nextAllow) }
+                    com.example.system.SecurityLogStore.appendEvent(
+                        context = app,
+                        type = com.example.system.SecurityLogType.DNS_RULE_CHANGE,
+                        message = "Allow: ${rawDomain.trim()}"
+                    )
+                    notifyServiceReloadRules()
+                }
+                onError(null)
+            },
+            onFailure = { err -> onError(err.message) }
+        )
+    }
+
+    fun removeCustomDnsDomain(domain: String) {
+        val current = preferences.value
+        val (nextBlock, nextAllow) = com.example.vpn.CustomDnsRulesHelper.removeDomain(
+            blocklist = current.customDnsBlocklist,
+            allowlist = current.customDnsAllowlist,
+            domain = domain
+        )
+        viewModelScope.launch {
+            runCatching { repository.setCustomDnsLists(nextBlock, nextAllow) }
+            com.example.system.SecurityLogStore.appendEvent(
+                context = app,
+                type = com.example.system.SecurityLogType.DNS_RULE_CHANGE,
+                message = "Removed: ${domain.trim()}"
+            )
+            notifyServiceReloadRules()
+        }
+    }
+
+    fun scanSensitivePermissions() {
+        if (_isScanningPermissions.value) return
+        viewModelScope.launch {
+            _isScanningPermissions.value = true
+            try {
+                val scanned = com.example.system.PermissionAuditHelper.scanUserInstalledApps(app)
+                _permissionAuditEntries.value = scanned
+                _hasScannedPermissions.value = true
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                _hasScannedPermissions.value = true
+            } finally {
+                _isScanningPermissions.value = false
+            }
+        }
+    }
+
+    fun scanSideloadedApps() {
+        if (_isScanningSideload.value) return
+        viewModelScope.launch {
+            _isScanningSideload.value = true
+            try {
+                val scanned = com.example.system.SideloadAuditHelper.scanSideloadedApps(app)
+                _sideloadAuditEntries.value = scanned
+                _hasScannedSideload.value = true
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                _hasScannedSideload.value = true
+            } finally {
+                _isScanningSideload.value = false
+            }
+        }
+    }
+
+    fun clearSecurityLog() {
+        com.example.system.SecurityLogStore.clear(app)
+    }
+
+    fun panicReset(onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            runCatching { com.example.location.MockLocationService.stop(app) }
+            runCatching { GameHudOverlayService.stop(app) }
+            runCatching { gameBoosterSystemController.restoreSystemOptimizations(null) }
+            _lastBoostExecution.value = null
+            vpnControlMutex.withLock {
+                stopVpnServiceLocked()
+            }
+            val isVi = preferences.value.language == AppLanguage.VI
+            com.example.system.SecurityLogStore.appendEvent(
+                context = app,
+                type = com.example.system.SecurityLogType.PANIC_RESET,
+                message = if (isVi) "Đã đặt lại an toàn toàn bộ dịch vụ" else "Panic reset: all services stopped"
+            )
+            refreshSystemTelemetry()
+            onDone()
         }
     }
 
@@ -1989,6 +2193,13 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         viewModelScope.launch {
             runCatching { repository.applySecurityQuickMode(mode) }
+            if (mode != com.example.data.preferences.SecurityQuickMode.NONE) {
+                com.example.system.SecurityLogStore.appendEvent(
+                    context = app,
+                    type = com.example.system.SecurityLogType.QUICK_MODE,
+                    message = "Quick Mode: ${mode.name}"
+                )
+            }
             if (vpnState.value.connectionState == VpnConnectionState.CONNECTED) {
                 restartVpnIfConnected()
             }

@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GppGood
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.PauseCircleOutline
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
@@ -71,6 +72,7 @@ import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -201,6 +203,7 @@ fun ShieldScreen(
     onExportRulePack: () -> Unit = {},
     onImportRulePack: () -> Unit = {},
     onSelectQuickMode: (SecurityQuickMode) -> Unit = {},
+    onQuickConnectionCheck: () -> Unit = onRunQuickDnsCheck,
     onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -213,6 +216,7 @@ fun ShieldScreen(
     var showSnoozePickerDialog by remember { mutableStateOf(false) }
     var pendingWhitelistLog by remember { mutableStateOf<ThreatLogEntity?>(null) }
     var showExtendedFilters by remember { mutableStateOf(false) }
+    var statsSectionExpanded by rememberSaveable { mutableStateOf(false) }
     var filtersSectionExpanded by rememberSaveable { mutableStateOf(false) }
     var toolsSectionExpanded by rememberSaveable { mutableStateOf(false) }
 
@@ -486,6 +490,12 @@ fun ShieldScreen(
                         selectedIsLocalDnsOnly = isLocalDns,
                         elapsedSeconds = elapsedSeconds,
                         snoozeMinutes = preferences.snoozeDurationMinutes,
+                        isCheckingConnection = isCheckingQuickDns,
+                        quickDnsResult = quickDnsResult,
+                        onCheckConnection = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onQuickConnectionCheck()
+                        },
                         onToggle = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             onToggleVpn()
@@ -502,41 +512,6 @@ fun ShieldScreen(
                     )
                 }
 
-                // 3 Core KPI in a clean single-row bar with dividers
-                item {
-                    VeloGlassCard(shape = MaterialTheme.shapes.medium) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(IntrinsicSize.Min)
-                                .padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            TelemetryStatColumn(
-                                label = strings.adsBlockedLabel,
-                                value = "$totalBlockedDisplay",
-                                valueColor = if (totalBlockedDisplay > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(0.95f)
-                            )
-                            VerticalDivider(color = veloColors.subtleDivider)
-                            TelemetryStatColumn(
-                                label = strings.dataSavedLabel,
-                                value = formatBytes(savedBytesDisplay),
-                                valueColor = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(0.95f)
-                            )
-                            VerticalDivider(color = veloColors.subtleDivider)
-                            TelemetryStatColumn(
-                                label = strings.liveSpeedLabel,
-                                value = "↓${formatSpeedCompact(vpnState.rxSpeedBytesPerSec)} ↑${formatSpeedCompact(vpnState.txSpeedBytesPerSec)}",
-                                valueColor = MaterialTheme.colorScheme.onSurface,
-                                valueFontSizeSp = 12f,
-                                modifier = Modifier.weight(1.15f)
-                            )
-                        }
-                    }
-                }
-
                 // 3 Quick Modes bar (Max Security / Gaming / Battery Saver)
                 item {
                     QuickModesRow(
@@ -546,6 +521,81 @@ fun ShieldScreen(
                             onSelectQuickMode(mode)
                         }
                     )
+                }
+
+                // Default-collapsed Section: Stats, 7-day chart & recent blocked logs
+                item {
+                    VeloCollapsibleSectionHeader(
+                        icon = Icons.Filled.TrackChanges,
+                        title = strings.shieldSectionStatsTitle,
+                        summary = String.format(
+                            strings.shieldSectionStatsSummaryFormat,
+                            totalBlockedDisplay,
+                            formatBytes(savedBytesDisplay)
+                        ),
+                        badgeText = if (threatLogs.isNotEmpty()) "${threatLogs.size}" else null,
+                        expanded = statsSectionExpanded,
+                        onToggle = { statsSectionExpanded = !statsSectionExpanded },
+                        testTag = "shield_section_stats_header"
+                    )
+                }
+
+                item {
+                    AnimatedVisibility(
+                        visible = statsSectionExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            VeloGlassCard(shape = MaterialTheme.shapes.medium) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(IntrinsicSize.Min)
+                                        .padding(vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    TelemetryStatColumn(
+                                        label = strings.adsBlockedLabel,
+                                        value = "$totalBlockedDisplay",
+                                        valueColor = if (totalBlockedDisplay > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(0.95f)
+                                    )
+                                    VerticalDivider(color = veloColors.subtleDivider)
+                                    TelemetryStatColumn(
+                                        label = strings.dataSavedLabel,
+                                        value = formatBytes(savedBytesDisplay),
+                                        valueColor = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(0.95f)
+                                    )
+                                    VerticalDivider(color = veloColors.subtleDivider)
+                                    TelemetryStatColumn(
+                                        label = strings.liveSpeedLabel,
+                                        value = "↓${formatSpeedCompact(vpnState.rxSpeedBytesPerSec)} ↑${formatSpeedCompact(vpnState.txSpeedBytesPerSec)}",
+                                        valueColor = MaterialTheme.colorScheme.onSurface,
+                                        valueFontSizeSp = 12f,
+                                        modifier = Modifier.weight(1.15f)
+                                    )
+                                }
+                            }
+                            DailyStatsMiniCard(
+                                stats7Days = dailyStats7Days,
+                                onOpenHistorySheet = { activeSheet = ShieldSheetType.STATS_HISTORY },
+                                modifier = Modifier.testTag("daily_stats_mini_card")
+                            )
+                            if (threatLogs.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    threatLogs.take(3).forEach { log ->
+                                        ThreatLogRow(
+                                            log = log,
+                                            nowMillis = nowMillis,
+                                            onClickAllowlist = { pendingWhitelistLog = log }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // Collapsible Section 1: Filters, 7-day chart & recent blocked logs
@@ -585,22 +635,6 @@ fun ShieldScreen(
                                 onToggleSocialBlock = onToggleSocialBlock,
                                 onToggleGamblingBlock = onToggleGamblingBlock
                             )
-                            DailyStatsMiniCard(
-                                stats7Days = dailyStats7Days,
-                                onOpenHistorySheet = { activeSheet = ShieldSheetType.STATS_HISTORY },
-                                modifier = Modifier.testTag("daily_stats_mini_card")
-                            )
-                            if (threatLogs.isNotEmpty()) {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    threatLogs.take(2).forEach { log ->
-                                        ThreatLogRow(
-                                            log = log,
-                                            nowMillis = nowMillis,
-                                            onClickAllowlist = { pendingWhitelistLog = log }
-                                        )
-                                    }
-                                }
-                            }
                         }
                     }
                 }
@@ -870,6 +904,9 @@ private fun HeroShieldCard(
     selectedIsLocalDnsOnly: Boolean,
     elapsedSeconds: Long,
     snoozeMinutes: Int,
+    isCheckingConnection: Boolean,
+    quickDnsResult: QuickDnsLatencyResult?,
+    onCheckConnection: () -> Unit,
     onToggle: () -> Unit,
     onQuickPause5m: () -> Unit,
     onResumeQuickPause: () -> Unit,
@@ -1070,59 +1107,112 @@ private fun HeroShieldCard(
                 )
 
                 AnimatedVisibility(visible = isConnected) {
-                    Row(
+                    Column(
                         modifier = Modifier.padding(top = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = veloColors.emeraldDim
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = veloColors.emeraldDim
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Lock,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = formatElapsed(elapsedSeconds),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+
+                            val pauseLabel = String.format(strings.quickPauseFormat, snoozeMinutes)
+                            OutlinedButton(
+                                onClick = onQuickPause5m,
+                                border = BorderStroke(1.dp, veloColors.glassBorder),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("quick_pause_5m_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Lock,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(14.dp)
+                                    imageVector = Icons.Filled.PauseCircleOutline,
+                                    contentDescription = pauseLabel,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = formatElapsed(elapsedSeconds),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                    color = MaterialTheme.colorScheme.primary
+                                    text = pauseLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
 
-                        val pauseLabel = String.format(strings.quickPauseFormat, snoozeMinutes)
+                        // Compact "Check connection" action button while VPN is active
                         OutlinedButton(
-                            onClick = onQuickPause5m,
-                            border = BorderStroke(1.dp, veloColors.glassBorder),
+                            onClick = onCheckConnection,
+                            enabled = !isCheckingConnection,
+                            border = BorderStroke(1.dp, veloColors.emerald.copy(alpha = 0.4f)),
                             colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.onSurface
+                                containerColor = veloColors.emeraldDim.copy(alpha = 0.5f),
+                                contentColor = veloColors.emerald
                             ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
-                                .testTag("quick_pause_5m_button")
+                                .testTag("shield_check_connection_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.PauseCircleOutline,
-                                contentDescription = pauseLabel,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = pauseLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                            if (isCheckingConnection) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = veloColors.emerald
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = strings.shieldCheckingConnection,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.NetworkCheck,
+                                    contentDescription = strings.shieldCheckConnectionButton,
+                                    tint = veloColors.emerald,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                val label = if (quickDnsResult != null && quickDnsResult.latencyMs > 0) {
+                                    "${strings.shieldCheckConnectionButton} • ${quickDnsResult.latencyMs}ms"
+                                } else {
+                                    strings.shieldCheckConnectionButton
+                                }
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
                 }
@@ -1534,6 +1624,24 @@ private fun QuickModesRow(
                     }
                 }
             }
+        }
+        val activeDesc = when (activeMode) {
+            SecurityQuickMode.MAX_SECURITY -> strings.quickModeDescMaxSecurity
+            SecurityQuickMode.GAMING -> strings.quickModeDescGaming
+            SecurityQuickMode.BATTERY_SAVER -> strings.quickModeDescBatterySaver
+            SecurityQuickMode.NONE -> ""
+        }
+        if (activeDesc.isNotBlank()) {
+            Text(
+                text = activeDesc,
+                style = MaterialTheme.typography.labelSmall,
+                color = veloColors.emerald,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .padding(horizontal = 4.dp)
+                    .testTag("quick_mode_active_desc")
+            )
         }
     }
 }

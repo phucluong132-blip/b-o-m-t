@@ -42,6 +42,9 @@ interface VpnServerDao {
     @Query("UPDATE vpn_server_profiles SET authUsername = :username, authPassword = :password WHERE id = :id")
     suspend fun updateCredentials(id: Long, username: String, password: String)
 
+    @Query("UPDATE vpn_server_profiles SET name = :name, host = :host, port = :port WHERE id = :id AND isCustom = 1")
+    suspend fun updateCustomProfile(id: Long, name: String, host: String, port: Int)
+
     @Query("UPDATE vpn_server_profiles SET name = :newName WHERE isLocalDnsOnly = 1 AND isCustom = 0")
     suspend fun updateDefaultLocalProfileName(newName: String)
 

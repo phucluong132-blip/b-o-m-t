@@ -699,6 +699,11 @@ class MockLocationService : Service() {
             }
             runCatching {
                 ContextCompat.startForegroundService(appCtx, intent)
+                com.example.system.SecurityLogStore.appendEvent(
+                    context = appCtx,
+                    type = com.example.system.SecurityLogType.FAKE_GPS_ON,
+                    message = "Fake GPS ON (%.4f, %.4f)".format(java.util.Locale.US, latitude, longitude)
+                )
             }.onFailure { err ->
                 Log.w(TAG, "Unable to start MockLocationService", err)
                 _state.value = _state.value.copy(isRunning = false, errorMessage = err.message)
@@ -720,6 +725,7 @@ class MockLocationService : Service() {
         }
 
         fun stop(context: Context) {
+            val wasRunning = _state.value.isRunning
             _state.value = _state.value.copy(
                 isRunning = false,
                 activeProvidersLabel = "",
@@ -731,6 +737,13 @@ class MockLocationService : Service() {
                 errorMessage = null
             )
             val appCtx = context.applicationContext
+            if (wasRunning) {
+                com.example.system.SecurityLogStore.appendEvent(
+                    context = appCtx,
+                    type = com.example.system.SecurityLogType.FAKE_GPS_OFF,
+                    message = "Fake GPS OFF"
+                )
+            }
             runCatching {
                 appCtx.startService(
                     Intent(appCtx, MockLocationService::class.java).apply {

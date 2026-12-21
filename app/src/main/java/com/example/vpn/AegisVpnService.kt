@@ -22,8 +22,11 @@ import com.example.data.local.RuleCategory
 import com.example.data.local.VpnProtocol
 import com.example.data.preferences.AppLanguage
 import com.example.data.preferences.DnsProvider
+import com.example.data.preferences.SecurityQuickMode
 import com.example.data.preferences.SplitTunnelMode
 import com.example.data.repository.SecurityDataRepository
+import com.example.system.SecurityLogStore
+import com.example.system.SecurityLogType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -87,6 +90,8 @@ class AegisVpnService : VpnService() {
     private var vpnInterface: ParcelFileDescriptor? = null
     @Volatile
     private var activeDnsProvider: DnsProvider = DnsProvider.ADGUARD
+    @Volatile
+    private var lowLatencyGamingMode: Boolean = false
     @Volatile
     private var systemDnsServers: List<String> = emptyList()
     private var tunnelJob: Job? = null
@@ -387,6 +392,7 @@ class AegisVpnService : VpnService() {
                 val stateHolder = app.vpnStateHolder
                 repo.ensureSeeded()
                 val prefs = repo.preferencesFlow.first()
+                lowLatencyGamingMode = prefs.activeQuickMode == SecurityQuickMode.GAMING || prefs.gameBoosterEnabled
                 val profile = repo.getSelectedServer()
                 if (profile != null && !profile.isLocalDnsOnly && profile.rawConfig.isNotBlank()) {
                     isRunning = false
@@ -543,6 +549,15 @@ class AegisVpnService : VpnService() {
                     VIRTUAL_DNS_V4
                 }
                 stateHolder.setConnected(activeDnsBadge)
+                SecurityLogStore.appendEvent(
+                    context = this@AegisVpnService,
+                    type = SecurityLogType.VPN_ON,
+                    message = if (prefs.language == AppLanguage.VI) {
+                        "Đã bật VPN • $profileName"
+                    } else {
+                        "VPN connected • $profileName"
+                    }
+                )
 
                 val fallbackDnsIp = prefs.dnsProvider.ipAddress.takeIf { it.contains('.') } ?: "1.1.1.1"
 
@@ -593,6 +608,7 @@ class AegisVpnService : VpnService() {
                 ) { rules, prefs -> rules to prefs }
                     .collect { (rules, prefs) ->
                         activeDnsProvider = prefs.dnsProvider
+                        lowLatencyGamingMode = prefs.activeQuickMode == SecurityQuickMode.GAMING || prefs.gameBoosterEnabled
                         if (prefs.dnsProvider == DnsProvider.DEFAULT) {
                             systemDnsServers = resolveUnderlyingSystemDnsServers()
                         }
@@ -608,6 +624,7 @@ class AegisVpnService : VpnService() {
         val rules = app.repository.getEnabledRules()
         val prefs = app.repository.preferencesFlow.first()
         activeDnsProvider = prefs.dnsProvider
+        lowLatencyGamingMode = prefs.activeQuickMode == SecurityQuickMode.GAMING || prefs.gameBoosterEnabled
         systemDnsServers = resolveUnderlyingSystemDnsServers()
         filterEngine.updateRules(rules, prefs)
     }
@@ -695,39 +712,49 @@ class AegisVpnService : VpnService() {
                             val dnsReplyScratch = acquireScratchBuffer()
                             try {
                                 val decision = filterEngine.evaluate(parsed.queryDomain)
+                                val gamingFastPath = lowLatencyGamingMode
                                 val dnsReplyLength: Int = if (decision.isBlocked) {
                                     val cat = decision.matchedCategory ?: RuleCategory.CUSTOM_BLOCK
-                                    val attribution = AppAttributionHelper.resolveForDnsPacket(
-                                        this@AegisVpnService,
-                                        parsed
-                                    )
-                                    app.vpnStateHolder.recordBlocked(
-                                        isAd = (cat == RuleCategory.AD || cat == RuleCategory.SOCIAL_TRACKER),
-                                        appPackageName = attribution.packageName
-                                    )
-                                    app.vpnStateHolder.recordDnsLogInMemory(
-                                        domain = parsed.queryDomain,
-                                        categoryName = cat.name,
-                                        blocked = true,
-                                        appPackageName = attribution.packageName
-                                    )
-                                    runCatching {
-                                        app.repository.recordThreatLog(
-                                            domain = parsed.queryDomain,
-                                            category = cat,
-                                            actionTaken = "BLOCKED",
-                                            appPackageName = attribution.packageName,
-                                            appLabel = attribution.appLabel
+                                    if (gamingFastPath) {
+                                        app.vpnStateHolder.recordBlocked(
+                                            isAd = (cat == RuleCategory.AD || cat == RuleCategory.SOCIAL_TRACKER),
+                                            appPackageName = ""
                                         )
+                                    } else {
+                                        val attribution = AppAttributionHelper.resolveForDnsPacket(
+                                            this@AegisVpnService,
+                                            parsed
+                                        )
+                                        app.vpnStateHolder.recordBlocked(
+                                            isAd = (cat == RuleCategory.AD || cat == RuleCategory.SOCIAL_TRACKER),
+                                            appPackageName = attribution.packageName
+                                        )
+                                        app.vpnStateHolder.recordDnsLogInMemory(
+                                            domain = parsed.queryDomain,
+                                            categoryName = cat.name,
+                                            blocked = true,
+                                            appPackageName = attribution.packageName
+                                        )
+                                        runCatching {
+                                            app.repository.recordThreatLog(
+                                                domain = parsed.queryDomain,
+                                                category = cat,
+                                                actionTaken = "BLOCKED",
+                                                appPackageName = attribution.packageName,
+                                                appLabel = attribution.appLabel
+                                            )
+                                        }
                                     }
                                     DnsPacketProcessor.buildNxDomainDnsPayloadInto(parsed.dnsPayload, dnsReplyScratch)
                                 } else {
                                     app.vpnStateHolder.recordQueryAllowed()
-                                    app.vpnStateHolder.recordDnsLogInMemory(
-                                        domain = parsed.queryDomain,
-                                        categoryName = "ALLOWED",
-                                        blocked = false
-                                    )
+                                    if (!gamingFastPath) {
+                                        app.vpnStateHolder.recordDnsLogInMemory(
+                                            domain = parsed.queryDomain,
+                                            categoryName = "ALLOWED",
+                                            blocked = false
+                                        )
+                                    }
                                     forwardDnsWithFallbackInto(
                                         provider = activeDnsProvider,
                                         fallbackDnsIp = fallbackDnsIp,
@@ -914,6 +941,7 @@ class AegisVpnService : VpnService() {
     }
 
     private fun stopVpnTunnel() {
+        val wasRunning = isRunning
         isRunning = false
         unregisterPhysicalNetworkMonitor()
         activeWorkersJob?.cancel()
@@ -928,6 +956,14 @@ class AegisVpnService : VpnService() {
         clearPacketBuffers()
         val app = application as? AegisApplication
         app?.vpnStateHolder?.setDisconnected()
+        if (wasRunning) {
+            val isVi = app?.currentLanguageSnapshot() == AppLanguage.VI
+            SecurityLogStore.appendEvent(
+                context = this,
+                type = SecurityLogType.VPN_OFF,
+                message = if (isVi) "Đã ngắt kết nối VPN" else "VPN disconnected"
+            )
+        }
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf()
     }
