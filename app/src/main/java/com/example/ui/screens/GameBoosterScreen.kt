@@ -98,6 +98,7 @@ import com.example.game.GameBoosterSystemController
 import com.example.game.GameSystemTelemetry
 import com.example.game.ThermalSource
 import com.example.ui.components.AsyncAppIcon
+import com.example.ui.components.NetworkAccelerationCard
 import com.example.ui.components.OemBatteryWarningBanner
 import com.example.ui.components.VeloAmbientBackdrop
 import com.example.ui.components.VeloCollapsibleSectionHeader
@@ -151,6 +152,9 @@ fun GameBoosterScreen(
     onRelaunchGame: (InstalledAppItem) -> Unit = {},
     onStopBooster: (Activity?) -> Unit,
     onRefreshTelemetry: () -> Unit,
+    isMeasuringFastestDns: Boolean = false,
+    onToggleNetworkAcceleration: (Boolean) -> Unit = {},
+    onRetestFastestDns: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1201,6 +1205,20 @@ fun GameBoosterScreen(
                         exit = shrinkVertically() + fadeOut()
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            val bestName = vpnState.fastestDnsLabel.ifBlank {
+                                preferences.fastestDnsProviderName.takeIf { it.isNotBlank() }?.let { raw ->
+                                    runCatching { com.example.data.preferences.DnsProvider.valueOf(raw).label }.getOrNull()
+                                }.orEmpty()
+                            }
+                            val bestPing = if (vpnState.fastestDnsPingMs > 0) vpnState.fastestDnsPingMs else preferences.fastestDnsPingMs
+                            NetworkAccelerationCard(
+                                enabled = preferences.networkAccelerationEnabled,
+                                fastestDnsName = bestName,
+                                fastestDnsPingMs = bestPing,
+                                isMeasuring = isMeasuringFastestDns,
+                                onToggleEnabled = onToggleNetworkAcceleration,
+                                onRetestClick = onRetestFastestDns
+                            )
                             VeloGlassCard {
                                 Column(
                                     modifier = Modifier.padding(14.dp),

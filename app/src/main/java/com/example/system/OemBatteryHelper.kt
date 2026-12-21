@@ -81,7 +81,7 @@ object OemBatteryHelper {
                     title = "Giữ chạy nền trên HyperOS / MIUI",
                     batteryStep = "1. Pin → Không hạn chế (No restrictions).",
                     autoStartStep = "2. Bật Tự khởi chạy nền (Background autostart).",
-                    recentsLockStep = "3. Mở Đa nhiệm, nhấn giữ AegisGuard → chọn biểu tượng ổ khóa.",
+                    recentsLockStep = "3. Mở Đa nhiệm, nhấn giữ LDP VPN → chọn biểu tượng ổ khóa.",
                     batteryButtonLabel = "Không hạn chế pin",
                     autoStartButtonLabel = "Mở Tự khởi chạy"
                 )
@@ -91,7 +91,7 @@ object OemBatteryHelper {
                     title = "Giữ chạy nền trên Samsung One UI",
                     batteryStep = "1. Pin → chọn Không giới hạn (Unrestricted).",
                     autoStartStep = "2. Chăm sóc thiết bị → Giới hạn sử dụng nền → thêm vào Ứng dụng không bao giờ ngủ.",
-                    recentsLockStep = "3. Mở Đa nhiệm → chạm icon AegisGuard → Giữ mở (Keep open).",
+                    recentsLockStep = "3. Mở Đa nhiệm → chạm icon LDP VPN → Giữ mở (Keep open).",
                     batteryButtonLabel = "Không giới hạn pin",
                     autoStartButtonLabel = "Mở Cài đặt pin hãng"
                 )
@@ -101,7 +101,7 @@ object OemBatteryHelper {
                     title = "Giữ chạy nền trên ColorOS / Realme UI",
                     batteryStep = "1. Mức sử dụng pin → bật Cho phép hoạt động nền & Cho phép tự khởi chạy.",
                     autoStartStep = "2. Tắt Tự động đóng ứng dụng khi không dùng.",
-                    recentsLockStep = "3. Mở Đa nhiệm → dấu ⋮ trên thẻ AegisGuard → Khóa.",
+                    recentsLockStep = "3. Mở Đa nhiệm → dấu ⋮ trên thẻ LDP VPN → Khóa.",
                     batteryButtonLabel = "Không hạn chế pin",
                     autoStartButtonLabel = "Mở Tự khởi chạy"
                 )
@@ -109,9 +109,9 @@ object OemBatteryHelper {
                     vendor = vendor,
                     vendorName = name,
                     title = "Giữ chạy nền trên FuntouchOS / OriginOS",
-                    batteryStep = "1. Pin → Mức tiêu thụ pin nền cao → bật cho AegisGuard.",
-                    autoStartStep = "2. Quyền → Tự khởi chạy → cho phép AegisGuard.",
-                    recentsLockStep = "3. Mở Đa nhiệm → kéo xuống thẻ AegisGuard để Khóa.",
+                    batteryStep = "1. Pin → Mức tiêu thụ pin nền cao → bật cho LDP VPN.",
+                    autoStartStep = "2. Quyền → Tự khởi chạy → cho phép LDP VPN.",
+                    recentsLockStep = "3. Mở Đa nhiệm → kéo xuống thẻ LDP VPN để Khóa.",
                     batteryButtonLabel = "Không hạn chế pin",
                     autoStartButtonLabel = "Mở Tự khởi chạy"
                 )
@@ -121,15 +121,15 @@ object OemBatteryHelper {
                     title = "Giữ chạy nền trên EMUI / MagicOS",
                     batteryStep = "1. Pin → Khởi chạy ứng dụng → chuyển sang Quản lý thủ công.",
                     autoStartStep = "2. Bật đủ Tự khởi chạy, Khởi chạy phụ và Chạy nền.",
-                    recentsLockStep = "3. Mở Đa nhiệm → kéo xuống thẻ AegisGuard để Khóa.",
+                    recentsLockStep = "3. Mở Đa nhiệm → kéo xuống thẻ LDP VPN để Khóa.",
                     batteryButtonLabel = "Không hạn chế pin",
                     autoStartButtonLabel = "Mở Khởi chạy nền"
                 )
                 OemVendor.GENERIC -> OemBatteryGuide(
                     vendor = vendor,
                     vendorName = name,
-                    title = "Giữ AegisGuard chạy nền ổn định",
-                    batteryStep = "1. Chọn Không tối ưu hóa pin / Không giới hạn cho AegisGuard.",
+                    title = "Giữ LDP VPN chạy nền ổn định",
+                    batteryStep = "1. Chọn Không tối ưu hóa pin / Không giới hạn cho LDP VPN.",
                     autoStartStep = "2. Cho phép ứng dụng hoạt động nền trong Cài đặt ứng dụng.",
                     recentsLockStep = "3. Khóa ứng dụng trong màn hình Đa nhiệm nếu máy có tùy chọn này.",
                     batteryButtonLabel = "Không hạn chế pin",
@@ -143,8 +143,8 @@ object OemBatteryHelper {
                     vendorName = name,
                     title = "Keep Alive on HyperOS / MIUI",
                     batteryStep = "1. Battery saver → select No restrictions.",
-                    autoStartStep = "2. Enable Background autostart for AegisGuard.",
-                    recentsLockStep = "3. In Recents, long-press AegisGuard and tap the Lock icon.",
+                    autoStartStep = "2. Enable Background autostart for LDP VPN.",
+                    recentsLockStep = "3. In Recents, long-press LDP VPN and tap the Lock icon.",
                     batteryButtonLabel = "Unrestricted Battery",
                     autoStartButtonLabel = "Open Autostart"
                 )
@@ -154,7 +154,7 @@ object OemBatteryHelper {
                     title = "Keep Alive on Samsung One UI",
                     batteryStep = "1. Battery → select Unrestricted.",
                     autoStartStep = "2. Device Care → Background usage limits → add to Never sleeping apps.",
-                    recentsLockStep = "3. In Recents, tap the AegisGuard icon → Keep open.",
+                    recentsLockStep = "3. In Recents, tap the LDP VPN icon → Keep open.",
                     batteryButtonLabel = "Unrestricted Battery",
                     autoStartButtonLabel = "Open Device Care"
                 )
@@ -164,7 +164,7 @@ object OemBatteryHelper {
                     title = "Keep Alive on ColorOS / Realme UI",
                     batteryStep = "1. Battery usage → allow Background activity & Auto-launch.",
                     autoStartStep = "2. Disable auto-freeze / optimize when unused.",
-                    recentsLockStep = "3. In Recents, tap ⋮ on AegisGuard card → Lock.",
+                    recentsLockStep = "3. In Recents, tap ⋮ on LDP VPN card → Lock.",
                     batteryButtonLabel = "Unrestricted Battery",
                     autoStartButtonLabel = "Open Auto-launch"
                 )
@@ -173,8 +173,8 @@ object OemBatteryHelper {
                     vendorName = name,
                     title = "Keep Alive on FuntouchOS / OriginOS",
                     batteryStep = "1. Battery → allow High background power consumption.",
-                    autoStartStep = "2. Permissions → Autostart → enable AegisGuard.",
-                    recentsLockStep = "3. In Recents, swipe down on AegisGuard card to Lock.",
+                    autoStartStep = "2. Permissions → Autostart → enable LDP VPN.",
+                    recentsLockStep = "3. In Recents, swipe down on LDP VPN card to Lock.",
                     batteryButtonLabel = "Unrestricted Battery",
                     autoStartButtonLabel = "Open Autostart"
                 )
@@ -184,17 +184,17 @@ object OemBatteryHelper {
                     title = "Keep Alive on EMUI / MagicOS",
                     batteryStep = "1. Battery → App launch → switch to Manage manually.",
                     autoStartStep = "2. Enable Auto-launch, Secondary launch, and Run in background.",
-                    recentsLockStep = "3. In Recents, pull down on AegisGuard card to Lock.",
+                    recentsLockStep = "3. In Recents, pull down on LDP VPN card to Lock.",
                     batteryButtonLabel = "Unrestricted Battery",
                     autoStartButtonLabel = "Open App Launch"
                 )
                 OemVendor.GENERIC -> OemBatteryGuide(
                     vendor = vendor,
                     vendorName = name,
-                    title = "Keep AegisGuard Running Reliably",
+                    title = "Keep LDP VPN Running Reliably",
                     batteryStep = "1. Set Battery usage to Unrestricted / Not optimized.",
                     autoStartStep = "2. Allow background activity in App settings.",
-                    recentsLockStep = "3. Lock AegisGuard in Recents if your launcher supports it.",
+                    recentsLockStep = "3. Lock LDP VPN in Recents if your launcher supports it.",
                     batteryButtonLabel = "Unrestricted Battery",
                     autoStartButtonLabel = "Open App Settings"
                 )

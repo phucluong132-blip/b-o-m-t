@@ -27,7 +27,7 @@ object RulePackCodec {
         customRules: List<FilterRuleEntity>
     ): String {
         val root = JSONObject().apply {
-            put("app", "Velo VPN")
+            put("app", "LDP VPN")
             put("schemaVersion", SCHEMA_VERSION)
             put("exportedAtMillis", System.currentTimeMillis())
             put("dnsProvider", dnsProvider.name)
@@ -91,7 +91,7 @@ object RulePackCodec {
         }
 
         require(shields != null || dns != null || parsedRules.isNotEmpty()) {
-            "Invalid Velo VPN rule pack format."
+            "Invalid LDP VPN rule pack format."
         }
 
         RulePackPayload(

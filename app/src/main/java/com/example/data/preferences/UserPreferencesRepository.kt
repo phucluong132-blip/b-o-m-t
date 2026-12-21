@@ -70,6 +70,17 @@ enum class SecurityQuickMode {
     }
 }
 
+enum class MockLocationMode {
+    STATIC,
+    AUTO_RANDOM,
+    AUTO_SAVED_LIST;
+
+    companion object {
+        fun fromName(name: String?): MockLocationMode =
+            entries.firstOrNull { it.name == name } ?: STATIC
+    }
+}
+
 data class PerGameProfile(
     val packageName: String,
     val autoHud: Boolean = true,
@@ -144,7 +155,15 @@ data class UserSecurityPreferences(
     val appLockEnabled: Boolean = false,
     val customDnsBlocklist: Set<String> = emptySet(),
     val customDnsAllowlist: Set<String> = emptySet(),
-    val favoriteServerIds: Set<String> = emptySet()
+    val favoriteServerIds: Set<String> = emptySet(),
+    val networkAccelerationEnabled: Boolean = true,
+    val fastestDnsProviderName: String = "",
+    val fastestDnsPingMs: Int = -1,
+    val hotspotProxyEnabled: Boolean = false,
+    val mockLocationMode: MockLocationMode = MockLocationMode.STATIC,
+    val mockJumpIntervalSeconds: Int = 30,
+    val mockJumpRadiusMeters: Int = 2000,
+    val mockShuffleSavedList: Boolean = false
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -201,6 +220,14 @@ class UserPreferencesRepository(private val context: Context) {
         val CUSTOM_DNS_BLOCKLIST = stringSetPreferencesKey("custom_dns_blocklist")
         val CUSTOM_DNS_ALLOWLIST = stringSetPreferencesKey("custom_dns_allowlist")
         val FAVORITE_SERVER_IDS = stringSetPreferencesKey("favorite_server_ids")
+        val NETWORK_ACCELERATION_ENABLED = booleanPreferencesKey("network_acceleration_enabled")
+        val FASTEST_DNS_PROVIDER_NAME = stringPreferencesKey("fastest_dns_provider_name")
+        val FASTEST_DNS_PING_MS = intPreferencesKey("fastest_dns_ping_ms")
+        val HOTSPOT_PROXY_ENABLED = booleanPreferencesKey("hotspot_proxy_enabled")
+        val MOCK_LOCATION_MODE = stringPreferencesKey("mock_location_mode")
+        val MOCK_JUMP_INTERVAL_SECONDS = intPreferencesKey("mock_jump_interval_seconds")
+        val MOCK_JUMP_RADIUS_METERS = intPreferencesKey("mock_jump_radius_meters")
+        val MOCK_SHUFFLE_SAVED_LIST = booleanPreferencesKey("mock_shuffle_saved_list")
     }
 
     val preferencesFlow: Flow<UserSecurityPreferences> = context.aegisDataStore.data.map { prefs ->
@@ -273,7 +300,19 @@ class UserPreferencesRepository(private val context: Context) {
             appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: false,
             customDnsBlocklist = prefs[Keys.CUSTOM_DNS_BLOCKLIST] ?: emptySet(),
             customDnsAllowlist = prefs[Keys.CUSTOM_DNS_ALLOWLIST] ?: emptySet(),
-            favoriteServerIds = prefs[Keys.FAVORITE_SERVER_IDS] ?: emptySet()
+            favoriteServerIds = prefs[Keys.FAVORITE_SERVER_IDS] ?: emptySet(),
+            networkAccelerationEnabled = prefs[Keys.NETWORK_ACCELERATION_ENABLED] ?: true,
+            fastestDnsProviderName = prefs[Keys.FASTEST_DNS_PROVIDER_NAME].orEmpty(),
+            fastestDnsPingMs = prefs[Keys.FASTEST_DNS_PING_MS] ?: -1,
+            hotspotProxyEnabled = prefs[Keys.HOTSPOT_PROXY_ENABLED] ?: false,
+            mockLocationMode = MockLocationMode.fromName(prefs[Keys.MOCK_LOCATION_MODE]),
+            mockJumpIntervalSeconds = prefs[Keys.MOCK_JUMP_INTERVAL_SECONDS]?.takeIf {
+                it in VALID_JUMP_INTERVALS
+            } ?: 30,
+            mockJumpRadiusMeters = prefs[Keys.MOCK_JUMP_RADIUS_METERS]?.takeIf {
+                it in VALID_JUMP_RADIUS_METERS
+            } ?: 2000,
+            mockShuffleSavedList = prefs[Keys.MOCK_SHUFFLE_SAVED_LIST] ?: false
         )
     }
 
@@ -538,6 +577,39 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setNetworkAccelerationEnabled(enabled: Boolean) {
+        context.aegisDataStore.edit { it[Keys.NETWORK_ACCELERATION_ENABLED] = enabled }
+    }
+
+    suspend fun setFastestDnsResult(providerName: String, pingMs: Int) {
+        context.aegisDataStore.edit {
+            it[Keys.FASTEST_DNS_PROVIDER_NAME] = providerName
+            it[Keys.FASTEST_DNS_PING_MS] = pingMs
+        }
+    }
+
+    suspend fun setHotspotProxyEnabled(enabled: Boolean) {
+        context.aegisDataStore.edit { it[Keys.HOTSPOT_PROXY_ENABLED] = enabled }
+    }
+
+    suspend fun setMockLocationMode(mode: MockLocationMode) {
+        context.aegisDataStore.edit { it[Keys.MOCK_LOCATION_MODE] = mode.name }
+    }
+
+    suspend fun setMockJumpIntervalSeconds(seconds: Int) {
+        val valid = if (seconds in VALID_JUMP_INTERVALS) seconds else 30
+        context.aegisDataStore.edit { it[Keys.MOCK_JUMP_INTERVAL_SECONDS] = valid }
+    }
+
+    suspend fun setMockJumpRadiusMeters(meters: Int) {
+        val valid = if (meters in VALID_JUMP_RADIUS_METERS) meters else 2000
+        context.aegisDataStore.edit { it[Keys.MOCK_JUMP_RADIUS_METERS] = valid }
+    }
+
+    suspend fun setMockShuffleSavedList(shuffle: Boolean) {
+        context.aegisDataStore.edit { it[Keys.MOCK_SHUFFLE_SAVED_LIST] = shuffle }
+    }
+
     suspend fun applySecurityQuickMode(mode: SecurityQuickMode) {
         context.aegisDataStore.edit { prefs ->
             prefs[Keys.ACTIVE_QUICK_MODE] = mode.name
@@ -658,6 +730,8 @@ class UserPreferencesRepository(private val context: Context) {
 
     companion object {
         const val MAX_GAME_SESSIONS = 15
+        val VALID_JUMP_INTERVALS = listOf(10, 30, 60, 300)
+        val VALID_JUMP_RADIUS_METERS = listOf(500, 2000, 10000, 50000)
 
         fun encodePerGameProfiles(profiles: Map<String, PerGameProfile>): String {
             val array = JSONArray()

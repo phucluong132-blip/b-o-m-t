@@ -137,6 +137,9 @@ import com.example.vpn.GamingLatencyMeasurement
 import com.example.vpn.PublicIpInfo
 import com.example.vpn.QuickDnsLatencyResult
 import com.example.vpn.TunnelSpeedResult
+import com.example.ui.components.LiveMetricsChartCard
+import com.example.ui.components.NetworkAccelerationCard
+import com.example.ui.components.TunnelRoutingStatusBadge
 import com.example.vpn.VpnConnectionState
 import com.example.vpn.VpnRuntimeState
 import kotlinx.coroutines.delay
@@ -204,6 +207,9 @@ fun ShieldScreen(
     onImportRulePack: () -> Unit = {},
     onSelectQuickMode: (SecurityQuickMode) -> Unit = {},
     onQuickConnectionCheck: () -> Unit = onRunQuickDnsCheck,
+    isMeasuringFastestDns: Boolean = false,
+    onToggleNetworkAcceleration: (Boolean) -> Unit = {},
+    onRetestFastestDns: () -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -283,8 +289,8 @@ fun ShieldScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 680.dp),
-                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 96.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 92.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // Minimalist Frosted Header
                 item {
@@ -512,6 +518,16 @@ fun ShieldScreen(
                     )
                 }
 
+                // Tunnel routing status badge (Local Shield vs Foreign Tunnel + Port)
+                item {
+                    TunnelRoutingStatusBadge(
+                        isLocalDnsOnly = isLocalDns,
+                        serverName = selectedServer?.name ?: vpnState.activeProfileName,
+                        countryCode = selectedServer?.countryCode ?: vpnState.activeCountryCode,
+                        serverPort = selectedServer?.port ?: vpnState.activeServerPort
+                    )
+                }
+
                 // 3 Quick Modes bar (Max Security / Gaming / Battery Saver)
                 item {
                     QuickModesRow(
@@ -520,6 +536,33 @@ fun ShieldScreen(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSelectQuickMode(mode)
                         }
+                    )
+                }
+
+                // Network Acceleration card (compact MTU + auto fastest DNS + Retest)
+                item {
+                    val bestName = vpnState.fastestDnsLabel.ifBlank {
+                        preferences.fastestDnsProviderName.takeIf { it.isNotBlank() }?.let { raw ->
+                            runCatching { com.example.data.preferences.DnsProvider.valueOf(raw).label }.getOrNull()
+                        }.orEmpty()
+                    }
+                    val bestPing = if (vpnState.fastestDnsPingMs > 0) vpnState.fastestDnsPingMs else preferences.fastestDnsPingMs
+                    NetworkAccelerationCard(
+                        enabled = preferences.networkAccelerationEnabled,
+                        fastestDnsName = bestName,
+                        fastestDnsPingMs = bestPing,
+                        isMeasuring = isMeasuringFastestDns,
+                        onToggleEnabled = onToggleNetworkAcceleration,
+                        onRetestClick = onRetestFastestDns
+                    )
+                }
+
+                // Live Compose Canvas Network Speed/Ping & RAM % Chart
+                item {
+                    LiveMetricsChartCard(
+                        rxSpeedBytesPerSec = vpnState.rxSpeedBytesPerSec,
+                        txSpeedBytesPerSec = vpnState.txSpeedBytesPerSec,
+                        pingMs = quickDnsResult?.latencyMs ?: vpnState.fastestDnsPingMs
                     )
                 }
 

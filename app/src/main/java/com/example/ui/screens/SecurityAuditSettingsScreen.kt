@@ -74,6 +74,7 @@ import com.example.system.SideloadAppEntry
 import com.example.system.WifiSecuritySnapshot
 import com.example.ui.components.CustomDnsRulesCard
 import com.example.ui.components.DiagnosticsStatusCard
+import com.example.ui.components.HotspotProxyCard
 import com.example.ui.components.LocalSecurityLogCard
 import com.example.ui.components.OfflineMockLocationCard
 import com.example.ui.components.PanicResetCard
@@ -108,6 +109,12 @@ fun SecurityAuditSettingsScreen(
     onOpenAlwaysOnVpnSettings: () -> Unit,
     onSaveMockLocationCoordinates: (String, String) -> Unit = { _, _ -> },
     onSaveMockLocationFavorites: (List<com.example.location.MockLocationPreset>) -> Unit = {},
+    onSelectMockLocationMode: (com.example.data.preferences.MockLocationMode) -> Unit = {},
+    onSelectMockJumpInterval: (Int) -> Unit = {},
+    onSelectMockJumpRadius: (Int) -> Unit = {},
+    onToggleMockShuffleSaved: (Boolean) -> Unit = {},
+    hotspotProxyState: com.example.vpn.HotspotProxyState = com.example.vpn.HotspotProxyState(),
+    onToggleHotspotProxy: (Boolean) -> Unit = {},
     diagnosticsSnapshot: DiagnosticsSnapshot = DiagnosticsSnapshot(),
     onRefreshDiagnostics: () -> Unit = {},
     onOpenDeveloperOptions: () -> Unit = {},
@@ -165,8 +172,8 @@ fun SecurityAuditSettingsScreen(
                     .fillMaxSize()
                     .widthIn(max = 680.dp)
                     .testTag("security_screen_list"),
-                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 96.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 92.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item {
                     Text(
@@ -212,6 +219,11 @@ fun SecurityAuditSettingsScreen(
                             PrivateDnsAuditCard(
                                 snapshot = privateDnsSnapshot,
                                 onOpenNetworkSettings = onOpenNetworkSettings
+                            )
+
+                            HotspotProxyCard(
+                                proxyState = hotspotProxyState,
+                                onToggleProxy = onToggleHotspotProxy
                             )
 
                             VeloGlassCard {
@@ -507,8 +519,16 @@ fun SecurityAuditSettingsScreen(
                             savedLat = preferences.mockLocationLat,
                             savedLng = preferences.mockLocationLng,
                             savedFavorites = preferences.mockLocationFavorites,
+                            mockMode = preferences.mockLocationMode,
+                            jumpIntervalSeconds = preferences.mockJumpIntervalSeconds,
+                            jumpRadiusMeters = preferences.mockJumpRadiusMeters,
+                            shuffleSavedList = preferences.mockShuffleSavedList,
                             onSaveCoordinates = onSaveMockLocationCoordinates,
-                            onSaveFavorites = onSaveMockLocationFavorites
+                            onSaveFavorites = onSaveMockLocationFavorites,
+                            onSelectMode = onSelectMockLocationMode,
+                            onSelectIntervalSeconds = onSelectMockJumpInterval,
+                            onSelectRadiusMeters = onSelectMockJumpRadius,
+                            onToggleShuffleSaved = onToggleMockShuffleSaved
                         )
                     }
                 }

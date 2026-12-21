@@ -109,7 +109,7 @@ class VeloQuickSettingsTileService : TileService() {
         val isVi = app.currentLanguageSnapshot() == AppLanguage.VI
 
         tile.icon = Icon.createWithResource(this, R.drawable.ic_shield_notification)
-        tile.label = "Velo VPN"
+        tile.label = "LDP VPN"
 
         val newTileState = when {
             state.connectionState == VpnConnectionState.CONNECTED ||

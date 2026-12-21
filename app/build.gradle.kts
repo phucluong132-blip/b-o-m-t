@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.aegisguard.vxkptm"
     minSdk = 24
     targetSdk = 36
-    val propVersionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 2
-    val propVersionName = (project.findProperty("versionName") as? String)?.takeIf { it.isNotBlank() } ?: "2.0.0"
+    val propVersionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 3
+    val propVersionName = (project.findProperty("versionName") as? String)?.takeIf { it.isNotBlank() } ?: "3.0.v3.1"
     versionCode = propVersionCode
     versionName = propVersionName
 

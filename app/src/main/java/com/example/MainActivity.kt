@@ -909,6 +909,7 @@ fun AegisRootApp(
                             val totalBlockedEver by viewModel.totalBlockedEver.collectAsStateWithLifecycle()
                             val totalSavedBytesLifetime by viewModel.totalSavedBytesLifetime.collectAsStateWithLifecycle()
                             val rotationCountdownSeconds by viewModel.rotationCountdownSeconds.collectAsStateWithLifecycle()
+                            val isMeasuringFastestDns by viewModel.isMeasuringFastestDns.collectAsStateWithLifecycle()
 
                             ShieldScreen(
                                 vpnState = vpnState,
@@ -1039,6 +1040,19 @@ fun AegisRootApp(
                                         }
                                     }
                                 },
+                                isMeasuringFastestDns = isMeasuringFastestDns,
+                                onToggleNetworkAcceleration = viewModel::setNetworkAccelerationEnabled,
+                                onRetestFastestDns = {
+                                    viewModel.measureFastestDnsAndApply { label, ping ->
+                                        if (ping > 0) {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    String.format(strings.netAccelFastestFormat, label, ping)
+                                                )
+                                            }
+                                        }
+                                    }
+                                },
                                 onShowMessage = { msg ->
                                     scope.launch { snackbarHostState.showSnackbar(msg) }
                                 }
@@ -1056,6 +1070,7 @@ fun AegisRootApp(
                             val isActivatingGameBooster by viewModel.isActivatingGameBooster.collectAsStateWithLifecycle()
                             val preGameCheckResult by viewModel.preGameCheckResult.collectAsStateWithLifecycle()
                             val isRunningPreGameCheck by viewModel.isRunningPreGameCheck.collectAsStateWithLifecycle()
+                            val isMeasuringFastestDnsGame by viewModel.isMeasuringFastestDns.collectAsStateWithLifecycle()
 
                             GameBoosterScreen(
                                 preferences = preferences,
@@ -1115,7 +1130,10 @@ fun AegisRootApp(
                                 onBoostAndPlay = requestBoostAndPlayGameWithActivity,
                                 onRelaunchGame = { game -> viewModel.launchBoostedGame(game.packageName) },
                                 onStopBooster = viewModel::deactivateGameBooster,
-                                onRefreshTelemetry = viewModel::refreshSystemTelemetry
+                                onRefreshTelemetry = viewModel::refreshSystemTelemetry,
+                                isMeasuringFastestDns = isMeasuringFastestDnsGame,
+                                onToggleNetworkAcceleration = viewModel::setNetworkAccelerationEnabled,
+                                onRetestFastestDns = { viewModel.measureFastestDnsAndApply() }
                             )
                         }
 
@@ -1165,6 +1183,7 @@ fun AegisRootApp(
                                 onUpdateCustomServer = viewModel::updateCustomServerProfile,
                                 onPingSingleServer = viewModel::pingSingleServer,
                                 onSelectFastestServer = viewModel::selectFastestServer,
+                                onSaveProxyProfile = viewModel::addCustomProxyServer,
                                 hasFloatingBottomBar = !isWideScreen
                             )
                         }
@@ -1255,6 +1274,8 @@ fun AegisRootApp(
                                 ""
                             }
 
+                            val hotspotProxyState by viewModel.hotspotProxyState.collectAsStateWithLifecycle()
+
                             SecurityAuditSettingsScreen(
                                 preferences = preferences,
                                 auditReport = auditReport,
@@ -1270,6 +1291,12 @@ fun AegisRootApp(
                                 onOpenAlwaysOnVpnSettings = { openAlwaysOnVpnSettings(context) },
                                 onSaveMockLocationCoordinates = viewModel::setMockLocationCoordinates,
                                 onSaveMockLocationFavorites = viewModel::setMockLocationFavorites,
+                                onSelectMockLocationMode = viewModel::setMockLocationMode,
+                                onSelectMockJumpInterval = viewModel::setMockJumpIntervalSeconds,
+                                onSelectMockJumpRadius = viewModel::setMockJumpRadiusMeters,
+                                onToggleMockShuffleSaved = viewModel::setMockShuffleSavedList,
+                                hotspotProxyState = hotspotProxyState,
+                                onToggleHotspotProxy = viewModel::toggleHotspotProxy,
                                 diagnosticsSnapshot = diagnosticsSnapshot,
                                 onRefreshDiagnostics = {
                                     viewModel.refreshBatteryOptimizationStatus()

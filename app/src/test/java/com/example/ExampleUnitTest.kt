@@ -42,7 +42,8 @@ class ExampleUnitTest {
                 preferredDnsProvider = DnsProvider.CLOUDFLARE
             )
         )
-        assertNull(
+        assertEquals(
+            "${DnsProvider.CLOUDFLARE.ipAddress}, ${DnsProvider.CLOUDFLARE.secondaryIp}",
             WireGuardTunnelManager.resolveAdBlockDns(
                 adBlockEnabled = false,
                 trackerBlockEnabled = false,

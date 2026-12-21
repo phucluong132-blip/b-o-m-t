@@ -59,17 +59,30 @@ class DomainFilterEngine {
             return FilterDecision(isBlocked = false)
         }
 
-        val matchedCategory = findCategory(normalized, current.blockMap) ?: return FilterDecision(false)
-        val shouldBlock = when (matchedCategory) {
-            RuleCategory.AD -> current.prefs.adBlockEnabled
-            RuleCategory.TRACKER -> current.prefs.trackerBlockEnabled
-            RuleCategory.MALWARE -> current.prefs.malwareBlockEnabled
-            RuleCategory.SOCIAL_TRACKER -> current.prefs.socialBlockEnabled
-            RuleCategory.GAMBLING -> current.prefs.gamblingBlockEnabled
-            RuleCategory.CUSTOM_BLOCK -> true
-            RuleCategory.ALLOWLIST -> false
+        val matchedCategory = findCategory(normalized, current.blockMap)
+        if (matchedCategory != null) {
+            val shouldBlock = when (matchedCategory) {
+                RuleCategory.AD -> current.prefs.adBlockEnabled
+                RuleCategory.TRACKER -> current.prefs.trackerBlockEnabled
+                RuleCategory.MALWARE -> current.prefs.malwareBlockEnabled
+                RuleCategory.SOCIAL_TRACKER -> current.prefs.socialBlockEnabled
+                RuleCategory.GAMBLING -> current.prefs.gamblingBlockEnabled
+                RuleCategory.CUSTOM_BLOCK -> true
+                RuleCategory.ALLOWLIST -> false
+            }
+            return FilterDecision(isBlocked = shouldBlock, matchedCategory = matchedCategory)
         }
-        return FilterDecision(isBlocked = shouldBlock, matchedCategory = matchedCategory)
+
+        val builtInMatch = CustomDnsRulesHelper.shouldBlockBuiltIn(
+            domain = normalized,
+            blockAdsAndTrackers = current.prefs.adBlockEnabled || current.prefs.trackerBlockEnabled,
+            blockGamblingPhishing = current.prefs.gamblingBlockEnabled
+        )
+        return if (builtInMatch != null) {
+            FilterDecision(isBlocked = true, matchedCategory = builtInMatch)
+        } else {
+            FilterDecision(isBlocked = false)
+        }
     }
 
     private fun matchesSet(domain: String, set: Set<String>): Boolean {

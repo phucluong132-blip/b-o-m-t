@@ -1,0 +1,109 @@
+package com.example.vpn
+
+/**
+ * Ultra-lightweight in-RAM LRU DNS response cache capped at [MAX_ENTRIES] entries with
+ * a short TTL to accelerate repeated lookups while protecting 3-4GB RAM devices.
+ *
+ * Rewrites the 2-byte DNS transaction ID on cache hit so callers always receive a
+ * protocol-valid reply matching their incoming query.
+ */
+object DnsRamCache {
+    const val MAX_ENTRIES = 200
+    const val DEFAULT_TTL_MS = 120_000L
+
+    private class CacheEntry(
+        val responseBytes: ByteArray,
+        val expiresAtMillis: Long
+    )
+
+    private val lock = Any()
+    private val map = object : LinkedHashMap<String, CacheEntry>(MAX_ENTRIES + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CacheEntry>?): Boolean {
+            return size > MAX_ENTRIES
+        }
+    }
+
+    fun buildKey(domain: String, queryPayload: ByteArray): String? {
+        val cleanDomain = domain.trim().lowercase().trimEnd('.')
+        if (cleanDomain.isEmpty()) return null
+        val qtype = extractQueryType(queryPayload)
+        return "$cleanDomain:$qtype"
+    }
+
+    fun getInto(
+        key: String,
+        queryPayload: ByteArray,
+        outBuffer: ByteArray,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Int {
+        if (queryPayload.size < 2) return -1
+        val cachedBytes: ByteArray = synchronized(lock) {
+            val entry = map[key] ?: return -1
+            if (nowMillis > entry.expiresAtMillis) {
+                map.remove(key)
+                return -1
+            }
+            if (entry.responseBytes.size > outBuffer.size || entry.responseBytes.size < 12) {
+                return -1
+            }
+            entry.responseBytes
+        }
+        System.arraycopy(cachedBytes, 0, outBuffer, 0, cachedBytes.size)
+        // Patch the 2-byte DNS transaction ID to match the current query
+        outBuffer[0] = queryPayload[0]
+        outBuffer[1] = queryPayload[1]
+        return cachedBytes.size
+    }
+
+    fun put(
+        key: String,
+        responseBuffer: ByteArray,
+        responseLength: Int,
+        ttlMillis: Long = DEFAULT_TTL_MS,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        if (key.isBlank() || responseLength < 12 || responseLength > responseBuffer.size) return
+        // Do not cache SERVFAIL / truncated replies (TC bit set in byte 2 or rcode == 2)
+        val rcode = responseBuffer[3].toInt() and 0x0F
+        val truncated = (responseBuffer[2].toInt() and 0x02) != 0
+        if (truncated || rcode == 2) return
+
+        val copy = responseBuffer.copyOf(responseLength)
+        synchronized(lock) {
+            map[key] = CacheEntry(
+                responseBytes = copy,
+                expiresAtMillis = nowMillis + ttlMillis.coerceAtLeast(1_000L)
+            )
+        }
+    }
+
+    fun size(): Int = synchronized(lock) { map.size }
+
+    fun clear() {
+        synchronized(lock) {
+            map.clear()
+        }
+    }
+
+    internal fun extractQueryType(queryPayload: ByteArray): Int {
+        if (queryPayload.size < 17) return 1
+        var idx = 12
+        while (idx < queryPayload.size) {
+            val len = queryPayload[idx].toInt() and 0xFF
+            if (len == 0) {
+                idx++
+                break
+            }
+            if ((len and 0xC0) == 0xC0) {
+                idx += 2
+                break
+            }
+            idx += 1 + len
+        }
+        return if (idx + 2 <= queryPayload.size) {
+            ((queryPayload[idx].toInt() and 0xFF) shl 8) or (queryPayload[idx + 1].toInt() and 0xFF)
+        } else {
+            1
+        }
+    }
+}

@@ -151,7 +151,7 @@ class VeloV2UpgradesTest {
         assertEquals(SecurityQuickMode.MAX_SECURITY, SecurityQuickMode.fromName("MAX_SECURITY"))
         assertEquals(SecurityQuickMode.NONE, SecurityQuickMode.fromName("UNKNOWN"))
         assertNotNull(BuildConfig.VERSION_NAME)
-        assertEquals("2.0.0", BuildConfig.VERSION_NAME)
-        assertTrue(BuildConfig.VERSION_CODE >= 2)
+        assertEquals("3.0.v3.1", BuildConfig.VERSION_NAME)
+        assertTrue(BuildConfig.VERSION_CODE >= 3)
     }
 }

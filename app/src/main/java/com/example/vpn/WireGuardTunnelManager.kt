@@ -251,7 +251,7 @@ class WireGuardTunnelManager(
             if (!adBlockEnabled && !trackerBlockEnabled && !malwareBlockEnabled &&
                 !socialBlockEnabled && !gamblingBlockEnabled
             ) {
-                return null
+                return "${com.example.data.preferences.DnsProvider.CLOUDFLARE.ipAddress}, ${com.example.data.preferences.DnsProvider.CLOUDFLARE.secondaryIp}"
             }
             return if (preferredDnsProvider == com.example.data.preferences.DnsProvider.MULLVAD) {
                 MULLVAD_ADBLOCK_DNS

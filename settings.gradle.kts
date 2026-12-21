@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Velo VPN"
+rootProject.name = "LDP VPN"
 
 include(":app")

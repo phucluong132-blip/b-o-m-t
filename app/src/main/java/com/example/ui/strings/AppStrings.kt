@@ -688,6 +688,46 @@ interface AppStrings {
     val gamePickerFilterAll: String
     val gamePickerFilterSelected: String
     val gamePickerSelectedCountFormat: String
+    // v3.0.v3.1 strings: Hotspot Proxy, Network Acceleration, Live Charts, Fake GPS 3 modes, Multi-port Proxy
+    val hotspotProxyTitle: String
+    val hotspotProxyDesc: String
+    val hotspotProxyRunningBadge: String
+    val hotspotProxyStoppedBadge: String
+    val hotspotProxyIpPortFormat: String
+    val hotspotProxyNoLanIp: String
+    val hotspotProxyGuideLine1: String
+    val hotspotProxyGuideLine2: String
+    val hotspotProxyBlockedFormat: String
+    val netAccelTitle: String
+    val netAccelDesc: String
+    val netAccelFastestFormat: String
+    val netAccelRetestButton: String
+    val netAccelMeasuring: String
+    val liveChartTitle: String
+    val liveChartPingLabel: String
+    val liveChartSpeedLabel: String
+    val liveChartRamLabel: String
+    val tunnelLocalShieldBadge: String
+    val tunnelForeignFormat: String
+    val mockModeStatic: String
+    val mockModeAutoRandom: String
+    val mockModeAutoSaved: String
+    val mockIntervalLabel: String
+    val mockRadiusLabel: String
+    val mockShuffleSavedLabel: String
+    val mockSavedListTooShortHint: String
+    val mockCountdownFormat: String
+    val mockPausedBadge: String
+    val mockJumpNowAction: String
+    val mockPauseAction: String
+    val mockResumeAction: String
+    val serversAddProxyTab: String
+    val serversProxyNameLabel: String
+    val serversProxyHostLabel: String
+    val serversProxyPortLabel: String
+    val serversProxyTypeLabel: String
+    val serversProxySavedMessage: String
+    val serversProxyInvalidMessage: String
 }
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

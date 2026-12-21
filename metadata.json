@@ -1,6 +1,6 @@
 {
-  "name": "Velo VPN",
-  "description": "Lá chắn VPN tối giản, mã hóa DNS, thống kê chặn theo ngày, cảnh báo Wi-Fi công cộng và đo tốc độ đường hầm.",
+  "name": "LDP VPN",
+  "description": "LDP VPN: Lá chắn DNS chặn quảng cáo & cờ bạc, Hotspot Proxy cục bộ, Tăng tốc mạng, Fake GPS 3 chế độ và biểu đồ Mạng/RAM thời gian thực.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

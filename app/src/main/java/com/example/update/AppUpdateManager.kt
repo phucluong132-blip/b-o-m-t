@@ -370,7 +370,7 @@ class AppUpdateManager(private val context: Context) {
             val resolved = resolveWebReleaseForTag(
                 repoSlug = repoSlug,
                 tagName = tag,
-                releaseName = "Velo VPN $tag",
+                releaseName = "LDP VPN $tag",
                 publishedAt = "",
                 currentVersionName = currentVersionName
             )
@@ -543,7 +543,7 @@ class AppUpdateManager(private val context: Context) {
 
         return try {
             val request = DownloadManager.Request(directUrl.toUri()).apply {
-                setTitle("Velo VPN $versionLabel")
+                setTitle("LDP VPN $versionLabel")
                 setDescription(fileName)
                 setMimeType("application/vnd.android.package-archive")
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)

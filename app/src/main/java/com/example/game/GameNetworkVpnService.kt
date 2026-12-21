@@ -38,10 +38,10 @@ import java.io.IOException
 /**
  * Local-only Game Network Firewall VPN (10.0.0.2/32) + Low-Latency WifiLock.
  *
- * Allows only the selected game and this app (Velo VPN) to bypass the local TUN
+ * Allows only the selected game and this app (LDP VPN) to bypass the local TUN
  * via [VpnService.Builder.addDisallowedApplication], routing all other background
  * apps into a blackhole TUN interface (packets read and discarded on-device with zero
- * remote VPN hops) while enforcing Cloudflare 1.1.1.1 & Google 8.8.8.8 DNS.
+ * remote VPN hops) while enforcing the fastest DNS & compact MTU when enabled.
  */
 class GameNetworkVpnService : VpnService() {
 
@@ -64,6 +64,9 @@ class GameNetworkVpnService : VpnService() {
     private var activeGameName: String = ""
     private var activeWhitelistPackages: List<String> = emptyList()
     private var activeBlockIpv6: Boolean = true
+    private var activePrimaryDns: String = "1.1.1.1"
+    private var activeSecondaryDns: String = "8.8.8.8"
+    private var activeMtu: Int = 1280
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -83,10 +86,16 @@ class GameNetworkVpnService : VpnService() {
             .map { it.trim() }
             .filter { it.isNotBlank() }
         val blockIpv6 = intent?.getBooleanExtra(EXTRA_BLOCK_IPV6, true) ?: true
+        val primaryDns = intent?.getStringExtra(EXTRA_PRIMARY_DNS).orEmpty().ifBlank { "1.1.1.1" }
+        val secondaryDns = intent?.getStringExtra(EXTRA_SECONDARY_DNS).orEmpty().ifBlank { "8.8.8.8" }
+        val mtu = (intent?.getIntExtra(EXTRA_MTU, 1280) ?: 1280).coerceIn(1280, 1500)
         activeGamePackage = gamePackage
         activeGameName = gameName.ifBlank { gamePackage }
         activeWhitelistPackages = whitelistPackages
         activeBlockIpv6 = blockIpv6
+        activePrimaryDns = primaryDns
+        activeSecondaryDns = secondaryDns
+        activeMtu = mtu
 
         val promoted = promoteForegroundNotification(activeGameName)
         if (!promoted) {
@@ -171,12 +180,12 @@ class GameNetworkVpnService : VpnService() {
         }
 
         val builder = Builder()
-            .setSession("Velo Game Network Booster")
-            .setMtu(1500)
+            .setSession("LDP Game Network Booster")
+            .setMtu(activeMtu)
             .addAddress("10.0.0.2", 32)
             .addRoute("0.0.0.0", 0)
-            .addDnsServer("1.1.1.1")
-            .addDnsServer("8.8.8.8")
+            .addDnsServer(activePrimaryDns)
+            .addDnsServer(activeSecondaryDns)
 
         if (blockIpv6) {
             runCatching {
@@ -189,7 +198,7 @@ class GameNetworkVpnService : VpnService() {
             builder.setMetered(false)
         }
 
-        // Bypass the local blackhole TUN for Velo VPN, the active game, core Play Services,
+        // Bypass the local blackhole TUN for LDP VPN, the active game, core Play Services,
         // and any user-whitelisted chat/communication apps (e.g. Zalo, Messenger).
         val allowedPackages = (listOf(packageName, gamePackage) +
             com.example.data.repository.SecurityDataRepository.GAME_CORE_SYSTEM_PACKAGES +
@@ -321,7 +330,7 @@ class GameNetworkVpnService : VpnService() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val ch = NotificationChannel(
                     CHANNEL_ID,
-                    if (isVi) "Tăng tốc mạng Game Velo" else "Velo Game Network Booster",
+                    if (isVi) "Tăng tốc mạng Game LDP" else "LDP Game Network Booster",
                     NotificationManager.IMPORTANCE_LOW
                 ).apply { setShowBadge(false) }
                 nm.createNotificationChannel(ch)
@@ -466,6 +475,9 @@ class GameNetworkVpnService : VpnService() {
         const val EXTRA_GAME_NAME = "extra_game_name"
         const val EXTRA_WHITELIST_PACKAGES = "extra_whitelist_packages"
         const val EXTRA_BLOCK_IPV6 = "extra_block_ipv6"
+        const val EXTRA_PRIMARY_DNS = "extra_primary_dns"
+        const val EXTRA_SECONDARY_DNS = "extra_secondary_dns"
+        const val EXTRA_MTU = "extra_mtu"
 
         @Volatile
         var isRunning: Boolean = false
@@ -488,7 +500,10 @@ class GameNetworkVpnService : VpnService() {
             gamePackage: String,
             gameName: String,
             whitelistPackages: List<String> = emptyList(),
-            blockIpv6: Boolean = true
+            blockIpv6: Boolean = true,
+            primaryDns: String = "1.1.1.1",
+            secondaryDns: String = "8.8.8.8",
+            mtu: Int = 1280
         ) {
             if (prepare(context) != null) return
             val appCtx = context.applicationContext
@@ -498,6 +513,9 @@ class GameNetworkVpnService : VpnService() {
                 putExtra(EXTRA_GAME_NAME, gameName)
                 putStringArrayListExtra(EXTRA_WHITELIST_PACKAGES, ArrayList(whitelistPackages.distinct()))
                 putExtra(EXTRA_BLOCK_IPV6, blockIpv6)
+                putExtra(EXTRA_PRIMARY_DNS, primaryDns)
+                putExtra(EXTRA_SECONDARY_DNS, secondaryDns)
+                putExtra(EXTRA_MTU, mtu)
             }
             runCatching {
                 ContextCompat.startForegroundService(appCtx, intent)

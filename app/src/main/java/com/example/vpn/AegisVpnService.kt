@@ -270,7 +270,7 @@ class AegisVpnService : VpnService() {
         val shieldTag = if (isVi) "Lá chắn DoH & Mối đe dọa" else "DoH & Threat Shield"
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_shield_notification)
-            .setContentTitle("Velo VPN")
+            .setContentTitle("LDP VPN")
             .setContentText("${state.activeProfileName} • $shieldTag")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -408,8 +408,8 @@ class AegisVpnService : VpnService() {
                     effectiveSplitMode == SplitTunnelMode.FIREWALL_BLOCK_SELECTED && splitApps.isNotEmpty()
 
                 val profileName = when {
-                    isPerAppFirewallMode -> "Velo Per-App Firewall"
-                    else -> profile?.name ?: "Velo Local Privacy Shield"
+                    isPerAppFirewallMode -> "LDP Per-App Firewall"
+                    else -> profile?.name ?: "LDP Local Privacy Shield"
                 }
                 val regionLabel = when {
                     isPerAppFirewallMode -> "10.0.0.2/32 • Chặn ${splitApps.size} app • DNS ${prefs.dnsProvider.label}"
@@ -425,7 +425,12 @@ class AegisVpnService : VpnService() {
                     profile?.virtualIp?.ifBlank { "10.88.0.2" } ?: "10.88.0.2"
                 }
                 val virtualPrefix = if (isPerAppFirewallMode) 32 else 24
-                val mtu = profile?.mtu?.coerceIn(1280, 1500) ?: 1500
+                val defaultMtu = if (prefs.networkAccelerationEnabled) 1280 else 1420
+                val mtu = if (prefs.networkAccelerationEnabled) {
+                    1280
+                } else {
+                    profile?.mtu?.coerceIn(1280, 1500) ?: defaultMtu
+                }
 
                 stateHolder.setConnecting(
                     profileName = profileName,
@@ -433,7 +438,9 @@ class AegisVpnService : VpnService() {
                     protocol = protocolLabel,
                     virtualIp = virtualIp,
                     profileId = profile?.id ?: 1L,
-                    isLocalDnsOnly = isLocalDnsOnly
+                    isLocalDnsOnly = isLocalDnsOnly,
+                    serverPort = profile?.port ?: 0,
+                    countryCode = profile?.countryCode.orEmpty()
                 )
 
                 reloadRulesSnapshot()
@@ -755,12 +762,26 @@ class AegisVpnService : VpnService() {
                                             blocked = false
                                         )
                                     }
-                                    forwardDnsWithFallbackInto(
-                                        provider = activeDnsProvider,
-                                        fallbackDnsIp = fallbackDnsIp,
-                                        queryPayload = parsed.dnsPayload,
-                                        outBuffer = dnsReplyScratch
-                                    )
+                                    val cacheKey = DnsRamCache.buildKey(parsed.queryDomain, parsed.dnsPayload)
+                                    val cachedLen = if (cacheKey != null) {
+                                        DnsRamCache.getInto(cacheKey, parsed.dnsPayload, dnsReplyScratch)
+                                    } else {
+                                        -1
+                                    }
+                                    if (cachedLen > 0) {
+                                        cachedLen
+                                    } else {
+                                        val fetchedLen = forwardDnsWithFallbackInto(
+                                            provider = activeDnsProvider,
+                                            fallbackDnsIp = fallbackDnsIp,
+                                            queryPayload = parsed.dnsPayload,
+                                            outBuffer = dnsReplyScratch
+                                        )
+                                        if (fetchedLen > 0 && cacheKey != null) {
+                                            DnsRamCache.put(cacheKey, dnsReplyScratch, fetchedLen)
+                                        }
+                                        fetchedLen
+                                    }
                                 }
 
                                 if (dnsReplyLength > 0 && vpnInterface != null) {
@@ -925,9 +946,9 @@ class AegisVpnService : VpnService() {
                 "VPN Tunnel Disconnected"
             }
             val text = if (language == AppLanguage.VI) {
-                "Kết nối bảo vệ đã bị ngắt. Hãy mở Velo VPN để kích hoạt lại."
+                "Kết nối bảo vệ đã bị ngắt. Hãy mở LDP VPN để kích hoạt lại."
             } else {
-                "Your privacy shield was revoked. Open Velo VPN to reconnect."
+                "Your privacy shield was revoked. Open LDP VPN to reconnect."
             }
             val alert = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_shield_notification)
@@ -954,6 +975,7 @@ class AegisVpnService : VpnService() {
         stateObserverJob = null
         closeTunnelDescriptor()
         clearPacketBuffers()
+        DnsRamCache.clear()
         val app = application as? AegisApplication
         app?.vpnStateHolder?.setDisconnected()
         if (wasRunning) {
@@ -978,14 +1000,14 @@ class AegisVpnService : VpnService() {
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             val vpnChannel = NotificationChannel(
                 CHANNEL_ID,
-                "Velo VPN Status",
+                "LDP VPN Status",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
                 setShowBadge(false)
             }
             val alertChannel = NotificationChannel(
                 ALERT_CHANNEL_ID,
-                "Velo VPN Security Alerts",
+                "LDP VPN Security Alerts",
                 NotificationManager.IMPORTANCE_HIGH
             )
             manager.createNotificationChannel(vpnChannel)
@@ -1007,6 +1029,7 @@ class AegisVpnService : VpnService() {
         stateObserverJob = null
         closeTunnelDescriptor()
         clearPacketBuffers()
+        DnsRamCache.clear()
         if (dohClientInitialized) {
             runCatching {
                 dohClient.connectionPool.evictAll()

@@ -756,9 +756,9 @@ class NetworkAuditEngine(private val context: Context) {
                 titleKey = "public_ip",
                 summary = if (isVietnamese) "Đường hầm VPN đang hoạt động" else "VPN tunnel active",
                 detail = if (isVietnamese) {
-                    "IP hiển thị: $publicIp • Lưu lượng truy cập được mã hóa & ẩn IP qua đường hầm Velo VPN."
+                    "IP hiển thị: $publicIp • Lưu lượng truy cập được mã hóa & ẩn IP qua đường hầm LDP VPN."
                 } else {
-                    "Visible IP: $publicIp • Traffic is encrypted and masked through Velo VPN."
+                    "Visible IP: $publicIp • Traffic is encrypted and masked through LDP VPN."
                 },
                 severity = AuditSeverity.SECURE
             )
@@ -815,9 +815,9 @@ class NetworkAuditEngine(private val context: Context) {
                 titleKey = "dns_leak",
                 summary = if (isVietnamese) "DNS nhà mạng đang xử lý trực tiếp" else "ISP/Network DNS is active",
                 detail = if (isVietnamese) {
-                    "Máy chủ DNS hiện tại: $dnsJoined. Khuyến nghị bật lọc DoH của Velo VPN."
+                    "Máy chủ DNS hiện tại: $dnsJoined. Khuyến nghị bật lọc DoH của LDP VPN."
                 } else {
-                    "Active DNS servers: $dnsJoined. Enable Velo VPN encrypted DoH shield."
+                    "Active DNS servers: $dnsJoined. Enable LDP VPN encrypted DoH shield."
                 },
                 severity = AuditSeverity.WARNING
             )
@@ -933,9 +933,9 @@ class NetworkAuditEngine(private val context: Context) {
                         if (isVietnamese) "Wi-Fi công cộng không mật khẩu (Rủi ro cao)" else "Open unencrypted Wi-Fi detected"
                     },
                     detail = if (isVietnamese) {
-                        "Mạng không có mã hóa WPA2/WPA3 an toàn ($securityLabel). Nên bật Velo VPN ngay."
+                        "Mạng không có mã hóa WPA2/WPA3 an toàn ($securityLabel). Nên bật LDP VPN ngay."
                     } else {
-                        "This Wi-Fi uses $securityLabel instead of WPA2/WPA3. Keep Velo VPN enabled."
+                        "This Wi-Fi uses $securityLabel instead of WPA2/WPA3. Keep LDP VPN enabled."
                     },
                     severity = AuditSeverity.WARNING
                 )

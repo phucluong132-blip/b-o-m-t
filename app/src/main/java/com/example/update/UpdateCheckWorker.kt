@@ -105,9 +105,9 @@ class UpdateCheckWorker(
                     NotificationManager.IMPORTANCE_DEFAULT
                 ).apply {
                     description = if (isVi) {
-                        "Thông báo khi có phiên bản Velo VPN mới"
+                        "Thông báo khi có phiên bản LDP VPN mới"
                     } else {
-                        "Alerts when a new Velo VPN release is available"
+                        "Alerts when a new LDP VPN release is available"
                     }
                     setShowBadge(true)
                 }

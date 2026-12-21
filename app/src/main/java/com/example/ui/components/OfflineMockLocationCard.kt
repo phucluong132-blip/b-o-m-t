@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -27,8 +29,10 @@ import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.StarOutline
@@ -45,6 +49,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -58,6 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -69,6 +76,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.preferences.MockLocationMode
 import com.example.location.MockLocationCoordinateParser
 import com.example.location.MockLocationPreset
 import com.example.location.MockLocationPresets
@@ -80,13 +88,24 @@ import com.example.ui.theme.VeloTheme
 import java.util.Locale
 import kotlin.math.abs
 
+private val JUMP_INTERVAL_OPTIONS = listOf(10, 30, 60, 300)
+private val JUMP_RADIUS_OPTIONS = listOf(500, 2000, 10000, 50000)
+
 @Composable
 fun OfflineMockLocationCard(
     savedLat: String,
     savedLng: String,
     savedFavorites: List<MockLocationPreset> = emptyList(),
+    mockMode: MockLocationMode = MockLocationMode.STATIC,
+    jumpIntervalSeconds: Int = 30,
+    jumpRadiusMeters: Int = 2000,
+    shuffleSavedList: Boolean = false,
     onSaveCoordinates: (String, String) -> Unit,
     onSaveFavorites: (List<MockLocationPreset>) -> Unit = {},
+    onSelectMode: (MockLocationMode) -> Unit = {},
+    onSelectIntervalSeconds: (Int) -> Unit = {},
+    onSelectRadiusMeters: (Int) -> Unit = {},
+    onToggleShuffleSaved: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -114,6 +133,20 @@ fun OfflineMockLocationCard(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    // Push config updates live if Fake GPS is already running
+    LaunchedEffect(mockMode, jumpIntervalSeconds, jumpRadiusMeters, shuffleSavedList, savedFavorites) {
+        if (mockState.isRunning) {
+            MockLocationService.updateConfig(
+                context = context,
+                mode = mockMode,
+                intervalSeconds = jumpIntervalSeconds,
+                radiusMeters = jumpRadiusMeters,
+                shuffleSavedList = shuffleSavedList,
+                favorites = savedFavorites
+            )
+        }
+    }
+
     val chipColors = FilterChipDefaults.filterChipColors(
         selectedContainerColor = veloColors.emeraldDim,
         selectedLabelColor = veloColors.emerald,
@@ -124,7 +157,6 @@ fun OfflineMockLocationCard(
         savedFavorites + MockLocationPresets.builtIn
     }
 
-    // Auto-select default saved location once when opening app while service is stopped
     LaunchedEffect(savedFavorites, mockState.isRunning) {
         if (!defaultAppliedOnce && !mockState.isRunning) {
             val defaultPreset = MockLocationPresets.findDefault(savedFavorites)
@@ -197,7 +229,12 @@ fun OfflineMockLocationCard(
         MockLocationService.start(
             context = context,
             latitude = coords.first,
-            longitude = coords.second
+            longitude = coords.second,
+            mode = mockMode,
+            intervalSeconds = jumpIntervalSeconds,
+            radiusMeters = jumpRadiusMeters,
+            shuffleSavedList = shuffleSavedList,
+            favorites = savedFavorites
         )
     }
 
@@ -213,13 +250,13 @@ fun OfflineMockLocationCard(
         }
     }
 
-    val targetProviderCount = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 3 else 2
     val showDevOptionsReminder = mockState.needsDeveloperOption || !isMockAppSelected
+    val isFusedSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     VeloGlassCard(modifier = modifier.testTag("offline_mock_location_card")) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Header
             Row(
@@ -236,7 +273,7 @@ fun OfflineMockLocationCard(
                         contentDescription = strings.mockLocationTitle,
                         tint = if (mockState.isRunning) veloColors.emerald else MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     Column {
                         Text(
                             text = strings.mockLocationTitle,
@@ -256,61 +293,174 @@ fun OfflineMockLocationCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = veloColors.emeraldDim
+                        color = if (mockState.isPaused) veloColors.amberDim else veloColors.emeraldDim
                     ) {
                         Text(
-                            text = strings.mockLocationActiveBadge,
+                            text = if (mockState.isPaused) strings.mockPausedBadge else strings.mockLocationActiveBadge,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = veloColors.emerald,
+                            color = if (mockState.isPaused) veloColors.amber else veloColors.emerald,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
                 }
             }
 
-            // Offline 3-Provider Health Dot Row
-            val statusDotColor = when {
-                mockState.isRunning && mockState.allProvidersInjected -> veloColors.emerald
-                mockState.isRunning || showDevOptionsReminder -> veloColors.amber
-                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-            }
-            val providerStatusText = when {
-                mockState.isRunning && mockState.allProvidersInjected ->
-                    String.format(Locale.getDefault(), strings.mockLocationAllProvidersOkFormat, targetProviderCount)
-                mockState.isRunning ->
-                    String.format(
-                        Locale.getDefault(),
-                        strings.mockLocationPartialProvidersFormat,
-                        mockState.activeProvidersLabel.ifBlank { "--" }
-                    )
-                else -> strings.mockLocationStandbyHint
-            }
+            // 3-Provider Status Dots (GPS / Network / Fused)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
-                    .background(statusDotColor.copy(alpha = 0.10f))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
                     .padding(horizontal = 10.dp, vertical = 8.dp)
                     .testTag("mock_location_provider_health_row"),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                ProviderStatusDot(
+                    label = "GPS",
+                    active = mockState.isRunning && mockState.gpsInjected,
+                    colorActive = veloColors.emerald,
+                    colorInactive = if (mockState.isRunning) veloColors.amber else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                )
+                ProviderStatusDot(
+                    label = "Network",
+                    active = mockState.isRunning && mockState.networkInjected,
+                    colorActive = veloColors.emerald,
+                    colorInactive = if (mockState.isRunning) veloColors.amber else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                )
+                if (isFusedSupported) {
+                    ProviderStatusDot(
+                        label = "Fused",
+                        active = mockState.isRunning && mockState.fusedInjected,
+                        colorActive = veloColors.emerald,
+                        colorInactive = if (mockState.isRunning) veloColors.amber else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                    )
+                }
+            }
+
+            // 3-Mode Selector Chips: Static / Auto Random / Auto Saved List
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .testTag("mock_location_mode_row"),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Box(
+                FilterChip(
+                    selected = mockMode == MockLocationMode.STATIC,
+                    onClick = { onSelectMode(MockLocationMode.STATIC) },
+                    colors = chipColors,
+                    label = { Text(strings.mockModeStatic, maxLines = 1) },
                     modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(statusDotColor)
+                        .heightIn(min = 48.dp)
+                        .testTag("mock_mode_static_chip")
                 )
-                Text(
-                    text = providerStatusText,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                    color = if (mockState.isRunning && mockState.allProvidersInjected) {
-                        veloColors.emerald
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                    modifier = Modifier.weight(1f)
+                FilterChip(
+                    selected = mockMode == MockLocationMode.AUTO_RANDOM,
+                    onClick = { onSelectMode(MockLocationMode.AUTO_RANDOM) },
+                    colors = chipColors,
+                    label = { Text(strings.mockModeAutoRandom, maxLines = 1) },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("mock_mode_random_chip")
                 )
+                FilterChip(
+                    selected = mockMode == MockLocationMode.AUTO_SAVED_LIST,
+                    onClick = { onSelectMode(MockLocationMode.AUTO_SAVED_LIST) },
+                    colors = chipColors,
+                    label = { Text(strings.mockModeAutoSaved, maxLines = 1) },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("mock_mode_saved_chip")
+                )
+            }
+
+            // Interval selector (shown for AUTO_RANDOM or AUTO_SAVED_LIST)
+            if (mockMode != MockLocationMode.STATIC) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = strings.mockIntervalLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        JUMP_INTERVAL_OPTIONS.forEach { sec ->
+                            val label = if (sec >= 60) "${sec / 60}m" else "${sec}s"
+                            FilterChip(
+                                selected = jumpIntervalSeconds == sec,
+                                onClick = { onSelectIntervalSeconds(sec) },
+                                colors = chipColors,
+                                label = { Text(label, maxLines = 1) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("mock_interval_${sec}s")
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Radius selector (shown for AUTO_RANDOM)
+            if (mockMode == MockLocationMode.AUTO_RANDOM) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = strings.mockRadiusLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        JUMP_RADIUS_OPTIONS.forEach { meters ->
+                            val label = if (meters >= 1000) "${meters / 1000}km" else "${meters}m"
+                            FilterChip(
+                                selected = jumpRadiusMeters == meters,
+                                onClick = { onSelectRadiusMeters(meters) },
+                                colors = chipColors,
+                                label = { Text(label, maxLines = 1) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("mock_radius_${meters}m")
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Shuffle toggle & warning hint for AUTO_SAVED_LIST
+            if (mockMode == MockLocationMode.AUTO_SAVED_LIST) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = strings.mockShuffleSavedLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = shuffleSavedList,
+                        onCheckedChange = onToggleShuffleSaved,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = veloColors.emerald,
+                            checkedTrackColor = veloColors.emeraldDim
+                        ),
+                        modifier = Modifier.testTag("mock_shuffle_switch")
+                    )
+                }
+                if (savedFavorites.size < 2 || mockState.savedListTooShort) {
+                    Text(
+                        text = strings.mockSavedListTooShortHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = veloColors.amber
+                    )
+                }
             }
 
             // Quick Presets & Saved Favorites
@@ -373,7 +523,6 @@ fun OfflineMockLocationCard(
                     }
                 }
 
-                // Selected saved favorite note + quick default pin toggle
                 selectedFavorite?.let { fav ->
                     Row(
                         modifier = Modifier
@@ -418,7 +567,7 @@ fun OfflineMockLocationCard(
                 }
             }
 
-            // Lat / Lng inputs (supports pasting "lat, lng" or Google Maps links into either field)
+            // Lat / Lng inputs (smart coordinate parser)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -448,13 +597,13 @@ fun OfflineMockLocationCard(
                         .testTag("mock_location_lng_input")
                 )
             }
+
             Text(
                 text = strings.mockLocationPasteHint,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            // Save favorite action
             OutlinedButton(
                 onClick = {
                     if (parseCurrentCoords() == null) {
@@ -478,24 +627,28 @@ fun OfflineMockLocationCard(
                 Text(strings.mockLocationSaveFavoriteButton, maxLines = 1)
             }
 
-            // Live stationary status banner when running
+            // Live status banner + Jump Now / Pause controls when running
             if (mockState.isRunning) {
-                val providersLabel = mockState.activeProvidersLabel.ifBlank { "GPS + Network" }
+                val countdownPart = if (mockState.mode != MockLocationMode.STATIC && !mockState.isPaused && mockState.nextJumpCountdownSeconds > 0) {
+                    " • " + String.format(Locale.getDefault(), strings.mockCountdownFormat, mockState.nextJumpCountdownSeconds)
+                } else {
+                    ""
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(veloColors.emeraldDim.copy(alpha = 0.55f))
                         .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = String.format(
                             Locale.US,
-                            "%s • %.5f, %.5f",
-                            providersLabel,
+                            "%.5f, %.5f%s",
                             mockState.latitude,
-                            mockState.longitude
+                            mockState.longitude,
+                            countdownPart
                         ),
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontFamily = JetBrainsMonoFontFamily,
@@ -513,6 +666,45 @@ fun OfflineMockLocationCard(
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (mockState.mode != MockLocationMode.STATIC) {
+                            OutlinedButton(
+                                onClick = { MockLocationService.jumpNow(context) },
+                                border = BorderStroke(1.dp, veloColors.glassBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("mock_jump_now_button")
+                            ) {
+                                Icon(Icons.Filled.SkipNext, contentDescription = strings.mockJumpNowAction, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(strings.mockJumpNowAction, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { MockLocationService.togglePause(context) },
+                            border = BorderStroke(1.dp, veloColors.glassBorder),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("mock_pause_resume_button")
+                        ) {
+                            Icon(
+                                imageVector = if (mockState.isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                                contentDescription = if (mockState.isPaused) strings.mockResumeAction else strings.mockPauseAction,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (mockState.isPaused) strings.mockResumeAction else strings.mockPauseAction,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
 
@@ -618,7 +810,6 @@ fun OfflineMockLocationCard(
                 }
             }
 
-            // Short guidance right under Start/Stop Fake GPS button to avoid Google Maps rubberbanding
             Text(
                 text = strings.mockLocationRubberbandHint,
                 style = MaterialTheme.typography.bodySmall,
@@ -626,7 +817,6 @@ fun OfflineMockLocationCard(
                 modifier = Modifier.testTag("mock_location_rubberband_hint")
             )
 
-            // Honest non-root disclosure
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -733,6 +923,33 @@ fun OfflineMockLocationCard(
                     Text(strings.cancelAction)
                 }
             }
+        )
+    }
+}
+
+@Composable
+private fun ProviderStatusDot(
+    label: String,
+    active: Boolean,
+    colorActive: Color,
+    colorInactive: Color
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(if (active) colorActive else colorInactive)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+            ),
+            color = if (active) colorActive else MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }

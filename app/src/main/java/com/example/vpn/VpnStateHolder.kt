@@ -17,12 +17,16 @@ data class VpnRuntimeState(
     val connectionState: VpnConnectionState = VpnConnectionState.DISCONNECTED,
     val connectedSinceMillis: Long = 0L,
     val activeProfileId: Long = 1L,
-    val activeProfileName: String = "Velo Local Privacy Shield",
+    val activeProfileName: String = "LDP Local Privacy Shield",
     val activeRegionLabel: String = "Lọc DNS DoH nội bộ • Giữ IP gốc",
     val activeProtocol: String = VpnProtocol.LOCAL_SHIELD.displayName,
+    val activeServerPort: Int = 0,
+    val activeCountryCode: String = "",
     val isLocalDnsOnly: Boolean = true,
     val virtualIp: String = "10.88.0.2",
     val dnsServer: String = "10.88.0.1",
+    val fastestDnsLabel: String = "",
+    val fastestDnsPingMs: Int = -1,
     val adsBlockedSession: Int = 0,
     val threatsBlockedSession: Int = 0,
     val queriesInspectedSession: Int = 0,
@@ -109,7 +113,9 @@ class VpnStateHolder {
         virtualIp: String,
         profileId: Long,
         isLocalDnsOnly: Boolean,
-        isRotatingIp: Boolean = false
+        isRotatingIp: Boolean = false,
+        serverPort: Int = 0,
+        countryCode: String = ""
     ) {
         _state.update {
             it.copy(
@@ -118,6 +124,8 @@ class VpnStateHolder {
                 activeProfileName = profileName,
                 activeRegionLabel = regionLabel,
                 activeProtocol = protocol,
+                activeServerPort = serverPort,
+                activeCountryCode = countryCode,
                 isLocalDnsOnly = isLocalDnsOnly,
                 virtualIp = virtualIp,
                 rxBytes = if (isRotatingIp) it.rxBytes else 0L,
@@ -329,6 +337,15 @@ class VpnStateHolder {
         _state.update {
             if (it.publicWifiWarningOpen == isOpenWifi) it
             else it.copy(publicWifiWarningOpen = isOpenWifi)
+        }
+    }
+
+    fun setFastestDns(label: String, pingMs: Int) {
+        _state.update {
+            it.copy(
+                fastestDnsLabel = label,
+                fastestDnsPingMs = pingMs
+            )
         }
     }
 

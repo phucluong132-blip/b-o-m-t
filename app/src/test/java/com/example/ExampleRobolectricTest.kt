@@ -22,7 +22,7 @@ class ExampleRobolectricTest {
     @Test
     fun appContext_exposesVeloVpnNameAndVpnManifestServices() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        assertEquals("Velo VPN", context.getString(R.string.app_name))
+        assertEquals("LDP VPN", context.getString(R.string.app_name))
 
         val packageInfo = context.packageManager.getPackageInfo(
             context.packageName,

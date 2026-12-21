@@ -161,6 +161,14 @@ fun ServersScreen(
     onUpdateCustomServer: (id: Long, name: String, host: String, port: Int) -> Unit = { _, _, _, _ -> },
     onPingSingleServer: (VpnServerProfile) -> Unit = {},
     onSelectFastestServer: () -> Unit = {},
+    onSaveProxyProfile: (
+        name: String,
+        host: String,
+        port: Int,
+        protocol: VpnProtocol,
+        countryCode: String,
+        onResult: (Result<Unit>) -> Unit
+    ) -> Unit = { _, _, _, _, _, onRes -> onRes(Result.success(Unit)) },
     hasFloatingBottomBar: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -712,6 +720,19 @@ fun ServersScreen(
                         },
                         onFailure = { err ->
                             onFormError(err.localizedMessage ?: err.message ?: "Invalid IKEv2 settings")
+                        }
+                    )
+                }
+            },
+            onSaveProxy = { name, host, port, protocol, countryCode, onFormError ->
+                onSaveProxyProfile(name, host, port, protocol, countryCode) { res ->
+                    res.fold(
+                        onSuccess = {
+                            showAddDialog = false
+                            onShowMessage(strings.serversProxySavedMessage)
+                        },
+                        onFailure = { err ->
+                            onFormError(err.localizedMessage ?: strings.serversProxyInvalidMessage)
                         }
                     )
                 }
@@ -1557,10 +1578,18 @@ private fun AddVpnProfileDialog(
         passwordOrPsk: String,
         caCertPem: String,
         onError: (String) -> Unit
-    ) -> Unit
+    ) -> Unit,
+    onSaveProxy: (
+        name: String,
+        host: String,
+        port: Int,
+        protocol: VpnProtocol,
+        countryCode: String,
+        onError: (String) -> Unit
+    ) -> Unit = { _, _, _, _, _, _ -> }
 ) {
     val strings = LocalAppStrings.current
-    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
 
     var name by remember { mutableStateOf("") }
     var rawConf by remember { mutableStateOf("") }
@@ -1576,6 +1605,13 @@ private fun AddVpnProfileDialog(
     var ikev2CaCert by remember { mutableStateOf("") }
     var ikev2Error by remember { mutableStateOf<String?>(null) }
 
+    var proxyName by remember { mutableStateOf("") }
+    var proxyHost by remember { mutableStateOf("") }
+    var proxyPortText by remember { mutableStateOf("1080") }
+    var proxyCountry by remember { mutableStateOf("SG") }
+    var proxyProtocol by remember { mutableStateOf(VpnProtocol.SOCKS5_PROXY) }
+    var proxyError by remember { mutableStateOf<String?>(null) }
+
     val supportsIkev2 = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
 
     AlertDialog(
@@ -1589,7 +1625,9 @@ private fun AddVpnProfileDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
@@ -1597,7 +1635,7 @@ private fun AddVpnProfileDialog(
                         onClick = { selectedTab = 0 },
                         label = { Text(strings.pasteConfigTab, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         modifier = Modifier
-                            .weight(1f)
+                            .heightIn(min = 48.dp)
                             .testTag("tab_paste_vpn_config")
                     )
                     FilterChip(
@@ -1605,8 +1643,16 @@ private fun AddVpnProfileDialog(
                         onClick = { selectedTab = 1 },
                         label = { Text(strings.ikev2ConfigTab, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         modifier = Modifier
-                            .weight(1f)
+                            .heightIn(min = 48.dp)
                             .testTag("tab_ikev2_config")
+                    )
+                    FilterChip(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        label = { Text(strings.serversAddProxyTab, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("tab_proxy_config")
                     )
                 }
 
@@ -1638,7 +1684,7 @@ private fun AddVpnProfileDialog(
                             color = MaterialTheme.colorScheme.error
                         )
                     }
-                } else {
+                } else if (selectedTab == 1) {
                     if (!supportsIkev2) {
                         Text(
                             text = strings.ikev2RequiresAndroid11,
@@ -1761,33 +1807,130 @@ private fun AddVpnProfileDialog(
                             color = MaterialTheme.colorScheme.error
                         )
                     }
+                } else if (selectedTab == 2) {
+                    OutlinedTextField(
+                        value = proxyName,
+                        onValueChange = { proxyName = it },
+                        label = { Text(strings.serversProxyNameLabel) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("proxy_name_input")
+                    )
+                    OutlinedTextField(
+                        value = proxyHost,
+                        onValueChange = { proxyHost = it; proxyError = null },
+                        label = { Text(strings.serversProxyHostLabel) },
+                        placeholder = { Text("proxy.example.com") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("proxy_host_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = proxyPortText,
+                            onValueChange = { proxyPortText = it.filter { ch -> ch.isDigit() }.take(5); proxyError = null },
+                            label = { Text(strings.serversProxyPortLabel) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("proxy_port_input")
+                        )
+                        OutlinedTextField(
+                            value = proxyCountry,
+                            onValueChange = { proxyCountry = it.uppercase().take(2) },
+                            label = { Text("CC") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .width(84.dp)
+                                .testTag("proxy_country_input")
+                        )
+                    }
+                    Text(
+                        text = strings.serversProxyTypeLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = proxyProtocol == VpnProtocol.SOCKS5_PROXY,
+                            onClick = { proxyProtocol = VpnProtocol.SOCKS5_PROXY },
+                            label = { Text("SOCKS5", maxLines = 1) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("proxy_type_socks5")
+                        )
+                        FilterChip(
+                            selected = proxyProtocol == VpnProtocol.HTTP_PROXY,
+                            onClick = { proxyProtocol = VpnProtocol.HTTP_PROXY },
+                            label = { Text("HTTP", maxLines = 1) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("proxy_type_http")
+                        )
+                    }
+                    proxyError?.let { err ->
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    if (selectedTab == 0) {
-                        if (rawConf.isBlank()) {
-                            pasteError = strings.importWireGuardError
-                        } else {
-                            onImportConfig(name.ifBlank { "VPN Profile" }, rawConf)
+                    when (selectedTab) {
+                        0 -> {
+                            if (rawConf.isBlank()) {
+                                pasteError = strings.importWireGuardError
+                            } else {
+                                onImportConfig(name.ifBlank { "VPN Profile" }, rawConf)
+                            }
                         }
-                    } else {
-                        onSaveIkev2(
-                            ikev2Name.ifBlank { "IKEv2 ${ikev2Server.trim()}" },
-                            ikev2Server,
-                            ikev2Identity,
-                            ikev2AuthType,
-                            ikev2User,
-                            ikev2Secret,
-                            ikev2CaCert
-                        ) { err ->
-                            ikev2Error = err
+                        1 -> {
+                            onSaveIkev2(
+                                ikev2Name.ifBlank { "IKEv2 ${ikev2Server.trim()}" },
+                                ikev2Server,
+                                ikev2Identity,
+                                ikev2AuthType,
+                                ikev2User,
+                                ikev2Secret,
+                                ikev2CaCert
+                            ) { err ->
+                                ikev2Error = err
+                            }
+                        }
+                        else -> {
+                            val parsedPort = proxyPortText.toIntOrNull() ?: -1
+                            if (proxyHost.trim().isEmpty() || parsedPort !in 1..65535) {
+                                proxyError = strings.serversProxyInvalidMessage
+                            } else {
+                                onSaveProxy(
+                                    proxyName,
+                                    proxyHost,
+                                    parsedPort,
+                                    proxyProtocol,
+                                    proxyCountry
+                                ) { err ->
+                                    proxyError = err
+                                }
+                            }
                         }
                     }
                 },
-                enabled = selectedTab == 0 || supportsIkev2,
+                enabled = selectedTab != 1 || supportsIkev2,
                 modifier = Modifier.testTag("save_server_button")
             ) {
                 Text(strings.saveServerAction)

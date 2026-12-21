@@ -311,6 +311,12 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     private val _isPingingServers = MutableStateFlow(false)
     val isPingingServers: StateFlow<Boolean> = _isPingingServers.asStateFlow()
 
+    private val _isMeasuringFastestDns = MutableStateFlow(false)
+    val isMeasuringFastestDns: StateFlow<Boolean> = _isMeasuringFastestDns.asStateFlow()
+
+    val hotspotProxyState: StateFlow<com.example.vpn.HotspotProxyState> =
+        com.example.vpn.HotspotProxyServer.state
+
     private val _rotationCountdownSeconds = MutableStateFlow(5 * 60)
     val rotationCountdownSeconds: StateFlow<Int> = _rotationCountdownSeconds.asStateFlow()
 
@@ -1206,6 +1212,128 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setMockLocationMode(mode: com.example.data.preferences.MockLocationMode) {
+        viewModelScope.launch {
+            runCatching { app.preferencesRepository.setMockLocationMode(mode) }
+        }
+    }
+
+    fun setMockJumpIntervalSeconds(seconds: Int) {
+        viewModelScope.launch {
+            runCatching { app.preferencesRepository.setMockJumpIntervalSeconds(seconds) }
+        }
+    }
+
+    fun setMockJumpRadiusMeters(meters: Int) {
+        viewModelScope.launch {
+            runCatching { app.preferencesRepository.setMockJumpRadiusMeters(meters) }
+        }
+    }
+
+    fun setMockShuffleSavedList(shuffle: Boolean) {
+        viewModelScope.launch {
+            runCatching { app.preferencesRepository.setMockShuffleSavedList(shuffle) }
+        }
+    }
+
+    fun setNetworkAccelerationEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching { app.preferencesRepository.setNetworkAccelerationEnabled(enabled) }
+            if (enabled) {
+                measureFastestDnsAndApply()
+            }
+        }
+    }
+
+    fun measureFastestDnsAndApply(onResult: ((String, Int) -> Unit)? = null) {
+        if (_isMeasuringFastestDns.value) return
+        viewModelScope.launch {
+            _isMeasuringFastestDns.value = true
+            try {
+                val fastest = com.example.vpn.FastDnsProbe.probeFastest()
+                if (fastest != null) {
+                    app.preferencesRepository.setFastestDnsResult(fastest.provider.name, fastest.latencyMs)
+                    app.vpnStateHolder.setFastestDns(fastest.provider.label, fastest.latencyMs)
+                    if (preferences.value.networkAccelerationEnabled) {
+                        runCatching { repository.setDnsProvider(fastest.provider) }
+                    }
+                    onResult?.invoke(fastest.provider.label, fastest.latencyMs)
+                } else {
+                    onResult?.invoke("", -1)
+                }
+            } finally {
+                _isMeasuringFastestDns.value = false
+            }
+        }
+    }
+
+    fun toggleHotspotProxy(enabled: Boolean) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val prefs = preferences.value
+            com.example.vpn.HotspotProxyServer.updateRules(
+                blockAdsAndTrackers = prefs.adBlockEnabled || prefs.trackerBlockEnabled,
+                blockGamblingPhishing = prefs.gamblingBlockEnabled,
+                customBlocklist = prefs.customDnsBlocklist,
+                customAllowlist = prefs.customDnsAllowlist
+            )
+            if (enabled) {
+                val ok = com.example.vpn.HotspotProxyServer.start()
+                runCatching { app.preferencesRepository.setHotspotProxyEnabled(ok) }
+            } else {
+                com.example.vpn.HotspotProxyServer.stop()
+                runCatching { app.preferencesRepository.setHotspotProxyEnabled(false) }
+            }
+        }
+    }
+
+    fun addCustomProxyServer(
+        name: String,
+        host: String,
+        port: Int,
+        protocol: VpnProtocol,
+        countryCode: String,
+        onResult: (Result<Unit>) -> Unit
+    ) {
+        val cleanHost = host.trim()
+        val cleanPort = port
+        if (cleanHost.isEmpty() || cleanHost.contains(' ') || cleanPort !in 1..65535) {
+            onResult(Result.failure(IllegalArgumentException("Invalid host or port")))
+            return
+        }
+        val cleanCountry = countryCode.trim().uppercase().take(2).ifBlank { "GL" }
+        val cleanName = name.trim().ifBlank { "${protocol.displayName} $cleanHost:$cleanPort" }
+        val profile = VpnServerProfile(
+            name = cleanName,
+            regionLabel = "$cleanCountry • $cleanHost:$cleanPort",
+            countryCode = cleanCountry,
+            host = cleanHost,
+            port = cleanPort,
+            protocol = protocol.name,
+            dnsServer = "1.1.1.1",
+            virtualIp = "10.88.0.2",
+            latencyMs = -1,
+            isCustom = true,
+            isSelected = false,
+            isLocalDnsOnly = false,
+            mtu = 1280,
+            rawConfig = "${protocol.name.lowercase()}://$cleanHost:$cleanPort"
+        )
+        viewModelScope.launch {
+            try {
+                val id = repository.addCustomServer(profile)
+                val measured = auditEngine.measureTcpLatency(cleanHost, cleanPort)
+                if (measured > 0) {
+                    repository.updateServerLatency(id, measured)
+                }
+                onResult(Result.success(Unit))
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                onResult(Result.failure(t))
+            }
+        }
+    }
+
     fun setGameNetworkFirewallEnabled(enabled: Boolean, selectedGame: InstalledAppItem? = selectedGameApp.value) {
         viewModelScope.launch {
             vpnControlMutex.withLock {
@@ -1899,6 +2027,8 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     fun panicReset(onDone: () -> Unit = {}) {
         viewModelScope.launch {
             runCatching { com.example.location.MockLocationService.stop(app) }
+            runCatching { com.example.vpn.HotspotProxyServer.stop() }
+            runCatching { app.preferencesRepository.setHotspotProxyEnabled(false) }
             runCatching { GameHudOverlayService.stop(app) }
             runCatching { gameBoosterSystemController.restoreSystemOptimizations(null) }
             _lastBoostExecution.value = null

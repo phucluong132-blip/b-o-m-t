@@ -178,6 +178,7 @@ class AegisApplication : Application() {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             com.example.ui.components.AppIconMemoryCache.clear()
             com.example.vpn.AppAttributionHelper.clearCache()
+            com.example.vpn.DnsRamCache.clear()
         }
     }
 
@@ -449,7 +450,23 @@ class AegisApplication : Application() {
         }
         val prevGeneration = GameNetworkVpnService.configGeneration
         val blockIpv6 = prefs?.ipv6LeakProtection ?: true
-        GameNetworkVpnService.start(this, gamePackage, gameName, whitelist, blockIpv6 = blockIpv6)
+        val accelOn = prefs?.networkAccelerationEnabled ?: true
+        val bestDns = prefs?.fastestDnsProviderName
+            ?.takeIf { it.isNotBlank() }
+            ?.let { name -> runCatching { com.example.data.preferences.DnsProvider.valueOf(name) }.getOrNull() }
+        val primaryDns = if (accelOn && bestDns != null) bestDns.ipAddress else "1.1.1.1"
+        val secondaryDns = if (accelOn && bestDns != null) bestDns.secondaryIp else "8.8.8.8"
+        val mtu = if (accelOn) 1280 else 1420
+        GameNetworkVpnService.start(
+            context = this,
+            gamePackage = gamePackage,
+            gameName = gameName,
+            whitelistPackages = whitelist,
+            blockIpv6 = blockIpv6,
+            primaryDns = primaryDns,
+            secondaryDns = secondaryDns,
+            mtu = mtu
+        )
         var waited = 0
         while ((!GameNetworkVpnService.isRunning || GameNetworkVpnService.configGeneration <= prevGeneration) &&
             waited < 1500
@@ -748,7 +765,7 @@ class AegisApplication : Application() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val ch = NotificationChannel(
                     "velo_public_wifi_alert",
-                    "Velo VPN Wi-Fi Watchdog",
+                    "LDP VPN Wi-Fi Watchdog",
                     NotificationManager.IMPORTANCE_HIGH
                 )
                 nm.createNotificationChannel(ch)
@@ -769,8 +786,8 @@ class AegisApplication : Application() {
                     else "Unencrypted Public Wi-Fi Detected"
                 )
                 .setContentText(
-                    if (isVi) "Chạm để bật lá chắn Velo VPN bảo vệ dữ liệu của bạn."
-                    else "Tap to engage Velo VPN protection on this network."
+                    if (isVi) "Chạm để bật lá chắn LDP VPN bảo vệ dữ liệu của bạn."
+                    else "Tap to engage LDP VPN protection on this network."
                 )
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true)

@@ -8,7 +8,9 @@ enum class VpnProtocol(val displayName: String) {
     WIREGUARD("WireGuard Tunnel"),
     OPENVPN("OpenVPN (libovpn3)"),
     IKEV2("IKEv2 / IPsec"),
-    DOH_TUNNEL("Encrypted DNS Tunnel")
+    DOH_TUNNEL("Encrypted DNS Tunnel"),
+    HTTP_PROXY("HTTP Proxy"),
+    SOCKS5_PROXY("SOCKS5 Proxy")
 }
 
 @Entity(tableName = "vpn_server_profiles")
