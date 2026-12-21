@@ -446,7 +446,7 @@ class AppUpdateManager(private val context: Context) {
         val defaultApkUrl = "https://github.com/$repoSlug/releases/download/$tagName/app-debug.apk"
         val headReq = Request.Builder()
             .url(defaultApkUrl)
-            .header("User-Agent", "VeloVPN-Android/$currentVersionName")
+            .header("User-Agent", "LDPVPN-Android/$currentVersionName")
             .head()
             .build()
         return runCatching {
@@ -477,7 +477,7 @@ class AppUpdateManager(private val context: Context) {
             .url(url)
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
-            .header("User-Agent", "VeloVPN-Android/$currentVersionName")
+            .header("User-Agent", "LDPVPN-Android/$currentVersionName")
             .get()
             .build()
     }
@@ -485,7 +485,7 @@ class AppUpdateManager(private val context: Context) {
     private fun buildWebGetRequest(url: String, currentVersionName: String): Request {
         return Request.Builder()
             .url(url)
-            .header("User-Agent", "VeloVPN-Android/$currentVersionName")
+            .header("User-Agent", "LDPVPN-Android/$currentVersionName")
             .get()
             .build()
     }
@@ -714,7 +714,7 @@ class AppUpdateManager(private val context: Context) {
         fun buildVersionedApkName(release: AppReleaseInfo): String {
             val cleanTag = release.tagName.trim().ifBlank { "v${release.versionName}" }
                 .replace(Regex("[^A-Za-z0-9._-]"), "_")
-            return sanitizeApkFileName("VeloVPN-$cleanTag.apk")
+            return sanitizeApkFileName("LDPVPN-$cleanTag.apk")
         }
 
         fun parseReleaseJson(jsonText: String): AppReleaseInfo? {

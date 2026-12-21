@@ -833,14 +833,12 @@ class MockLocationService : Service() {
         val app = application as? AegisApplication ?: return
         val lat = targetLatitude
         val lng = targetLongitude
-        serviceScope.launch(Dispatchers.IO) {
-            runCatching {
-                app.preferencesRepository.setMockLocationRuntimeDesired(
-                    active = active,
-                    latitude = lat,
-                    longitude = lng
-                )
-            }
+        app.launchPersist {
+            app.preferencesRepository.setMockLocationRuntimeDesired(
+                active = active,
+                latitude = lat,
+                longitude = lng
+            )
         }
     }
 

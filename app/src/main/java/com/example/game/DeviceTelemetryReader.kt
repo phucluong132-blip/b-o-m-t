@@ -249,8 +249,8 @@ class DeviceTelemetryReader(context: Context) {
         val shieldLabel = when (shieldKind) {
             VeloShieldStateKind.GAME_FIREWALL -> "Game Network Boost"
             VeloShieldStateKind.REMOTE_TUNNEL ->
-                "${vpnState.activeProfileName.ifBlank { "Velo Shield" }} (${vpnState.activeProtocol})"
-            VeloShieldStateKind.LOCAL_SHIELD_ACTIVE -> "Velo Shield Active"
+                "${vpnState.activeProfileName.ifBlank { "LDP Shield" }} (${vpnState.activeProtocol})"
+            VeloShieldStateKind.LOCAL_SHIELD_ACTIVE -> "LDP Shield Active"
             VeloShieldStateKind.CONNECTING -> "Connecting"
             VeloShieldStateKind.OFF -> "OFF"
         }

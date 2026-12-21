@@ -260,7 +260,7 @@ object ViStrings : AppStrings {
     override val rollbackDownloadingFormat = "Đang tải %s về Tải xuống... %d%%"
     override val rollbackReadyTitleFormat = "Đã sẵn sàng cài lại %s"
     override val rollbackSavedLocationFormat = "Đã lưu tệp APK an toàn tại: %s"
-    override val rollbackAndroidNotice = "Lưu ý của Android: Không thể cài đè trực tiếp bản cũ lên bản mới hơn. Hãy bấm \"Gỡ bản hiện tại\", sau đó mở mục Tải xuống (Downloads/VeloVPN) và chạm vào tệp APK vừa lưu để cài lại."
+    override val rollbackAndroidNotice = "Lưu ý của Android: Không thể cài đè trực tiếp bản cũ lên bản mới hơn. Hãy bấm \"Gỡ bản hiện tại\", sau đó mở mục Tải xuống (Downloads) và chạm vào tệp APK vừa lưu để cài lại."
     override val rollbackUninstallCurrentButton = "Gỡ bản hiện tại"
     override val rollbackOpenDownloadsButton = "Mở thư mục Tải xuống"
     override val rollbackTryDirectInstallButton = "Thử cài trực tiếp"

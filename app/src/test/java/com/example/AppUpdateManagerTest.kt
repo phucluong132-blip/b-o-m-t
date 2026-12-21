@@ -249,7 +249,7 @@ class AppUpdateManagerTest {
             }
             """.trimIndent()
         )!!
-        assertEquals("VeloVPN-v1.0.8.apk", AppUpdateManager.buildVersionedApkName(release))
+        assertEquals("LDPVPN-v1.0.8.apk", AppUpdateManager.buildVersionedApkName(release))
     }
 
     @Test
@@ -311,7 +311,7 @@ class AppUpdateManagerTest {
             versionName = "1.0.15",
             releaseName = "v1.0.15",
             releaseNotes = "",
-            apkName = "VeloVPN-v1.0.15.apk",
+            apkName = "LDPVPN-v1.0.15.apk",
             apkDownloadUrl = "https://github.com/phucluong132-blip/b-o-m-t/releases/download/v1.0.15/app-release.apk",
             apkSizeBytes = 2048L
         )

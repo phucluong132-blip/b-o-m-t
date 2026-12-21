@@ -101,7 +101,7 @@ abstract class AegisDatabase : RoomDatabase() {
 object DefaultSecuritySeed {
     fun defaultProfiles(): List<VpnServerProfile> = listOf(
         VpnServerProfile(
-            name = "Velo Local Privacy Shield",
+            name = "LDP Local Privacy Shield",
             regionLabel = "Lọc DNS DoH nội bộ • Giữ IP gốc",
             countryCode = "LOCAL",
             host = "1.1.1.1",

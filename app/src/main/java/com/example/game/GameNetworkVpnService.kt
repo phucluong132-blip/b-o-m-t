@@ -295,7 +295,7 @@ class GameNetworkVpnService : VpnService() {
                 @Suppress("DEPRECATION")
                 WifiManager.WIFI_MODE_FULL_HIGH_PERF
             }
-            val lock = wifiManager.createWifiLock(mode, "VeloVPN:GameLowLatencyWifiLock").apply {
+            val lock = wifiManager.createWifiLock(mode, "LDPVPN:GameLowLatencyWifiLock").apply {
                 setReferenceCounted(false)
                 if (!isHeld) {
                     acquire()

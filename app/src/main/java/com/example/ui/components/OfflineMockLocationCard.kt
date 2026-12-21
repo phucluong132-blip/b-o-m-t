@@ -181,11 +181,9 @@ fun OfflineMockLocationCard(
     }
 
     val selectedFavorite = remember(latText, lngText, savedFavorites) {
-        val lat = latText.toDoubleOrNull()
-        val lng = lngText.toDoubleOrNull()
-        if (lat == null || lng == null) null
-        else savedFavorites.firstOrNull {
-            abs(it.latitude - lat) < 0.0005 && abs(it.longitude - lng) < 0.0005
+        val pair = parseCurrentCoords() ?: return@remember null
+        savedFavorites.firstOrNull {
+            abs(it.latitude - pair.first) < 0.0005 && abs(it.longitude - pair.second) < 0.0005
         }
     }
 
@@ -475,11 +473,10 @@ fun OfflineMockLocationCard(
                     modifier = Modifier.testTag("mock_location_presets_row")
                 ) {
                     items(allPresets, key = { it.id }) { preset ->
-                        val activeLat = latText.toDoubleOrNull()
-                        val activeLng = lngText.toDoubleOrNull()
-                        val isSelected = activeLat != null && activeLng != null &&
-                            abs(activeLat - preset.latitude) < 0.0005 &&
-                            abs(activeLng - preset.longitude) < 0.0005
+                        val parsedCoords = parseCurrentCoords()
+                        val isSelected = parsedCoords != null &&
+                            abs(parsedCoords.first - preset.latitude) < 0.0005 &&
+                            abs(parsedCoords.second - preset.longitude) < 0.0005
                         FilterChip(
                             selected = isSelected,
                             onClick = { applyCoords(preset.latitude, preset.longitude, liveUpdate = true) },
@@ -578,7 +575,7 @@ fun OfflineMockLocationCard(
                     label = { Text(strings.mockLocationLatLabel, maxLines = 1) },
                     singleLine = true,
                     enabled = !mockState.isRunning,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
                     modifier = Modifier
                         .weight(1f)
@@ -590,7 +587,7 @@ fun OfflineMockLocationCard(
                     label = { Text(strings.mockLocationLngLabel, maxLines = 1) },
                     singleLine = true,
                     enabled = !mockState.isRunning,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
                     modifier = Modifier
                         .weight(1f)

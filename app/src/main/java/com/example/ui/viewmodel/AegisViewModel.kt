@@ -2027,6 +2027,14 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     fun panicReset(onDone: () -> Unit = {}) {
         viewModelScope.launch {
             runCatching { com.example.location.MockLocationService.stop(app) }
+            runCatching {
+                val curPrefs = preferences.value
+                app.preferencesRepository.setMockLocationRuntimeDesired(
+                    active = false,
+                    latitude = curPrefs.mockLocationLat.replace('\u2212', '-').replace(',', '.').toDoubleOrNull() ?: 21.028511,
+                    longitude = curPrefs.mockLocationLng.replace('\u2212', '-').replace(',', '.').toDoubleOrNull() ?: 105.854444
+                )
+            }
             runCatching { com.example.vpn.HotspotProxyServer.stop() }
             runCatching { app.preferencesRepository.setHotspotProxyEnabled(false) }
             runCatching { GameHudOverlayService.stop(app) }

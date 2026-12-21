@@ -76,7 +76,7 @@ class SecurityDataRepository(
         seedMutex.withLock {
             try {
                 serverDao.deleteLegacySimulatedProfiles()
-                serverDao.updateDefaultLocalProfileName("Velo Local Privacy Shield")
+                serverDao.updateDefaultLocalProfileName("LDP Local Privacy Shield")
                 if (serverDao.countProfiles() == 0) {
                     serverDao.insertAll(DefaultSecuritySeed.defaultProfiles())
                 } else if (serverDao.getSelectedProfile() == null) {

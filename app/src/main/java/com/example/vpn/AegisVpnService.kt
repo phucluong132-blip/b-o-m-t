@@ -163,8 +163,8 @@ class AegisVpnService : VpnService() {
         when (intent?.action) {
             ACTION_USER_DISCONNECT -> {
                 val app = application as? AegisApplication
-                serviceScope.launch {
-                    runCatching { app?.repository?.setVpnDesiredActive(false) }
+                app?.launchPersist {
+                    app.repository.setVpnDesiredActive(false)
                 }
                 stopVpnTunnel()
                 return START_NOT_STICKY
@@ -784,7 +784,7 @@ class AegisVpnService : VpnService() {
                                     }
                                 }
 
-                                if (dnsReplyLength > 0 && vpnInterface != null) {
+                                if (dnsReplyLength > 0 && vpnInterface === pfd) {
                                     synchronized(writeLock) {
                                         val pktLen = DnsPacketProcessor.buildDnsUdpResponseInto(
                                             request = parsed,

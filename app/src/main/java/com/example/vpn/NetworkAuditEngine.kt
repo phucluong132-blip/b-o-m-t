@@ -690,7 +690,7 @@ class NetworkAuditEngine(private val context: Context) {
                     .url(endpoint)
                     .cacheControl(CacheControl.FORCE_NETWORK)
                     .header("Connection", "close")
-                    .header("User-Agent", "VeloVPN-SpeedTest/1.0")
+                    .header("User-Agent", "LDPVPN-SpeedTest/1.0")
                     .get()
                     .build()
                 val dlStartNs = System.nanoTime()

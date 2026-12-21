@@ -85,6 +85,10 @@ object HotspotProxyServer {
 
     @Synchronized
     fun start(port: Int = DEFAULT_PORT): Boolean {
+        if (port !in 1..65535) {
+            _state.update { it.copy(isRunning = false, errorMessage = "Invalid port: $port") }
+            return false
+        }
         if (_state.value.isRunning && serverSocket?.isClosed == false) {
             val refreshedIp = detectLanIpAddress().orEmpty()
             if (refreshedIp.isNotBlank() && refreshedIp != _state.value.lanIp) {
@@ -128,17 +132,22 @@ object HotspotProxyServer {
                         runCatching { client.close() }
                         continue
                     }
-                    scope.launch {
-                        _state.update { it.copy(activeConnections = it.activeConnections + 1) }
-                        try {
-                            handleClient(client)
-                        } catch (_: Throwable) {
-                            // Ignore individual client disconnects or malformed requests
-                        } finally {
-                            runCatching { client.close() }
-                            semaphore.release()
-                            _state.update { it.copy(activeConnections = (it.activeConnections - 1).coerceAtLeast(0)) }
+                    try {
+                        scope.launch {
+                            _state.update { it.copy(activeConnections = it.activeConnections + 1) }
+                            try {
+                                handleClient(client)
+                            } catch (_: Throwable) {
+                                // Ignore individual client disconnects or malformed requests
+                            } finally {
+                                runCatching { client.close() }
+                                semaphore.release()
+                                _state.update { it.copy(activeConnections = (it.activeConnections - 1).coerceAtLeast(0)) }
+                            }
                         }
+                    } catch (_: Throwable) {
+                        runCatching { client.close() }
+                        semaphore.release()
                     }
                 }
             }
@@ -194,6 +203,16 @@ object HotspotProxyServer {
         val requestLine = headerText.substring(0, firstLineEnd).trim()
 
         val target = parseRequestTarget(requestLine, headerText) ?: return
+        val currentState = _state.value
+        val isSelfLoop = target.port == currentState.port && (
+            target.host == "127.0.0.1" ||
+                target.host == "localhost" ||
+                target.host == "::1" ||
+                (currentState.lanIp.isNotBlank() && target.host == currentState.lanIp)
+            )
+        if (isSelfLoop) {
+            return
+        }
         val blockedCategory = CustomDnsRulesHelper.shouldBlockDomain(
             domain = target.host,
             customBlocklist = customBlocklist,
@@ -247,7 +266,7 @@ object HotspotProxyServer {
                 else -> 0
             }
         }
-        return if (out.size() > 0) out.toByteArray() else null
+        return null
     }
 
     internal data class ProxyTarget(

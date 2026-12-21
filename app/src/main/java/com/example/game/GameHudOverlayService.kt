@@ -202,7 +202,7 @@ class GameHudOverlayService : Service() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val ch = NotificationChannel(
                     CHANNEL_ID,
-                    "Velo Game HUD",
+                    "LDP Game HUD",
                     NotificationManager.IMPORTANCE_LOW
                 ).apply { setShowBadge(false) }
                 nm.createNotificationChannel(ch)
@@ -224,7 +224,7 @@ class GameHudOverlayService : Service() {
             val isVi = (application as? AegisApplication)?.currentLanguageSnapshot() == AppLanguage.VI
             val notif = NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_shield_notification)
-                .setContentTitle(if (isVi) "Velo Game HUD đang bật" else "Velo Game HUD Active")
+                .setContentTitle(if (isVi) "LDP Game HUD đang bật" else "LDP Game HUD Active")
                 .setContentText(
                     if (isVi) "Chạm chấm tròn nổi để mở thanh thông số Hz • °C • RAM • Ping • Tốc độ • Pin"
                     else "Tap floating dot to open Hz • Temp • RAM • Ping • Speed • Battery pill"

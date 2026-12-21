@@ -241,6 +241,14 @@ class AegisApplication : Application() {
 
     fun currentSnoozeMinutesSnapshot(): Int = latestSnoozeMinutes
 
+    fun launchPersist(block: suspend () -> Unit) {
+        appScope.launch {
+            runCatching { block() }.onFailure { err ->
+                Log.w("AegisApplication", "Persistence job failed", err)
+            }
+        }
+    }
+
     fun beginGameSessionTracking(
         packageName: String,
         gameName: String,
@@ -822,13 +830,32 @@ class AegisApplication : Application() {
                 if (prefs?.mockLocationDesiredActive == true &&
                     !com.example.location.MockLocationService.state.value.isRunning
                 ) {
-                    val lat = prefs.mockLocationLat.toDoubleOrNull()
-                    val lng = prefs.mockLocationLng.toDoubleOrNull()
-                    if (lat != null && lng != null && lat in -90.0..90.0 && lng in -180.0..180.0) {
+                    val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(
+                        this@AegisApplication,
+                        android.Manifest.permission.ACCESS_FINE_LOCATION
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    val hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(
+                        this@AegisApplication,
+                        android.Manifest.permission.ACCESS_COARSE_LOCATION
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    if (!hasFine && !hasCoarse) {
+                        Log.w("AegisApplication", "Skipping MockLocationService restore: location permission missing")
+                        return@launch
+                    }
+                    val lat = prefs.mockLocationLat.replace('\u2212', '-').replace('\u2013', '-').trim().replace(',', '.').toDoubleOrNull()
+                    val lng = prefs.mockLocationLng.replace('\u2212', '-').replace('\u2013', '-').trim().replace(',', '.').toDoubleOrNull()
+                    if (lat != null && lng != null && lat.isFinite() && lng.isFinite() &&
+                        lat in -90.0..90.0 && lng in -180.0..180.0
+                    ) {
                         com.example.location.MockLocationService.start(
                             context = this@AegisApplication,
                             latitude = lat,
-                            longitude = lng
+                            longitude = lng,
+                            mode = prefs.mockLocationMode,
+                            intervalSeconds = prefs.mockJumpIntervalSeconds,
+                            radiusMeters = prefs.mockJumpRadiusMeters,
+                            shuffleSavedList = prefs.mockShuffleSavedList,
+                            favorites = prefs.mockLocationFavorites
                         )
                     }
                 }

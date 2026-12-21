@@ -260,7 +260,7 @@ object EnStrings : AppStrings {
     override val rollbackDownloadingFormat = "Downloading %s to Downloads... %d%%"
     override val rollbackReadyTitleFormat = "Ready to reinstall %s"
     override val rollbackSavedLocationFormat = "APK safely saved to: %s"
-    override val rollbackAndroidNotice = "Android note: Android blocks overwriting a newer version with an older one directly. Tap \"Uninstall Current App\", then open your Downloads/VeloVPN folder and tap the saved APK to install it."
+    override val rollbackAndroidNotice = "Android note: Android blocks overwriting a newer version with an older one directly. Tap \"Uninstall Current App\", then open your Downloads folder and tap the saved APK to install it."
     override val rollbackUninstallCurrentButton = "Uninstall Current App"
     override val rollbackOpenDownloadsButton = "Open Downloads Folder"
     override val rollbackTryDirectInstallButton = "Try Direct Install"

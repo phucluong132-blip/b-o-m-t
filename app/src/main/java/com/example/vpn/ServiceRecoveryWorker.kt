@@ -35,15 +35,34 @@ class ServiceRecoveryWorker(
             }
 
             if (prefs.mockLocationDesiredActive && !MockLocationService.state.value.isRunning) {
-                val lat = prefs.mockLocationLat.toDoubleOrNull()
-                val lng = prefs.mockLocationLng.toDoubleOrNull()
-                if (lat != null && lng != null && lat in -90.0..90.0 && lng in -180.0..180.0) {
-                    Log.i(TAG, "Watchdog restoring desired MockLocationService")
-                    MockLocationService.start(
-                        context = app,
-                        latitude = lat,
-                        longitude = lng
-                    )
+                val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(
+                    app,
+                    android.Manifest.permission.ACCESS_FINE_LOCATION
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                val hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(
+                    app,
+                    android.Manifest.permission.ACCESS_COARSE_LOCATION
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (hasFine || hasCoarse) {
+                    val lat = prefs.mockLocationLat.replace('\u2212', '-').replace('\u2013', '-').trim().replace(',', '.').toDoubleOrNull()
+                    val lng = prefs.mockLocationLng.replace('\u2212', '-').replace('\u2013', '-').trim().replace(',', '.').toDoubleOrNull()
+                    if (lat != null && lng != null && lat.isFinite() && lng.isFinite() &&
+                        lat in -90.0..90.0 && lng in -180.0..180.0
+                    ) {
+                        Log.i(TAG, "Watchdog restoring desired MockLocationService")
+                        MockLocationService.start(
+                            context = app,
+                            latitude = lat,
+                            longitude = lng,
+                            mode = prefs.mockLocationMode,
+                            intervalSeconds = prefs.mockJumpIntervalSeconds,
+                            radiusMeters = prefs.mockJumpRadiusMeters,
+                            shuffleSavedList = prefs.mockShuffleSavedList,
+                            favorites = prefs.mockLocationFavorites
+                        )
+                    }
+                } else {
+                    Log.w(TAG, "Skipping MockLocationService restore: location permission missing")
                 }
             }
             Result.success()
