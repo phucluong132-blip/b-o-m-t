@@ -190,7 +190,10 @@ data class UserSecurityPreferences(
     val autoRestoreOnBootEnabled: Boolean = true,
     val vpnAutoOffMinutes: Int = 0,
     val mockAutoOffMinutes: Int = 0,
-    val gameLowBandwidthMode: Boolean = false
+    val gameLowBandwidthMode: Boolean = false,
+    val preferredMtuMode: Int = 0, // 0 = Auto, 1280, 1400, 1500
+    val dnsRaceEnabled: Boolean = true,
+    val tcpUdpFastPathEnabled: Boolean = true
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -261,6 +264,9 @@ class UserPreferencesRepository(private val context: Context) {
         val VPN_AUTO_OFF_MINUTES = intPreferencesKey("vpn_auto_off_minutes")
         val MOCK_AUTO_OFF_MINUTES = intPreferencesKey("mock_auto_off_minutes")
         val GAME_LOW_BANDWIDTH_MODE = booleanPreferencesKey("game_low_bandwidth_mode")
+        val PREFERRED_MTU_MODE = intPreferencesKey("preferred_mtu_mode")
+        val DNS_RACE_ENABLED = booleanPreferencesKey("dns_race_enabled")
+        val TCP_UDP_FAST_PATH_ENABLED = booleanPreferencesKey("tcp_udp_fast_path_enabled")
     }
 
     val preferencesFlow: Flow<UserSecurityPreferences> = context.aegisDataStore.data.map { prefs ->
@@ -351,7 +357,10 @@ class UserPreferencesRepository(private val context: Context) {
             autoRestoreOnBootEnabled = prefs[Keys.AUTO_RESTORE_ON_BOOT] ?: true,
             vpnAutoOffMinutes = prefs[Keys.VPN_AUTO_OFF_MINUTES]?.takeIf { it in VALID_AUTO_OFF_MINUTES } ?: 0,
             mockAutoOffMinutes = prefs[Keys.MOCK_AUTO_OFF_MINUTES]?.takeIf { it in VALID_AUTO_OFF_MINUTES } ?: 0,
-            gameLowBandwidthMode = prefs[Keys.GAME_LOW_BANDWIDTH_MODE] ?: false
+            gameLowBandwidthMode = prefs[Keys.GAME_LOW_BANDWIDTH_MODE] ?: false,
+            preferredMtuMode = prefs[Keys.PREFERRED_MTU_MODE]?.takeIf { it in VALID_MTU_MODES } ?: 0,
+            dnsRaceEnabled = prefs[Keys.DNS_RACE_ENABLED] ?: true,
+            tcpUdpFastPathEnabled = prefs[Keys.TCP_UDP_FAST_PATH_ENABLED] ?: true
         )
     }
 
@@ -614,6 +623,19 @@ class UserPreferencesRepository(private val context: Context) {
         context.aegisDataStore.edit { it[Keys.GAME_LOW_BANDWIDTH_MODE] = enabled }
     }
 
+    suspend fun setPreferredMtuMode(mtu: Int) {
+        val valid = if (mtu in VALID_MTU_MODES) mtu else 0
+        context.aegisDataStore.edit { it[Keys.PREFERRED_MTU_MODE] = valid }
+    }
+
+    suspend fun setDnsRaceEnabled(enabled: Boolean) {
+        context.aegisDataStore.edit { it[Keys.DNS_RACE_ENABLED] = enabled }
+    }
+
+    suspend fun setTcpUdpFastPathEnabled(enabled: Boolean) {
+        context.aegisDataStore.edit { it[Keys.TCP_UDP_FAST_PATH_ENABLED] = enabled }
+    }
+
     suspend fun setCustomDnsLists(blocklist: Set<String>, allowlist: Set<String>) {
         context.aegisDataStore.edit {
             it[Keys.CUSTOM_DNS_BLOCKLIST] = blocklist
@@ -798,6 +820,7 @@ class UserPreferencesRepository(private val context: Context) {
         val VALID_JUMP_INTERVALS = listOf(10, 30, 60, 300)
         val VALID_JUMP_RADIUS_METERS = listOf(500, 2000, 10000, 50000)
         val VALID_AUTO_OFF_MINUTES = listOf(0, 15, 30, 60)
+        val VALID_MTU_MODES = listOf(0, 1280, 1400, 1500)
 
         fun encodePerGameProfiles(profiles: Map<String, PerGameProfile>): String {
             val array = JSONArray()

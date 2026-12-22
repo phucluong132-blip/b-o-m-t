@@ -213,6 +213,9 @@ fun ShieldScreen(
     onToggleNetworkAcceleration: (Boolean) -> Unit = {},
     onRetestFastestDns: () -> Unit = {},
     onClearDnsCache: () -> Unit = {},
+    onSelectMtuMode: (Int) -> Unit = {},
+    onToggleDnsRace: (Boolean) -> Unit = {},
+    onToggleFastPath: (Boolean) -> Unit = {},
     onSelectVpnAutoOffMinutes: (Int) -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
@@ -570,7 +573,13 @@ fun ShieldScreen(
                         isMeasuring = isMeasuringFastestDns,
                         onToggleEnabled = onToggleNetworkAcceleration,
                         onRetestClick = onRetestFastestDns,
-                        onClearDnsCache = onClearDnsCache
+                        onClearDnsCache = onClearDnsCache,
+                        preferredMtuMode = preferences.preferredMtuMode,
+                        onSelectMtuMode = onSelectMtuMode,
+                        dnsRaceEnabled = preferences.dnsRaceEnabled,
+                        onToggleDnsRace = onToggleDnsRace,
+                        tcpUdpFastPathEnabled = preferences.tcpUdpFastPathEnabled,
+                        onToggleFastPath = onToggleFastPath
                     )
                 }
 

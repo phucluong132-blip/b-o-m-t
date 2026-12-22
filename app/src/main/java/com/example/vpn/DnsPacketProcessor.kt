@@ -20,6 +20,91 @@ object DnsPacketProcessor {
         }
     }
 
+    /**
+     * Checks if [packet] is a TCP packet destined for port 53 and, if so, writes a
+     * compact TCP RST reply into [outBuffer] so callers fall back immediately without waiting
+     * for a TCP timeout. Returns written byte count, or -1 if not a TCP/53 packet.
+     */
+    fun buildTcpPort53RstInto(packet: ByteArray, length: Int, outBuffer: ByteArray): Int {
+        if (length < 40) return -1
+        val version = (packet[0].toInt() ushr 4) and 0x0F
+        return if (version == 4) {
+            val ihl = (packet[0].toInt() and 0x0F) * 4
+            if (ihl < 20 || length < ihl + 20 || (packet[9].toInt() and 0xFF) != 6) return -1
+            val dstPort = ((packet[ihl + 2].toInt() and 0xFF) shl 8) or (packet[ihl + 3].toInt() and 0xFF)
+            if (dstPort != 53 || outBuffer.size < 40) return -1
+            val flags = packet[ihl + 13].toInt() and 0xFF
+            if ((flags and 0x04) != 0) return -1 // already RST
+            val srcPort = ((packet[ihl].toInt() and 0xFF) shl 8) or (packet[ihl + 1].toInt() and 0xFF)
+            val seq = readInt(packet, ihl + 4)
+            val ack = readInt(packet, ihl + 8)
+            val tcpHeaderLen = ((packet[ihl + 12].toInt() ushr 4) and 0x0F) * 4
+            val payloadLen = (length - ihl - tcpHeaderLen).coerceAtLeast(0)
+            val hasSyn = (flags and 0x02) != 0
+            val hasFin = (flags and 0x01) != 0
+            val hasAck = (flags and 0x10) != 0
+            val outSeq = if (hasAck) ack else 0
+            val outAck = seq + payloadLen + (if (hasSyn) 1 else 0) + (if (hasFin) 1 else 0)
+
+            // IPv4 header (20 bytes)
+            outBuffer[0] = 0x45.toByte()
+            outBuffer[1] = 0
+            putShort(outBuffer, 2, 40)
+            outBuffer[4] = 0
+            outBuffer[5] = 0
+            outBuffer[6] = 0x40.toByte()
+            outBuffer[7] = 0
+            outBuffer[8] = 64
+            outBuffer[9] = 6 // TCP
+            outBuffer[10] = 0
+            outBuffer[11] = 0
+            System.arraycopy(packet, 16, outBuffer, 12, 4)
+            System.arraycopy(packet, 12, outBuffer, 16, 4)
+            val ipCs = computeChecksum(outBuffer, 0, 20)
+            outBuffer[10] = ((ipCs ushr 8) and 0xFF).toByte()
+            outBuffer[11] = (ipCs and 0xFF).toByte()
+
+            // TCP header (20 bytes)
+            putShort(outBuffer, 20, dstPort)
+            putShort(outBuffer, 22, srcPort)
+            putInt(outBuffer, 24, outSeq)
+            putInt(outBuffer, 28, outAck)
+            outBuffer[32] = 0x50.toByte() // data offset 5 (20 bytes)
+            outBuffer[33] = (if (hasAck) 0x04 else 0x14).toByte() // RST or RST+ACK
+            outBuffer[34] = 0
+            outBuffer[35] = 0
+            outBuffer[36] = 0
+            outBuffer[37] = 0
+            outBuffer[38] = 0
+            outBuffer[39] = 0
+            var tcpSum = 0L
+            for (i in 12 until 20 step 2) {
+                tcpSum += ((outBuffer[i].toInt() and 0xFF) shl 8) or (outBuffer[i + 1].toInt() and 0xFF)
+            }
+            tcpSum += 6L + 20L
+            val tcpCs = finalizeUdpChecksum(tcpSum, outBuffer, 20, 20)
+            outBuffer[36] = ((tcpCs ushr 8) and 0xFF).toByte()
+            outBuffer[37] = (tcpCs and 0xFF).toByte()
+            40
+        } else {
+            -1
+        }
+    }
+
+    private fun readInt(data: ByteArray, offset: Int): Int {
+        return ((data[offset].toInt() and 0xFF) shl 24) or
+            ((data[offset + 1].toInt() and 0xFF) shl 16) or
+            ((data[offset + 2].toInt() and 0xFF) shl 8) or
+            (data[offset + 3].toInt() and 0xFF)
+    }
+
+    private fun putInt(out: ByteArray, offset: Int, value: Int) {
+        out[offset] = ((value ushr 24) and 0xFF).toByte()
+        out[offset + 1] = ((value ushr 16) and 0xFF).toByte()
+        out[offset + 2] = ((value ushr 8) and 0xFF).toByte()
+        out[offset + 3] = (value and 0xFF).toByte()
+    }
+
     fun parseIpv4UdpDns(packet: ByteArray, length: Int): ParsedDnsUdpPacket? {
         if (length < 28) return null
         val version = (packet[0].toInt() ushr 4) and 0x0F

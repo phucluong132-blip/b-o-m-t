@@ -1084,6 +1084,9 @@ fun AegisRootApp(
                                 },
                                 isMeasuringFastestDns = isMeasuringFastestDns,
                                 onToggleNetworkAcceleration = viewModel::setNetworkAccelerationEnabled,
+                                onSelectMtuMode = viewModel::setPreferredMtuMode,
+                                onToggleDnsRace = viewModel::setDnsRaceEnabled,
+                                onToggleFastPath = viewModel::setTcpUdpFastPathEnabled,
                                 onRetestFastestDns = {
                                     viewModel.measureFastestDnsAndApply { label, ping ->
                                         if (ping > 0) {
@@ -1186,6 +1189,9 @@ fun AegisRootApp(
                                 isMeasuringFastestDns = isMeasuringFastestDnsGame,
                                 onToggleNetworkAcceleration = viewModel::setNetworkAccelerationEnabled,
                                 onToggleLowBandwidthMode = viewModel::setGameLowBandwidthMode,
+                                onSelectMtuMode = viewModel::setPreferredMtuMode,
+                                onToggleDnsRace = viewModel::setDnsRaceEnabled,
+                                onToggleFastPath = viewModel::setTcpUdpFastPathEnabled,
                                 onRetestFastestDns = { viewModel.measureFastestDnsAndApply() }
                             )
                         }

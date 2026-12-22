@@ -468,7 +468,8 @@ class AegisApplication : Application() {
         val tuning = GameNetworkVpnService.resolveNetworkTuning(
             profileMode = profileMode,
             lowBandwidthOverride = lowBandwidth,
-            preferredFastestDns = bestDns
+            preferredFastestDns = bestDns,
+            preferredMtuMode = prefs?.preferredMtuMode ?: 0
         )
         vpnStateHolder.setActiveGameProfileMode(profileMode.name)
         GameNetworkVpnService.start(

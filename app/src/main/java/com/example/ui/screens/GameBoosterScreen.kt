@@ -156,6 +156,9 @@ fun GameBoosterScreen(
     onToggleNetworkAcceleration: (Boolean) -> Unit = {},
     onToggleLowBandwidthMode: (Boolean) -> Unit = {},
     onRetestFastestDns: () -> Unit = {},
+    onSelectMtuMode: (Int) -> Unit = {},
+    onToggleDnsRace: (Boolean) -> Unit = {},
+    onToggleFastPath: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1359,7 +1362,13 @@ fun GameBoosterScreen(
                                 fastestDnsPingMs = bestPing,
                                 isMeasuring = isMeasuringFastestDns,
                                 onToggleEnabled = onToggleNetworkAcceleration,
-                                onRetestClick = onRetestFastestDns
+                                onRetestClick = onRetestFastestDns,
+                                preferredMtuMode = preferences.preferredMtuMode,
+                                onSelectMtuMode = onSelectMtuMode,
+                                dnsRaceEnabled = preferences.dnsRaceEnabled,
+                                onToggleDnsRace = onToggleDnsRace,
+                                tcpUdpFastPathEnabled = preferences.tcpUdpFastPathEnabled,
+                                onToggleFastPath = onToggleFastPath
                             )
                             VeloGlassCard {
                                 Column(

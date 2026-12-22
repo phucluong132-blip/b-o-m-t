@@ -1306,6 +1306,32 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setPreferredMtuMode(mtu: Int) {
+        viewModelScope.launch {
+            runCatching { app.preferencesRepository.setPreferredMtuMode(mtu) }
+        }
+    }
+
+    fun setDnsRaceEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching { app.preferencesRepository.setDnsRaceEnabled(enabled) }
+        }
+    }
+
+    fun setTcpUdpFastPathEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching { app.preferencesRepository.setTcpUdpFastPathEnabled(enabled) }
+            val prefs = preferences.value
+            com.example.vpn.HotspotProxyServer.updateRules(
+                blockAdsAndTrackers = prefs.adBlockEnabled || prefs.trackerBlockEnabled,
+                blockGamblingPhishing = prefs.gamblingBlockEnabled,
+                customBlocklist = prefs.customDnsBlocklist,
+                customAllowlist = prefs.customDnsAllowlist,
+                fastPathEnabled = enabled
+            )
+        }
+    }
+
     fun toggleHotspotProxy(enabled: Boolean) {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val prefs = preferences.value
@@ -1313,7 +1339,8 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                 blockAdsAndTrackers = prefs.adBlockEnabled || prefs.trackerBlockEnabled,
                 blockGamblingPhishing = prefs.gamblingBlockEnabled,
                 customBlocklist = prefs.customDnsBlocklist,
-                customAllowlist = prefs.customDnsAllowlist
+                customAllowlist = prefs.customDnsAllowlist,
+                fastPathEnabled = prefs.tcpUdpFastPathEnabled
             )
             if (enabled) {
                 val ok = com.example.vpn.HotspotProxyServer.start()

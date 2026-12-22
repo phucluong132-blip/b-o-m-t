@@ -90,8 +90,14 @@ class V3UpgradeTest {
         assertEquals(0x12.toByte(), out[0])
         assertEquals(0x34.toByte(), out[1])
 
-        // Expired entry returns -1
-        val expiredLen = DnsRamCache.getInto("d229.example:1", query, out, nowMillis = 70_000L)
+        // Soft-stale entry within STALE_GRACE_MS still returns immediately for SWR and flags needsRevalidate
+        val staleLookup = DnsRamCache.getWithStatusInto("d229.example:1", query, out, nowMillis = 70_000L)
+        assertEquals(response.size, staleLookup.length)
+        assertTrue(staleLookup.isStale)
+        assertTrue(staleLookup.needsRevalidate)
+
+        // Hard-expired entry past ttl + STALE_GRACE_MS returns -1
+        val expiredLen = DnsRamCache.getInto("d229.example:1", query, out, nowMillis = 125_000L)
         assertEquals(-1, expiredLen)
         DnsRamCache.clear()
     }

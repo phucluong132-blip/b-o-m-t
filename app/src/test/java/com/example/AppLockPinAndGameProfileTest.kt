@@ -55,7 +55,7 @@ class AppLockPinAndGameProfileTest {
             lowBandwidthOverride = false,
             preferredFastestDns = DnsProvider.QUAD9
         )
-        assertEquals(1350, balanced.mtu)
+        assertEquals(1400, balanced.mtu)
         assertEquals(DnsProvider.QUAD9.ipAddress, balanced.primaryDns)
         assertFalse(balanced.lowBandwidthMode)
 
@@ -64,8 +64,16 @@ class AppLockPinAndGameProfileTest {
             lowBandwidthOverride = false,
             preferredFastestDns = DnsProvider.CLOUDFLARE
         )
-        assertEquals(1420, battery.mtu)
+        assertEquals(1400, battery.mtu)
         assertTrue(battery.lowBandwidthMode)
+
+        val explicitWifi = GameNetworkVpnService.resolveNetworkTuning(
+            profileMode = GameProfileMode.BALANCED,
+            lowBandwidthOverride = false,
+            preferredFastestDns = DnsProvider.CLOUDFLARE,
+            preferredMtuMode = 1500
+        )
+        assertEquals(1500, explicitWifi.mtu)
 
         val lowPing = GameNetworkVpnService.resolveNetworkTuning(
             profileMode = GameProfileMode.LOW_PING,

@@ -2,18 +2,30 @@ package com.example.vpn
 
 /**
  * Ultra-lightweight in-RAM LRU DNS response cache capped at [MAX_ENTRIES] entries with
- * a short TTL to accelerate repeated lookups while protecting 3-4GB RAM devices.
+ * stale-while-revalidate (SWR) so repeated and near-expiry lookups return instantly
+ * without stalling web pages or bloating RAM on 2-4GB devices.
  *
  * Rewrites the 2-byte DNS transaction ID on cache hit so callers always receive a
  * protocol-valid reply matching their incoming query.
  */
 object DnsRamCache {
-    const val MAX_ENTRIES = 150
+    const val MAX_ENTRIES = 180
     const val DEFAULT_TTL_MS = 120_000L
+    const val REFRESH_BEFORE_EXPIRY_MS = 25_000L
+    const val STALE_GRACE_MS = 60_000L
+
+    data class LookupResult(
+        val length: Int,
+        val needsRevalidate: Boolean = false,
+        val isStale: Boolean = false
+    ) {
+        val isHit: Boolean get() = length > 0
+    }
 
     private class CacheEntry(
         val responseBytes: ByteArray,
-        val expiresAtMillis: Long
+        val expiresAtMillis: Long,
+        val staleUntilMillis: Long
     )
 
     private val lock = Any()
@@ -35,24 +47,40 @@ object DnsRamCache {
         queryPayload: ByteArray,
         outBuffer: ByteArray,
         nowMillis: Long = System.currentTimeMillis()
-    ): Int {
-        if (queryPayload.size < 2) return -1
-        val cachedBytes: ByteArray = synchronized(lock) {
-            val entry = map[key] ?: return -1
-            if (nowMillis > entry.expiresAtMillis) {
+    ): Int = getWithStatusInto(key, queryPayload, outBuffer, nowMillis).length
+
+    fun getWithStatusInto(
+        key: String,
+        queryPayload: ByteArray,
+        outBuffer: ByteArray,
+        nowMillis: Long = System.currentTimeMillis()
+    ): LookupResult {
+        if (queryPayload.size < 2) return LookupResult(-1)
+        val cachedBytes: ByteArray
+        val isStale: Boolean
+        val needsRevalidate: Boolean
+        synchronized(lock) {
+            val entry = map[key] ?: return LookupResult(-1)
+            if (nowMillis > entry.staleUntilMillis) {
                 map.remove(key)
-                return -1
+                return LookupResult(-1)
             }
             if (entry.responseBytes.size > outBuffer.size || entry.responseBytes.size < 12) {
-                return -1
+                return LookupResult(-1)
             }
-            entry.responseBytes
+            cachedBytes = entry.responseBytes
+            isStale = nowMillis > entry.expiresAtMillis
+            needsRevalidate = isStale || nowMillis >= (entry.expiresAtMillis - REFRESH_BEFORE_EXPIRY_MS)
         }
         System.arraycopy(cachedBytes, 0, outBuffer, 0, cachedBytes.size)
         // Patch the 2-byte DNS transaction ID to match the current query
         outBuffer[0] = queryPayload[0]
         outBuffer[1] = queryPayload[1]
-        return cachedBytes.size
+        return LookupResult(
+            length = cachedBytes.size,
+            needsRevalidate = needsRevalidate,
+            isStale = isStale
+        )
     }
 
     fun put(
@@ -68,11 +96,13 @@ object DnsRamCache {
         val truncated = (responseBuffer[2].toInt() and 0x02) != 0
         if (truncated || rcode == 2) return
 
+        val effectiveTtl = ttlMillis.coerceIn(5_000L, 600_000L)
         val copy = responseBuffer.copyOf(responseLength)
         synchronized(lock) {
             map[key] = CacheEntry(
                 responseBytes = copy,
-                expiresAtMillis = nowMillis + ttlMillis.coerceAtLeast(1_000L)
+                expiresAtMillis = nowMillis + effectiveTtl,
+                staleUntilMillis = nowMillis + effectiveTtl + STALE_GRACE_MS
             )
         }
     }

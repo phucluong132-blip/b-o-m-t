@@ -154,7 +154,7 @@ class GameNetworkVpnService : VpnService() {
     private fun scheduleFirewallRestartForNetworkChange() {
         networkRestartJob?.cancel()
         networkRestartJob = serviceScope.launch {
-            delay(250L)
+            delay(150L)
             if (!isRunning) return@launch
             Log.i(TAG, "Physical network switched; rebuilding Game firewall TUN seamlessly")
             startFirewall(
@@ -164,6 +164,9 @@ class GameNetworkVpnService : VpnService() {
                 blockIpv6 = activeBlockIpv6,
                 makeBeforeBreak = true
             )
+            if (wifiLock?.isHeld != true) {
+                acquireLowLatencyWifiLock()
+            }
         }
     }
 
@@ -505,8 +508,10 @@ class GameNetworkVpnService : VpnService() {
         fun resolveNetworkTuning(
             profileMode: com.example.data.preferences.GameProfileMode,
             lowBandwidthOverride: Boolean,
-            preferredFastestDns: com.example.data.preferences.DnsProvider?
+            preferredFastestDns: com.example.data.preferences.DnsProvider?,
+            preferredMtuMode: Int = 0
         ): GameNetworkTuning {
+            val explicitMtu = preferredMtuMode.takeIf { it == 1280 || it == 1400 || it == 1500 }
             val weakOrLowPing = lowBandwidthOverride || profileMode == com.example.data.preferences.GameProfileMode.LOW_PING
             if (weakOrLowPing) {
                 val primary = if (preferredFastestDns != null &&
@@ -521,7 +526,7 @@ class GameNetworkVpnService : VpnService() {
                 return GameNetworkTuning(
                     primaryDns = primary,
                     secondaryDns = secondary,
-                    mtu = 1280,
+                    mtu = explicitMtu ?: 1280,
                     lowBandwidthMode = lowBandwidthOverride
                 )
             }
@@ -529,16 +534,21 @@ class GameNetworkVpnService : VpnService() {
                 com.example.data.preferences.GameProfileMode.BALANCED -> GameNetworkTuning(
                     primaryDns = preferredFastestDns?.ipAddress ?: "1.1.1.1",
                     secondaryDns = preferredFastestDns?.secondaryIp ?: "8.8.8.8",
-                    mtu = 1350,
+                    mtu = explicitMtu ?: 1400,
                     lowBandwidthMode = false
                 )
                 com.example.data.preferences.GameProfileMode.BATTERY_SAVER -> GameNetworkTuning(
                     primaryDns = preferredFastestDns?.ipAddress ?: "94.140.14.14",
                     secondaryDns = "1.1.1.1",
-                    mtu = 1420,
+                    mtu = explicitMtu ?: 1400,
                     lowBandwidthMode = true
                 )
-                com.example.data.preferences.GameProfileMode.LOW_PING -> GameNetworkTuning("1.1.1.1", "8.8.8.8", 1280, false)
+                com.example.data.preferences.GameProfileMode.LOW_PING -> GameNetworkTuning(
+                    primaryDns = "1.1.1.1",
+                    secondaryDns = "8.8.8.8",
+                    mtu = explicitMtu ?: 1280,
+                    lowBandwidthMode = false
+                )
             }
         }
 

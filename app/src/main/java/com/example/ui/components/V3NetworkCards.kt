@@ -19,7 +19,11 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.WifiTethering
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -89,6 +93,7 @@ fun TunnelRoutingStatusBadge(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NetworkAccelerationCard(
     enabled: Boolean,
@@ -98,6 +103,12 @@ fun NetworkAccelerationCard(
     onToggleEnabled: (Boolean) -> Unit,
     onRetestClick: () -> Unit,
     onClearDnsCache: (() -> Unit)? = null,
+    preferredMtuMode: Int = 0,
+    onSelectMtuMode: ((Int) -> Unit)? = null,
+    dnsRaceEnabled: Boolean = true,
+    onToggleDnsRace: ((Boolean) -> Unit)? = null,
+    tcpUdpFastPathEnabled: Boolean = true,
+    onToggleFastPath: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -165,7 +176,10 @@ fun NetworkAccelerationCard(
                         isMeasuring -> strings.netAccelMeasuring
                         fastestDnsName.isNotBlank() && fastestDnsPingMs > 0 ->
                             String.format(Locale.getDefault(), strings.netAccelFastestFormat, fastestDnsName, fastestDnsPingMs)
-                        else -> "DNS Cache 200 • MTU 1280"
+                        else -> {
+                            val mtuLabel = if (preferredMtuMode == 0) strings.netMtuAuto else "$preferredMtuMode"
+                            "Cache 180 SWR • MTU $mtuLabel"
+                        }
                     },
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                     color = if (fastestDnsPingMs in 1..60) veloColors.emerald else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -189,6 +203,114 @@ fun NetworkAccelerationCard(
                     }
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(strings.netAccelRetestButton, maxLines = 1)
+                }
+            }
+
+            if (onToggleDnsRace != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.netDnsRaceTitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = strings.netDnsRaceDesc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = dnsRaceEnabled,
+                        onCheckedChange = onToggleDnsRace,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = veloColors.emerald,
+                            checkedTrackColor = veloColors.emeraldDim
+                        ),
+                        modifier = Modifier.testTag("network_dns_race_switch")
+                    )
+                }
+            }
+
+            if (onToggleFastPath != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.netFastPathTitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = strings.netFastPathDesc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = tcpUdpFastPathEnabled,
+                        onCheckedChange = onToggleFastPath,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = veloColors.emerald,
+                            checkedTrackColor = veloColors.emeraldDim
+                        ),
+                        modifier = Modifier.testTag("network_fast_path_switch")
+                    )
+                }
+            }
+
+            if (onSelectMtuMode != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = strings.netMtuLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val options = listOf(0, 1280, 1400, 1500)
+                        for (opt in options) {
+                            val selected = preferredMtuMode == opt
+                            val label = if (opt == 0) strings.netMtuAuto else opt.toString()
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSelectMtuMode(opt) },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                        maxLines = 1
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = veloColors.emeraldDim,
+                                    selectedLabelColor = veloColors.emerald
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("network_mtu_chip_$opt")
+                            )
+                        }
+                    }
                 }
             }
 

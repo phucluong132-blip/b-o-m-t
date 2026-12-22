@@ -790,6 +790,13 @@ interface AppStrings {
     // Auto-Restore on Boot
     val autoRestoreBootTitle: String
     val autoRestoreBootDesc: String
+    // Network Tuning (MTU, DNS Race, Fast Path)
+    val netMtuLabel: String
+    val netMtuAuto: String
+    val netDnsRaceTitle: String
+    val netDnsRaceDesc: String
+    val netFastPathTitle: String
+    val netFastPathDesc: String
 }
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

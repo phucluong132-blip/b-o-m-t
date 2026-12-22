@@ -71,6 +71,8 @@ object HotspotProxyServer {
     private var customBlocklist: Set<String> = emptySet()
     @Volatile
     private var customAllowlist: Set<String> = emptySet()
+    @Volatile
+    private var fastPathEnabled: Boolean = true
 
     private val _state = MutableStateFlow(HotspotProxyState())
     val state: StateFlow<HotspotProxyState> = _state.asStateFlow()
@@ -79,12 +81,14 @@ object HotspotProxyServer {
         blockAdsAndTrackers: Boolean,
         blockGamblingPhishing: Boolean,
         customBlocklist: Set<String>,
-        customAllowlist: Set<String>
+        customAllowlist: Set<String>,
+        fastPathEnabled: Boolean = this.fastPathEnabled
     ) {
         this.blockAdsAndTrackers = blockAdsAndTrackers
         this.blockGamblingPhishing = blockGamblingPhishing
         this.customBlocklist = customBlocklist
         this.customAllowlist = customAllowlist
+        this.fastPathEnabled = fastPathEnabled
     }
 
     @Synchronized
@@ -195,6 +199,7 @@ object HotspotProxyServer {
 
     private fun handleClient(client: Socket) {
         client.soTimeout = SOCKET_SO_TIMEOUT_MS
+        if (fastPathEnabled) runCatching { client.tcpNoDelay = true }
         val clientIn = BufferedInputStream(client.getInputStream())
         val clientOut = client.getOutputStream()
 
@@ -232,6 +237,7 @@ object HotspotProxyServer {
         if (target.isConnectTunnel) {
             Socket().use { upstream ->
                 upstream.soTimeout = SOCKET_SO_TIMEOUT_MS
+                if (fastPathEnabled) runCatching { upstream.tcpNoDelay = true }
                 upstream.connect(InetSocketAddress(target.host, target.port), CONNECT_TIMEOUT_MS)
                 clientOut.write("HTTP/1.1 200 Connection Established\r\nProxy-Agent: LDP-VPN\r\n\r\n".toByteArray(Charsets.ISO_8859_1))
                 clientOut.flush()
@@ -240,6 +246,7 @@ object HotspotProxyServer {
         } else {
             Socket().use { upstream ->
                 upstream.soTimeout = SOCKET_SO_TIMEOUT_MS
+                if (fastPathEnabled) runCatching { upstream.tcpNoDelay = true }
                 upstream.connect(InetSocketAddress(target.host, target.port), CONNECT_TIMEOUT_MS)
                 val upstreamOut = upstream.getOutputStream()
                 val upstreamIn = upstream.getInputStream()
