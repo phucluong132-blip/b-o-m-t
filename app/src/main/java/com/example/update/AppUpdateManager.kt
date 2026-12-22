@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Environment
 import androidx.core.net.toUri
+import com.example.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -25,7 +26,8 @@ data class AppReleaseInfo(
     val apkName: String,
     val apkDownloadUrl: String,
     val apkSizeBytes: Long,
-    val publishedAt: String = ""
+    val publishedAt: String = "",
+    val versionCode: Int? = null
 )
 
 sealed interface AppUpdateStatus {
@@ -145,7 +147,8 @@ class AppUpdateManager(private val context: Context) {
 
     suspend fun checkLatestRelease(
         repoInput: String,
-        currentVersionName: String
+        currentVersionName: String,
+        currentVersionCode: Int = BuildConfig.VERSION_CODE
     ): ReleaseCheckResult = withContext(Dispatchers.IO) {
         val primarySlug = normalizeRepoSlug(repoInput)
             ?: return@withContext ReleaseCheckResult.Failure("Invalid update channel configuration")
@@ -156,7 +159,9 @@ class AppUpdateManager(private val context: Context) {
                 ProbeOutcome.FOUND_RELEASE -> {
                     val release = probe.release
                     if (release != null) {
-                        return@withContext if (isNewerVersion(release.versionName, currentVersionName)) {
+                        return@withContext if (
+                            isNewerRelease(release, currentVersionName, currentVersionCode)
+                        ) {
                             ReleaseCheckResult.Available(release, probe.repoSlug)
                         } else {
                             ReleaseCheckResult.UpToDate(probe.repoSlug)
@@ -379,7 +384,7 @@ class AppUpdateManager(private val context: Context) {
 
         // Step B: Fallback to releases.atom feed
         val atomReleases = fetchReleasesViaWebAtom(repoSlug, currentVersionName, maxItems = 5)
-        return atomReleases.maxWithOrNull { a, b -> compareVersions(a.versionName, b.versionName) }
+        return atomReleases.maxWithOrNull { a, b -> compareReleases(a, b) }
     }
 
     private fun fetchReleasesViaWebAtom(
@@ -409,7 +414,7 @@ class AppUpdateManager(private val context: Context) {
                 result.add(resolved)
             }
         }
-        return result.sortedWith { a, b -> compareVersions(b.versionName, a.versionName) }
+        return result.sortedWith { a, b -> compareReleases(b, a) }
     }
 
     private fun resolveWebReleaseForTag(
@@ -435,7 +440,8 @@ class AppUpdateManager(private val context: Context) {
                             apkName = parsedAsset.apkName,
                             apkDownloadUrl = parsedAsset.apkDownloadUrl,
                             apkSizeBytes = parsedAsset.estimatedSizeBytes,
-                            publishedAt = publishedAt
+                            publishedAt = publishedAt,
+                            versionCode = parseBuildCode(tagName, parsedAsset.apkName)
                         )
                     }
                 }
@@ -463,7 +469,8 @@ class AppUpdateManager(private val context: Context) {
                         apkName = "app-debug.apk",
                         apkDownloadUrl = defaultApkUrl,
                         apkSizeBytes = size,
-                        publishedAt = publishedAt
+                        publishedAt = publishedAt,
+                        versionCode = parseBuildCode(tagName, "app-debug.apk")
                     )
                 } else {
                     null
@@ -664,6 +671,8 @@ class AppUpdateManager(private val context: Context) {
         private val ATOM_TITLE_REGEX = Regex("<title[^>]*>(.*?)</title>", RegexOption.DOT_MATCHES_ALL)
         private val ATOM_UPDATED_REGEX = Regex("<updated[^>]*>(.*?)</updated>", RegexOption.DOT_MATCHES_ALL)
         private val SIZE_TEXT_REGEX = Regex("(\\d+(?:\\.\\d+)?)\\s*(MB|KB|GB|B)\\b", RegexOption.IGNORE_CASE)
+        private val BUILD_CODE_TAG_REGEX = Regex("(?:^|[-_])b(\\d+)$", RegexOption.IGNORE_CASE)
+        private val BUILD_CODE_APK_REGEX = Regex("(?:^|[-_])b(\\d+)(?=[-_.]|$)", RegexOption.IGNORE_CASE)
 
         fun normalizeRepoSlug(rawInput: String): String? {
             val cleaned = rawInput.trim()
@@ -734,7 +743,7 @@ class AppUpdateManager(private val context: Context) {
                 parseReleaseMap(map)?.let { validReleases.add(it) }
             }
             val sorted = validReleases.sortedWith { a, b ->
-                compareVersions(b.versionName, a.versionName)
+                compareReleases(b, a)
             }
             return ParsedReleaseList(
                 bestRelease = sorted.firstOrNull(),
@@ -770,7 +779,9 @@ class AppUpdateManager(private val context: Context) {
             val escapedSlug = Regex.escape(repoSlug)
             val escapedTag = Regex.escape(tagName)
             val hrefRegex = Regex("href=\"(/$escapedSlug/releases/download/$escapedTag/([^\"]+\\.apk))\"", RegexOption.IGNORE_CASE)
-            val hrefMatch = hrefRegex.find(html) ?: return null
+            val hrefMatch = hrefRegex.findAll(html)
+                .maxByOrNull { apkAssetRank(it.groupValues[2]) }
+                ?: return null
             val relPath = hrefMatch.groupValues[1]
             val apkName = hrefMatch.groupValues[2].substringAfterLast('/')
             val tailWindow = html.substring(
@@ -809,23 +820,16 @@ class AppUpdateManager(private val context: Context) {
                 ?: ""
 
             val assets = root["assets"] as? List<*> ?: return null
-            var apkName = ""
-            var apkUrl = ""
-            var apkSize = 0L
-
-            for (item in assets) {
-                val asset = item as? Map<*, *> ?: continue
+            val apkAsset = assets.mapNotNull { item ->
+                val asset = item as? Map<*, *> ?: return@mapNotNull null
                 val name = asset["name"] as? String ?: ""
                 val url = asset["browser_download_url"] as? String ?: ""
                 if (name.endsWith(".apk", ignoreCase = true) && url.startsWith("https://")) {
-                    apkName = name
-                    apkUrl = url
-                    apkSize = (asset["size"] as? Number)?.toLong() ?: 0L
-                    break
+                    Triple(name, url, (asset["size"] as? Number)?.toLong() ?: 0L)
+                } else {
+                    null
                 }
-            }
-
-            if (apkUrl.isBlank()) return null
+            }.maxByOrNull { apkAssetRank(it.first) } ?: return null
 
             val normalizedVersion = stripVersionPrefix(tagName)
             return AppReleaseInfo(
@@ -833,11 +837,48 @@ class AppUpdateManager(private val context: Context) {
                 versionName = normalizedVersion,
                 releaseName = releaseName,
                 releaseNotes = releaseNotes,
-                apkName = apkName,
-                apkDownloadUrl = apkUrl,
-                apkSizeBytes = apkSize,
-                publishedAt = publishedAt
+                apkName = apkAsset.first,
+                apkDownloadUrl = apkAsset.second,
+                apkSizeBytes = apkAsset.third,
+                publishedAt = publishedAt,
+                versionCode = parseBuildCode(tagName, apkAsset.first)
             )
+        }
+
+        fun parseBuildCode(tagName: String, apkName: String = ""): Int? {
+            val tagBuildCode = BUILD_CODE_TAG_REGEX.find(tagName)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            if (tagBuildCode != null) return tagBuildCode
+            return BUILD_CODE_APK_REGEX.find(apkName)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        }
+
+        fun isNewerRelease(
+            release: AppReleaseInfo,
+            currentVersionName: String,
+            currentVersionCode: Int
+        ): Boolean {
+            val remoteBuildCode = release.versionCode
+                ?: parseBuildCode(release.tagName, release.apkName)
+            if (remoteBuildCode != null) return remoteBuildCode > currentVersionCode
+            return isNewerVersion(release.versionName, currentVersionName)
+        }
+
+        private fun compareReleases(a: AppReleaseInfo, b: AppReleaseInfo): Int {
+            val aBuildCode = a.versionCode ?: parseBuildCode(a.tagName, a.apkName)
+            val bBuildCode = b.versionCode ?: parseBuildCode(b.tagName, b.apkName)
+            return if (aBuildCode != null && bBuildCode != null) {
+                aBuildCode.compareTo(bBuildCode)
+            } else {
+                compareVersions(a.versionName, b.versionName)
+            }
+        }
+
+        private fun apkAssetRank(name: String): Int {
+            val lowerName = name.lowercase(Locale.US)
+            return when {
+                "signed" in lowerName && "unsigned" !in lowerName -> 3
+                "release" in lowerName && "unsigned" !in lowerName -> 2
+                else -> 1
+            }
         }
 
         fun compareVersions(a: String, b: String): Int {

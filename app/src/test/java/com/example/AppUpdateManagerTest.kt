@@ -40,6 +40,51 @@ class AppUpdateManagerTest {
     }
 
     @Test
+    fun releaseBuildCode_detectsTagOrApkBuildAndComparesWithInstalledVersionCode() {
+        assertEquals(48, AppUpdateManager.parseBuildCode("v3.0.v3.1-b48"))
+        assertEquals(
+            48,
+            AppUpdateManager.parseBuildCode(
+                "release-without-build-tag",
+                "LDP-VPN-v3.0.v3.1-b48-signed.apk"
+            )
+        )
+
+        val release = AppUpdateManager.parseReleaseJson(
+            """
+            {
+              "tag_name": "v3.0.v3.1-b48",
+              "draft": false,
+              "assets": [
+                {
+                  "name": "app-debug.apk",
+                  "browser_download_url": "https://github.com/example/repo/releases/download/v3.0.v3.1-b48/app-debug.apk",
+                  "size": 100
+                },
+                {
+                  "name": "LDP-VPN-v3.0.v3.1-b48-signed.apk",
+                  "browser_download_url": "https://github.com/example/repo/releases/download/v3.0.v3.1-b48/LDP-VPN-v3.0.v3.1-b48-signed.apk",
+                  "size": 200
+                }
+              ]
+            }
+            """.trimIndent()
+        )!!
+
+        assertEquals("LDP-VPN-v3.0.v3.1-b48-signed.apk", release.apkName)
+        assertEquals(48, release.versionCode)
+        assertTrue(AppUpdateManager.isNewerRelease(release, "3.0.v3.1", 47))
+        assertFalse(AppUpdateManager.isNewerRelease(release, "3.0.v3.1", 48))
+        assertTrue(
+            AppUpdateManager.isNewerRelease(
+                release.copy(tagName = "v3.0.v3.1", versionCode = null),
+                "3.0.v3.1",
+                47
+            )
+        )
+    }
+
+    @Test
     fun parseReleaseJson_extractsFirstHttpsApkAssetAndIgnoresDrafts() {
         val validJson = """
             {
@@ -183,6 +228,33 @@ class AppUpdateManagerTest {
     }
 
     @Test
+    fun parseReleasesListJson_ordersSameVersionNameByBuildCode() {
+        val listJson = """
+            [
+              {
+                "tag_name": "v3.0.v3.1-b47",
+                "draft": false,
+                "assets": [{
+                  "name": "LDP-VPN-v3.0.v3.1-b47-signed.apk",
+                  "browser_download_url": "https://github.com/example/repo/releases/download/v3.0.v3.1-b47/LDP-VPN-v3.0.v3.1-b47-signed.apk"
+                }]
+              },
+              {
+                "tag_name": "v3.0.v3.1-b48",
+                "draft": false,
+                "assets": [{
+                  "name": "LDP-VPN-v3.0.v3.1-b48-signed.apk",
+                  "browser_download_url": "https://github.com/example/repo/releases/download/v3.0.v3.1-b48/LDP-VPN-v3.0.v3.1-b48-signed.apk"
+                }]
+              }
+            ]
+        """.trimIndent()
+
+        val parsed = AppUpdateManager.parseReleasesListJson(listJson)
+        assertEquals(listOf("v3.0.v3.1-b48", "v3.0.v3.1-b47"), parsed.releases.map { it.tagName })
+    }
+
+    @Test
     fun parseReleasesAtomEntriesAndExpandedAssets_parsesFallbackWithoutApi() {
         val atom = """
             <?xml version="1.0" encoding="UTF-8"?>
@@ -209,6 +281,8 @@ class AppUpdateManagerTest {
         val expandedHtml = """
             <li>
               <a href="/phucluong132-blip/b-o-m-t/releases/download/v1.0.10/app-debug.apk" rel="nofollow">app-debug.apk</a>
+              <span>90.0 MB</span>
+              <a href="/phucluong132-blip/b-o-m-t/releases/download/v1.0.10/LDP-VPN-v1.0.10-b48-signed.apk" rel="nofollow">signed APK</a>
               <span>91.5 MB</span>
             </li>
         """.trimIndent()
@@ -218,9 +292,9 @@ class AppUpdateManagerTest {
             tagName = "v1.0.10"
         )
         assertNotNull(match)
-        assertEquals("app-debug.apk", match!!.apkName)
+        assertEquals("LDP-VPN-v1.0.10-b48-signed.apk", match!!.apkName)
         assertEquals(
-            "https://github.com/phucluong132-blip/b-o-m-t/releases/download/v1.0.10/app-debug.apk",
+            "https://github.com/phucluong132-blip/b-o-m-t/releases/download/v1.0.10/LDP-VPN-v1.0.10-b48-signed.apk",
             match.apkDownloadUrl
         )
         assertTrue(match.estimatedSizeBytes > 90L * 1024L * 1024L)

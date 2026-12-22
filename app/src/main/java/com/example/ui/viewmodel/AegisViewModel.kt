@@ -2566,7 +2566,8 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             when (
                 val result = updateManager.checkLatestRelease(
                     repoInput = AppUpdateManager.DEFAULT_UPDATE_REPO,
-                    currentVersionName = BuildConfig.VERSION_NAME
+                    currentVersionName = BuildConfig.VERSION_NAME,
+                    currentVersionCode = BuildConfig.VERSION_CODE
                 )
             ) {
                 is ReleaseCheckResult.Available -> {
