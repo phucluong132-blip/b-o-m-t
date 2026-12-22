@@ -68,23 +68,77 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Compute APK versionCode
-        run: echo "APP_VERSION_CODE=$(( ${{ github.run_number }} + 10 ))" >> "$GITHUB_ENV"
+      - name: Compute APK version metadata
+        run: |
+          APP_VERSION_CODE=$(( ${{ github.run_number }} + 10 ))
+          if [ "$APP_VERSION_CODE" -lt 4 ]; then
+            APP_VERSION_CODE=4
+          fi
+          echo "APP_VERSION_CODE=$APP_VERSION_CODE" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=3.0.v3.1" >> "$GITHUB_ENV"
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug -PversionCode=${{ env.APP_VERSION_CODE }} -PversionName=1.0.${{ github.run_number }}
+        run: ./gradlew :app:processDebugManifest :app:processReleaseManifest :app:assembleDebug -PversionCode=${{ env.APP_VERSION_CODE }} -PversionName=${{ env.APP_VERSION_NAME }} --console=plain
 
-      - name: Verify APK output exists
-        run: ls -lh app/build/outputs/apk/debug/*.apk
+      - name: Align (16KB page size) and sign APK with v1 + v2 + v3 schemes
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          BT="$(ls -1 "$SDK_ROOT/build-tools" | sort -V | tail -n 1)"
+          ZIPALIGN="$SDK_ROOT/build-tools/$BT/zipalign"
+          APKSIGNER="$SDK_ROOT/build-tools/$BT/apksigner"
+          AAPT2="$SDK_ROOT/build-tools/$BT/aapt2"
 
-      - name: Create GitHub Release with APK
+          RAW_APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$RAW_APK"
+
+          OUT_DIR="dist-apk"
+          mkdir -p "$OUT_DIR"
+          ALIGNED_APK="$OUT_DIR/aligned.apk"
+          FINAL_APK="$OUT_DIR/LDP-VPN-v${APP_VERSION_NAME}-b${APP_VERSION_CODE}-signed.apk"
+
+          "$ZIPALIGN" -f -P 16 4 "$RAW_APK" "$ALIGNED_APK"
+          "$APKSIGNER" sign \
+            --ks debug.keystore \
+            --ks-type PKCS12 \
+            --ks-pass pass:android \
+            --ks-key-alias androiddebugkey \
+            --key-pass pass:android \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$FINAL_APK" \
+            "$ALIGNED_APK"
+          rm -f "$ALIGNED_APK"
+
+          echo "=== Verify 16KB zipalign ==="
+          "$ZIPALIGN" -c -P 16 4 "$FINAL_APK"
+
+          echo "=== Verify APK signatures (v1 + v2 + v3) ==="
+          "$APKSIGNER" verify --verbose --print-certs "$FINAL_APK" | tee "$OUT_DIR/apksigner-verify.txt"
+          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" "$OUT_DIR/apksigner-verify.txt"
+          grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" "$OUT_DIR/apksigner-verify.txt"
+
+          echo "=== APK badging summary ==="
+          "$AAPT2" dump badging "$FINAL_APK" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|application-label:)" || true
+          ls -lh "$FINAL_APK"
+          echo "FINAL_APK=$FINAL_APK" >> "$GITHUB_ENV"
+
+      - name: Upload signed APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LDP-VPN-v${{ env.APP_VERSION_NAME }}-b${{ env.APP_VERSION_CODE }}-signed
+          path: ${{ env.FINAL_APK }}
+          if-no-files-found: error
+
+      - name: Create GitHub Release with signed APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: LDP VPN v1.0.${{ github.run_number }}
+          tag_name: v${{ env.APP_VERSION_NAME }}-b${{ env.APP_VERSION_CODE }}
+          name: LDP VPN v${{ env.APP_VERSION_NAME }} (Build ${{ env.APP_VERSION_CODE }})
           draft: false
           prerelease: false
           make_latest: true
           generate_release_notes: true
           fail_on_unmatched_files: true
-          files: app/build/outputs/apk/debug/*.apk
+          files: ${{ env.FINAL_APK }}
