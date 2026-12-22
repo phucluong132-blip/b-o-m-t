@@ -797,6 +797,22 @@ interface AppStrings {
     val netDnsRaceDesc: String
     val netFastPathTitle: String
     val netFastPathDesc: String
+    // AMOLED 3-tab UI redesign labels
+    val homeDnsInfoCardTitle: String
+    val homeStatusOff: String
+    val homeStatusConnecting: String
+    val homeStatusProtected: String
+    val settingsSectionHotspotTitle: String
+    val settingsSectionHotspotSummary: String
+    val settingsSectionFastPathTitle: String
+    val settingsSectionFastPathSummary: String
+    val settingsOpenDnsServersTitle: String
+    val settingsOpenDnsServersSummary: String
+    val settingsOpenSecurityFakeGpsTitle: String
+    val settingsOpenSecurityFakeGpsSummary: String
+    val settingsOpenAboutTitle: String
+    val gameQuickControlsTitle: String
+    val gameHudFloatingShort: String
 }
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

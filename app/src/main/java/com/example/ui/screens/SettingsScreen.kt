@@ -25,13 +25,16 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PrivacyTip
@@ -74,6 +77,8 @@ import com.example.system.AppLockAvailability
 import com.example.ui.components.AppLockCard
 import com.example.ui.components.AppUpdateSectionCard
 import com.example.ui.components.ConfigBackupCard
+import com.example.ui.components.HotspotProxyCard
+import com.example.ui.components.NetworkAccelerationCard
 import com.example.ui.components.VeloAmbientBackdrop
 import com.example.ui.components.VeloCollapsibleSectionHeader
 import com.example.ui.components.VeloGlassCard
@@ -83,6 +88,7 @@ import com.example.ui.theme.VeloTheme
 import com.example.update.AppReleaseInfo
 import com.example.update.AppUpdateManager
 import com.example.update.AppUpdateStatus
+import com.example.vpn.HotspotProxyState
 
 @Composable
 fun SettingsScreen(
@@ -108,6 +114,20 @@ fun SettingsScreen(
     onOpenDownloads: () -> Unit,
     onOpenRollbackPicker: () -> Unit,
     onOpenWhatsNew: () -> Unit,
+    hotspotProxyState: HotspotProxyState = HotspotProxyState(),
+    onToggleHotspotProxy: (Boolean) -> Unit = {},
+    fastestDnsName: String = "",
+    fastestDnsPingMs: Int = 0,
+    isMeasuringFastestDns: Boolean = false,
+    onToggleNetworkAcceleration: (Boolean) -> Unit = {},
+    onRetestFastestDns: () -> Unit = {},
+    onClearDnsCache: () -> Unit = {},
+    onSelectMtuMode: (Int) -> Unit = {},
+    onToggleDnsRace: (Boolean) -> Unit = {},
+    onToggleFastPath: (Boolean) -> Unit = {},
+    onOpenServers: (() -> Unit)? = null,
+    onOpenSecurity: (() -> Unit)? = null,
+    onOpenAbout: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -117,7 +137,7 @@ fun SettingsScreen(
     var appearanceExpanded by rememberSaveable { mutableStateOf(false) }
     var appLockBatteryExpanded by rememberSaveable { mutableStateOf(false) }
     var backupExpanded by rememberSaveable { mutableStateOf(false) }
-    var aboutUpdateExpanded by rememberSaveable { mutableStateOf(true) }
+    var aboutUpdateExpanded by rememberSaveable { mutableStateOf(false) }
     var privacyExpanded by rememberSaveable { mutableStateOf(false) }
 
     val themeLabel = when (preferences.themeMode) {
@@ -164,6 +184,71 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // Group 1: Phát Wi-Fi (Hotspot Proxy — OFF by default for max speed)
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = strings.settingsSectionHotspotTitle,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = veloColors.emerald,
+                            modifier = Modifier.padding(horizontal = 2.dp)
+                        )
+                        HotspotProxyCard(
+                            proxyState = hotspotProxyState,
+                            onToggleProxy = onToggleHotspotProxy
+                        )
+                    }
+                }
+
+                // Group 2: TCP/UDP Fast Path & DoH/UDP + DNS Servers shortcut
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = strings.settingsSectionFastPathTitle,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = veloColors.emerald,
+                            modifier = Modifier.padding(horizontal = 2.dp)
+                        )
+                        NetworkAccelerationCard(
+                            enabled = preferences.networkAccelerationEnabled,
+                            fastestDnsName = fastestDnsName,
+                            fastestDnsPingMs = fastestDnsPingMs,
+                            isMeasuring = isMeasuringFastestDns,
+                            onToggleEnabled = onToggleNetworkAcceleration,
+                            onRetestClick = onRetestFastestDns,
+                            onClearDnsCache = onClearDnsCache,
+                            preferredMtuMode = preferences.preferredMtuMode,
+                            onSelectMtuMode = onSelectMtuMode,
+                            dnsRaceEnabled = preferences.dnsRaceEnabled,
+                            onToggleDnsRace = onToggleDnsRace,
+                            tcpUdpFastPathEnabled = preferences.tcpUdpFastPathEnabled,
+                            onToggleFastPath = onToggleFastPath
+                        )
+                        if (onOpenServers != null) {
+                            SettingsShortcutRowCard(
+                                icon = Icons.Filled.Dns,
+                                title = strings.settingsOpenDnsServersTitle,
+                                subtitle = strings.settingsOpenDnsServersSummary,
+                                onClick = onOpenServers,
+                                testTag = "settings_open_servers_row"
+                            )
+                        }
+                    }
+                }
+
+                // Group 3: General Settings & Fake GPS / Security
+                if (onOpenSecurity != null) {
+                    item {
+                        SettingsShortcutRowCard(
+                            icon = Icons.Filled.LocationOn,
+                            title = strings.settingsOpenSecurityFakeGpsTitle,
+                            subtitle = strings.settingsOpenSecurityFakeGpsSummary,
+                            onClick = onOpenSecurity,
+                            testTag = "settings_open_security_row"
                         )
                     }
                 }
@@ -395,6 +480,25 @@ fun SettingsScreen(
                                         style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
+                                    if (onOpenAbout != null) {
+                                        OutlinedButton(
+                                            onClick = onOpenAbout,
+                                            border = BorderStroke(1.dp, veloColors.glassBorder),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .testTag("settings_open_about_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Info,
+                                                contentDescription = strings.settingsOpenAboutTitle,
+                                                tint = veloColors.emerald,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(strings.settingsOpenAboutTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
                                     OutlinedButton(
                                         onClick = onOpenWhatsNew,
                                         border = BorderStroke(1.dp, veloColors.glassBorder),
@@ -511,6 +615,59 @@ fun SettingsScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SettingsShortcutRowCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val veloColors = VeloTheme.colors
+    VeloGlassCard(
+        onClick = onClick,
+        modifier = Modifier.testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = veloColors.emerald,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = title,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

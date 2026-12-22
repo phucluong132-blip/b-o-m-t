@@ -26,8 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -67,15 +65,7 @@ fun LdpSplashScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        MaterialTheme.colorScheme.background,
-                        Color(0xFF0E1B16),
-                        MaterialTheme.colorScheme.background
-                    )
-                )
-            )
+            .background(MaterialTheme.colorScheme.background)
             .testTag("ldp_splash_screen"),
         contentAlignment = Alignment.Center
     ) {
@@ -89,7 +79,7 @@ fun LdpSplashScreen(
         ) {
             Surface(
                 shape = RoundedCornerShape(32.dp),
-                shadowElevation = 12.dp,
+                shadowElevation = 0.dp,
                 color = MaterialTheme.colorScheme.surface
             ) {
                 Image(

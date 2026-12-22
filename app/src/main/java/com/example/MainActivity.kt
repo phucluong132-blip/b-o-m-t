@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Info
@@ -57,6 +58,7 @@ import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SportsEsports
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -822,9 +824,7 @@ fun AegisRootApp(
         val navItems = listOf(
             NavDestinationItem(ROUTE_SHIELD, strings.navShield, Icons.Filled.Shield, Icons.Outlined.Shield, "nav_shield"),
             NavDestinationItem(ROUTE_GAME_BOOSTER, strings.navGameBooster, Icons.Filled.SportsEsports, Icons.Outlined.SportsEsports, "nav_game_booster"),
-            NavDestinationItem(ROUTE_SERVERS, strings.navServers, Icons.Filled.Dns, Icons.Outlined.Dns, "nav_servers"),
-            NavDestinationItem(ROUTE_SECURITY, strings.navSecurity, Icons.Filled.Security, Icons.Outlined.Security, "nav_security"),
-            NavDestinationItem(ROUTE_SETTINGS, strings.navSettings, Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings")
+            NavDestinationItem(ROUTE_SETTINGS, strings.navSettings, Icons.Filled.Tune, Icons.Outlined.Tune, "nav_settings")
         )
 
         val navigateTo: (String) -> Unit = { route ->
@@ -887,8 +887,12 @@ fun AegisRootApp(
                             ) {
                                 navItems.forEach { item ->
                                     val selected = currentRoute == item.route ||
-                                        (item.route == ROUTE_SECURITY && currentRoute == ROUTE_APPS) ||
-                                        (item.route == ROUTE_SETTINGS && currentRoute == ROUTE_ABOUT)
+                                        (item.route == ROUTE_SETTINGS && (
+                                            currentRoute == ROUTE_SERVERS ||
+                                            currentRoute == ROUTE_SECURITY ||
+                                            currentRoute == ROUTE_APPS ||
+                                            currentRoute == ROUTE_ABOUT
+                                        ))
                                     NavigationRailItem(
                                         selected = selected,
                                         onClick = { navigateTo(item.route) },
@@ -1480,6 +1484,14 @@ fun AegisRootApp(
                         }
 
                         composable(ROUTE_SETTINGS) {
+                            val hotspotProxyState by viewModel.hotspotProxyState.collectAsStateWithLifecycle()
+                            val isMeasuringFastestDns by viewModel.isMeasuringFastestDns.collectAsStateWithLifecycle()
+                            val bestDnsName = vpnState.fastestDnsLabel.ifBlank {
+                                preferences.fastestDnsProviderName.takeIf { it.isNotBlank() }?.let { raw ->
+                                    runCatching { com.example.data.preferences.DnsProvider.valueOf(raw).label }.getOrNull()
+                                }.orEmpty()
+                            }
+                            val bestDnsPing = if (vpnState.fastestDnsPingMs > 0) vpnState.fastestDnsPingMs else preferences.fastestDnsPingMs
                             SettingsScreen(
                                 preferences = preferences,
                                 isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
@@ -1509,7 +1521,37 @@ fun AegisRootApp(
                                 onCancelUpdateDownload = viewModel::cancelUpdateDownload,
                                 onOpenDownloads = viewModel::openSystemDownloads,
                                 onOpenRollbackPicker = viewModel::openRollbackVersionPicker,
-                                onOpenWhatsNew = { showWhatsNewDialog = true }
+                                onOpenWhatsNew = { showWhatsNewDialog = true },
+                                hotspotProxyState = hotspotProxyState,
+                                onToggleHotspotProxy = viewModel::toggleHotspotProxy,
+                                fastestDnsName = bestDnsName,
+                                fastestDnsPingMs = bestDnsPing,
+                                isMeasuringFastestDns = isMeasuringFastestDns,
+                                onToggleNetworkAcceleration = viewModel::setNetworkAccelerationEnabled,
+                                onRetestFastestDns = {
+                                    viewModel.measureFastestDnsAndApply { label, ping ->
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                String.format(strings.netAccelFastestFormat, label, ping)
+                                            )
+                                        }
+                                    }
+                                },
+                                onClearDnsCache = {
+                                    viewModel.clearDnsCache { cleared ->
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                String.format(strings.dnsCacheClearedFormat, cleared)
+                                            )
+                                        }
+                                    }
+                                },
+                                onSelectMtuMode = viewModel::setPreferredMtuMode,
+                                onToggleDnsRace = viewModel::setDnsRaceEnabled,
+                                onToggleFastPath = viewModel::setTcpUdpFastPathEnabled,
+                                onOpenServers = { navigateTo(ROUTE_SERVERS) },
+                                onOpenSecurity = { navigateTo(ROUTE_SECURITY) },
+                                onOpenAbout = { navigateTo(ROUTE_ABOUT) }
                             )
                         }
 
@@ -1651,23 +1693,27 @@ private fun VeloFloatingBottomBar(
 
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(26.dp),
+        shape = RoundedCornerShape(24.dp),
         color = veloColors.floatingBarSurface,
         border = BorderStroke(1.dp, veloColors.floatingBarBorder),
-        shadowElevation = 10.dp,
+        shadowElevation = if (veloColors.isLight) 8.dp else 0.dp,
         tonalElevation = 0.dp
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 5.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             items.forEach { item ->
                 val selected = currentRoute == item.route ||
-                    (item.route == ROUTE_SECURITY && currentRoute == ROUTE_APPS) ||
-                    (item.route == ROUTE_SETTINGS && currentRoute == ROUTE_ABOUT)
+                    (item.route == ROUTE_SETTINGS && (
+                        currentRoute == ROUTE_SERVERS ||
+                        currentRoute == ROUTE_SECURITY ||
+                        currentRoute == ROUTE_APPS ||
+                        currentRoute == ROUTE_ABOUT
+                    ))
                 val showUpdateBadge = item.route == ROUTE_SETTINGS && hasPendingUpdate
                 val iconTint = if (selected) {
                     veloColors.emerald
@@ -1684,13 +1730,13 @@ private fun VeloFloatingBottomBar(
                     modifier = Modifier
                         .weight(1f)
                         .minimumInteractiveComponentSize()
-                        .heightIn(min = 52.dp)
+                        .heightIn(min = 54.dp)
                         .clip(RoundedCornerShape(18.dp))
                         .clickable { onSelectRoute(item.route) }
-                        .padding(horizontal = 2.dp, vertical = 4.dp)
+                        .padding(horizontal = 4.dp, vertical = 4.dp)
                         .testTag(item.testTag),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
+                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
                 ) {
                     Box(
                         modifier = Modifier
@@ -1699,7 +1745,7 @@ private fun VeloFloatingBottomBar(
                                 if (selected) Modifier.background(veloColors.emeraldDim)
                                 else Modifier
                             )
-                            .padding(horizontal = 12.dp, vertical = 3.dp),
+                            .padding(horizontal = 16.dp, vertical = 3.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         val iconVector = if (selected) item.selectedIcon else item.unselectedIcon
@@ -1709,7 +1755,7 @@ private fun VeloFloatingBottomBar(
                                     imageVector = iconVector,
                                     contentDescription = item.label,
                                     tint = iconTint,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(21.dp)
                                 )
                             }
                         } else {
@@ -1717,15 +1763,15 @@ private fun VeloFloatingBottomBar(
                                 imageVector = iconVector,
                                 contentDescription = item.label,
                                 tint = iconTint,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                     }
                     Text(
                         text = item.label,
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            lineHeight = 12.sp,
+                            fontSize = 11.sp,
+                            lineHeight = 13.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             letterSpacing = (-0.1).sp
                         ),

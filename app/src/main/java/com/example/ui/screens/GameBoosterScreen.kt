@@ -349,6 +349,110 @@ fun GameBoosterScreen(
                     }
                 }
 
+                // Compact Quick Controls Card: 4 MTU chips + Floating HUD toggle
+                item {
+                    VeloGlassCard(modifier = Modifier.testTag("game_quick_controls_card")) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = strings.netMtuLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                val mtuOptions = listOf(0, 1280, 1400, 1500)
+                                mtuOptions.forEach { opt ->
+                                    val selected = preferences.preferredMtuMode == opt
+                                    val label = if (opt == 0) strings.netMtuAuto else opt.toString()
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { onSelectMtuMode(opt) },
+                                        label = {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontFamily = JetBrainsMonoFontFamily
+                                                ),
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = veloColors.emeraldDim,
+                                            selectedLabelColor = veloColors.emerald
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("game_mtu_chip_$opt")
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider(color = veloColors.subtleDivider)
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clickable {
+                                        val wantEnable = !(preferences.gameFloatingHudEnabled && systemTelemetry.hasOverlayPermission)
+                                        if (wantEnable && !systemTelemetry.hasOverlayPermission) {
+                                            showOverlayPermissionDialog = true
+                                        } else {
+                                            onToggleFloatingHud(wantEnable)
+                                        }
+                                    },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PictureInPictureAlt,
+                                    contentDescription = strings.gameHudFloatingShort,
+                                    tint = if (preferences.gameFloatingHudEnabled && systemTelemetry.hasOverlayPermission) {
+                                        veloColors.emerald
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = strings.gameHudFloatingShort,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Switch(
+                                    checked = preferences.gameFloatingHudEnabled && systemTelemetry.hasOverlayPermission,
+                                    onCheckedChange = { wantEnable ->
+                                        if (wantEnable && !systemTelemetry.hasOverlayPermission) {
+                                            showOverlayPermissionDialog = true
+                                        } else {
+                                            onToggleFloatingHud(wantEnable)
+                                        }
+                                    },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                        checkedTrackColor = veloColors.emerald
+                                    ),
+                                    modifier = Modifier.testTag("game_quick_hud_switch")
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Real-time Hardware & Network Telemetry Grid (100% real sensors, 0% mock)
                 item {
                     val ramValid = systemTelemetry.ramTotalGb > 0f

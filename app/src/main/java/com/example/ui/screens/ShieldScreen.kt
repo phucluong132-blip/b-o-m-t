@@ -525,6 +525,40 @@ fun ShieldScreen(
                     )
                 }
 
+                // Compact DNS Mode + Short Ping + Quick DNS Race Toggle Card
+                item {
+                    val bestName = vpnState.fastestDnsLabel.ifBlank {
+                        preferences.fastestDnsProviderName.takeIf { it.isNotBlank() }?.let { raw ->
+                            runCatching { com.example.data.preferences.DnsProvider.valueOf(raw).label }.getOrNull()
+                        }.orEmpty()
+                    }
+                    val displayDnsLabel = when {
+                        isLocalDns -> bestName.ifBlank { preferences.dnsProvider.label }
+                        else -> selectedServer?.name ?: preferences.dnsProvider.label
+                    }
+                    val displayPingMs = when {
+                        quickDnsResult != null && quickDnsResult.latencyMs > 0 -> quickDnsResult.latencyMs
+                        vpnState.fastestDnsPingMs > 0 -> vpnState.fastestDnsPingMs
+                        preferences.fastestDnsPingMs > 0 -> preferences.fastestDnsPingMs
+                        selectedServer != null && selectedServer.latencyMs > 0 -> selectedServer.latencyMs
+                        else -> -1
+                    }
+                    HomeDnsInfoCard(
+                        dnsLabel = displayDnsLabel,
+                        isLocalMode = isLocalDns,
+                        pingMs = displayPingMs,
+                        dnsRaceEnabled = preferences.dnsRaceEnabled,
+                        preferredMtuMode = preferences.preferredMtuMode,
+                        onToggleDnsRace = onToggleDnsRace,
+                        onOpenServers = onOpenServers,
+                        onCheckPing = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onQuickConnectionCheck()
+                        },
+                        isCheckingPing = isCheckingQuickDns
+                    )
+                }
+
                 // Tunnel routing status badge (Local Shield vs Foreign Tunnel + Port)
                 item {
                     TunnelRoutingStatusBadge(
@@ -555,31 +589,6 @@ fun ShieldScreen(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSelectVpnAutoOffMinutes(mins)
                         }
-                    )
-                }
-
-                // Network Acceleration card (compact MTU + auto fastest DNS + Retest)
-                item {
-                    val bestName = vpnState.fastestDnsLabel.ifBlank {
-                        preferences.fastestDnsProviderName.takeIf { it.isNotBlank() }?.let { raw ->
-                            runCatching { com.example.data.preferences.DnsProvider.valueOf(raw).label }.getOrNull()
-                        }.orEmpty()
-                    }
-                    val bestPing = if (vpnState.fastestDnsPingMs > 0) vpnState.fastestDnsPingMs else preferences.fastestDnsPingMs
-                    NetworkAccelerationCard(
-                        enabled = preferences.networkAccelerationEnabled,
-                        fastestDnsName = bestName,
-                        fastestDnsPingMs = bestPing,
-                        isMeasuring = isMeasuringFastestDns,
-                        onToggleEnabled = onToggleNetworkAcceleration,
-                        onRetestClick = onRetestFastestDns,
-                        onClearDnsCache = onClearDnsCache,
-                        preferredMtuMode = preferences.preferredMtuMode,
-                        onSelectMtuMode = onSelectMtuMode,
-                        dnsRaceEnabled = preferences.dnsRaceEnabled,
-                        onToggleDnsRace = onToggleDnsRace,
-                        tcpUdpFastPathEnabled = preferences.tcpUdpFastPathEnabled,
-                        onToggleFastPath = onToggleFastPath
                     )
                 }
 
@@ -1048,7 +1057,7 @@ private fun HeroShieldCard(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
-                    modifier = Modifier.size(140.dp),
+                    modifier = Modifier.size(164.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -1056,27 +1065,27 @@ private fun HeroShieldCard(
                         val maxR = size.minDimension / 2f
 
                         drawCircle(
-                            color = coreColor.copy(alpha = 0.16f),
+                            color = coreColor.copy(alpha = if (isConnected) 0.28f else 0.14f),
                             radius = maxR * 0.90f,
                             center = center,
                             style = Stroke(width = 1.2.dp.toPx())
                         )
 
                         if (isConnected || isConnecting) {
-                            val alphaPulse = (1f - pulseRadius).coerceIn(0f, 0.32f)
+                            val alphaPulse = (1f - pulseRadius).coerceIn(0f, 0.26f)
                             drawCircle(
                                 color = coreColor.copy(alpha = alphaPulse),
                                 radius = maxR * pulseRadius,
                                 center = center,
-                                style = Stroke(width = 1.5.dp.toPx())
+                                style = Stroke(width = 1.4.dp.toPx())
                             )
 
                             drawArc(
-                                color = coreColor.copy(alpha = 0.75f),
+                                color = coreColor.copy(alpha = 0.72f),
                                 startAngle = sweepAngle,
-                                sweepAngle = 68f,
+                                sweepAngle = 64f,
                                 useCenter = false,
-                                style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+                                style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
                             )
                         }
                     }
@@ -1091,7 +1100,7 @@ private fun HeroShieldCard(
                         border = BorderStroke(2.dp, coreColor),
                         shadowElevation = 0.dp,
                         modifier = Modifier
-                            .size(98.dp)
+                            .size(116.dp)
                             .clip(CircleShape)
                             .clickable(onClick = if (isPaused) onResumeQuickPause else onToggle)
                             .testTag("vpn_toggle_button")
@@ -1109,9 +1118,9 @@ private fun HeroShieldCard(
                                 },
                                 contentDescription = if (isConnected) strings.tapToDisconnect else strings.tapToConnect,
                                 tint = if (isConnected) MaterialTheme.colorScheme.onPrimary else coreColor,
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.size(38.dp)
                             )
-                            Spacer(modifier = Modifier.height(2.dp))
+                            Spacer(modifier = Modifier.height(3.dp))
                             Text(
                                 text = when {
                                     isConnected -> "ON"
@@ -1129,17 +1138,17 @@ private fun HeroShieldCard(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 Text(
                     text = when {
                         isPaused -> strings.quickPausedStatus
-                        isConnected -> strings.statusProtected
-                        isConnecting -> strings.statusConnecting
+                        isConnected -> strings.homeStatusProtected
+                        isConnecting -> strings.homeStatusConnecting
                         isError -> strings.statusError
-                        else -> strings.statusUnprotected
+                        else -> strings.homeStatusOff
                     },
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                     color = coreColor,
                     textAlign = TextAlign.Center
                 )
@@ -1360,6 +1369,155 @@ private fun HeroShieldCard(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = strings.navServers,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeDnsInfoCard(
+    dnsLabel: String,
+    isLocalMode: Boolean,
+    pingMs: Int,
+    dnsRaceEnabled: Boolean,
+    preferredMtuMode: Int,
+    onToggleDnsRace: (Boolean) -> Unit,
+    onOpenServers: () -> Unit,
+    onCheckPing: () -> Unit,
+    isCheckingPing: Boolean
+) {
+    val strings = LocalAppStrings.current
+    val veloColors = VeloTheme.colors
+    val pingColor = when {
+        pingMs <= 0 -> MaterialTheme.colorScheme.onSurfaceVariant
+        pingMs <= 60 -> veloColors.emerald
+        pingMs <= 130 -> veloColors.amber
+        else -> veloColors.crimson
+    }
+    val mtuShort = if (preferredMtuMode == 0) strings.netMtuAuto else "$preferredMtuMode"
+
+    VeloGlassCard(
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier.testTag("home_dns_info_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clickable(onClick = onOpenServers),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Shield,
+                        contentDescription = strings.homeDnsInfoCardTitle,
+                        tint = veloColors.emerald,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = dnsLabel,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (isLocalMode) {
+                                "DNS • MTU $mtuShort"
+                            } else {
+                                "Tunnel • MTU $mtuShort"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(enabled = !isCheckingPing, onClick = onCheckPing)
+                        .testTag("home_dns_ping_pill")
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isCheckingPing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = veloColors.emerald
+                            )
+                        } else {
+                            Text(
+                                text = if (pingMs > 0) "$pingMs ms" else "-- ms",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = pingColor,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = veloColors.subtleDivider)
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable { onToggleDnsRace(!dnsRaceEnabled) },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.netDnsRaceTitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = strings.netDnsRaceDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = dnsRaceEnabled,
+                    onCheckedChange = onToggleDnsRace,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                        checkedTrackColor = veloColors.emerald
+                    ),
+                    modifier = Modifier.testTag("home_dns_race_switch")
                 )
             }
         }
