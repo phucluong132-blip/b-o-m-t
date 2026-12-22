@@ -18,7 +18,7 @@ data class PrivateDnsStatusSnapshot(
 }
 
 /**
- * Checks whether system Private DNS (DoT) or Velo VPN encrypted DoH is currently protecting DNS queries.
+ * Checks whether system Private DNS (DoT) or LDP VPN encrypted DoH is currently protecting DNS queries.
  */
 object PrivateDnsAuditHelper {
     fun evaluateStatus(

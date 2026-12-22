@@ -71,6 +71,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -374,12 +375,42 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         startRotationTicker()
+        viewModelScope.launch {
+            stateHolder.state
+                .map { it.connectionState }
+                .distinctUntilChanged()
+                .collect { connState ->
+                    if (connState == com.example.vpn.VpnConnectionState.CONNECTED) {
+                        restartVpnAutoOffTimer(preferences.value.vpnAutoOffMinutes)
+                    } else {
+                        vpnAutoOffJob?.cancel()
+                        vpnAutoOffJob = null
+                        stateHolder.setVpnAutoOffRemaining(0)
+                    }
+                }
+        }
+    }
+
+    @Volatile
+    private var isAppInForeground: Boolean = true
+
+    fun setAppForeground(foreground: Boolean) {
+        if (isAppInForeground == foreground) return
+        isAppInForeground = foreground
+        if (foreground) {
+            if (isGameBoosterScreenVisible) syncTelemetryLoops(true)
+            if (isAboutScreenVisible) startAboutTelemetryLoopIfNeeded()
+        } else {
+            syncTelemetryLoops(false)
+            aboutTelemetryLoopJob?.cancel()
+            aboutTelemetryLoopJob = null
+        }
     }
 
     fun setGameBoosterScreenVisible(visible: Boolean) {
         if (isGameBoosterScreenVisible == visible) return
         isGameBoosterScreenVisible = visible
-        syncTelemetryLoops(visible)
+        syncTelemetryLoops(visible && isAppInForeground)
     }
 
     private fun syncTelemetryLoops(shouldRun: Boolean) {
@@ -463,24 +494,30 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     fun setAboutScreenVisible(visible: Boolean) {
         if (isAboutScreenVisible == visible) return
         isAboutScreenVisible = visible
-        if (visible) {
-            refreshDeviceTelemetry()
-            viewModelScope.launch {
-                restoreActiveUpdateDownloadIfAny()
-            }
-            if (aboutTelemetryLoopJob?.isActive != true) {
-                aboutTelemetryLoopJob = viewModelScope.launch {
-                    while (isActive) {
-                        refreshDeviceTelemetry()
-                        delay(3000L)
-                    }
-                }
-            }
+        if (visible && isAppInForeground) {
+            startAboutTelemetryLoopIfNeeded()
         } else {
             aboutTelemetryLoopJob?.cancel()
             aboutTelemetryLoopJob = null
-            updateDownloadPollJob?.cancel()
-            updateDownloadPollJob = null
+            if (!visible) {
+                updateDownloadPollJob?.cancel()
+                updateDownloadPollJob = null
+            }
+        }
+    }
+
+    private fun startAboutTelemetryLoopIfNeeded() {
+        refreshDeviceTelemetry()
+        viewModelScope.launch {
+            restoreActiveUpdateDownloadIfAny()
+        }
+        if (aboutTelemetryLoopJob?.isActive != true) {
+            aboutTelemetryLoopJob = viewModelScope.launch {
+                while (isActive) {
+                    refreshDeviceTelemetry()
+                    delay(3000L)
+                }
+            }
         }
     }
 
@@ -636,7 +673,8 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                     preferredDnsProvider = prefs.dnsProvider,
                     gameBoosterEnabled = false,
                     socialBlockEnabled = prefs.socialBlockEnabled,
-                    gamblingBlockEnabled = prefs.gamblingBlockEnabled
+                    gamblingBlockEnabled = prefs.gamblingBlockEnabled,
+                    customDnsIpv4 = prefs.customDnsIpv4
                 )
 
                 when (profile.protocol) {
@@ -997,6 +1035,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                     _livePingMs.value = measurement.pingMs
 
                     val fastestDns = measurement.fastestProvider
+                    runCatching { app.clearAppTempCache() }
                     repository.enableGameBooster(
                         packageName = game.packageName,
                         appName = game.appName,
@@ -1286,6 +1325,73 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private var vpnAutoOffJob: kotlinx.coroutines.Job? = null
+
+    fun setAppLockPinHash(pinHash: String) {
+        viewModelScope.launch {
+            runCatching { app.preferencesRepository.setAppLockPinHash(pinHash) }
+        }
+    }
+
+    fun setAutoRestoreOnBootEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching { app.preferencesRepository.setAutoRestoreOnBootEnabled(enabled) }
+        }
+    }
+
+    fun setMockAutoOffMinutes(minutes: Int) {
+        viewModelScope.launch {
+            runCatching { app.preferencesRepository.setMockAutoOffMinutes(minutes) }
+        }
+    }
+
+    fun setGameLowBandwidthMode(enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching { app.preferencesRepository.setGameLowBandwidthMode(enabled) }
+            if (enabled && com.example.game.GameNetworkVpnService.isRunning) {
+                val gamePkg = com.example.game.GameNetworkVpnService.currentGamePackage
+                val gameName = stateHolder.state.value.boostedGameName.ifBlank { gamePkg }
+                if (gamePkg.isNotBlank()) {
+                    vpnControlMutex.withLock {
+                        app.startGameNetworkFirewallLocked(gamePkg, gameName)
+                    }
+                }
+            }
+        }
+    }
+
+    fun setVpnAutoOffMinutes(minutes: Int) {
+        viewModelScope.launch {
+            runCatching { app.preferencesRepository.setVpnAutoOffMinutes(minutes) }
+            restartVpnAutoOffTimer(minutes)
+        }
+    }
+
+    fun restartVpnAutoOffTimer(minutes: Int = preferences.value.vpnAutoOffMinutes) {
+        vpnAutoOffJob?.cancel()
+        vpnAutoOffJob = null
+        if (minutes <= 0) {
+            stateHolder.setVpnAutoOffRemaining(0)
+            return
+        }
+        vpnAutoOffJob = viewModelScope.launch {
+            var remaining = minutes * 60
+            while (remaining > 0) {
+                if (stateHolder.state.value.connectionState != com.example.vpn.VpnConnectionState.CONNECTED) {
+                    stateHolder.setVpnAutoOffRemaining(0)
+                    return@launch
+                }
+                stateHolder.setVpnAutoOffRemaining(remaining)
+                delay(1000L)
+                remaining--
+            }
+            stateHolder.setVpnAutoOffRemaining(0)
+            if (stateHolder.state.value.connectionState == com.example.vpn.VpnConnectionState.CONNECTED) {
+                stopVpnService()
+            }
+        }
+    }
+
     fun addCustomProxyServer(
         name: String,
         host: String,
@@ -1459,13 +1565,15 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                 val isVpn = vpnState.value.connectionState == VpnConnectionState.CONNECTED
                 val isLocalDns = isVpn && !isAnyRemoteTunnelRunning
                 val provider = preferences.value.dnsProvider
+                val customIp = preferences.value.customDnsIpv4
                 val res = auditEngine.runQuickDnsAndLatencyCheck(
                     vpnActive = isVpn,
                     isLocalDnsOnly = isLocalDns,
-                    selectedDnsProvider = provider
+                    selectedDnsProvider = provider,
+                    customDnsIpv4 = customIp
                 )
                 _quickDnsCheckResult.value = res
-                onDone?.invoke(res.latencyMs, provider.label)
+                onDone?.invoke(res.latencyMs, if (provider == DnsProvider.CUSTOM && customIp.isNotBlank()) customIp else provider.label)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Throwable) {
@@ -1486,7 +1594,8 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                 val result = auditEngine.runTunnelSpeedBenchmark(
                     vpnActive = isVpn,
                     isLocalDnsOnly = isLocalDns,
-                    selectedDnsProvider = preferences.value.dnsProvider
+                    selectedDnsProvider = preferences.value.dnsProvider,
+                    customDnsIpv4 = preferences.value.customDnsIpv4
                 )
                 _tunnelSpeedResult.value = result
             } catch (ce: CancellationException) {
@@ -1503,9 +1612,13 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isPingingDnsProviders.value = true
             try {
+                val customIp = preferences.value.customDnsIpv4
                 val results = mutableMapOf<DnsProvider, Int>()
                 for (provider in DnsProvider.entries) {
-                    val ms = auditEngine.pingDnsProvider(provider)
+                    if (provider == DnsProvider.CUSTOM && !com.example.vpn.CustomDnsRulesHelper.isValidIpv4(customIp)) {
+                        continue
+                    }
+                    val ms = auditEngine.pingDnsProvider(provider, customDnsIpv4 = customIp)
                     if (ms > 0) {
                         results[provider] = ms
                     }
@@ -1920,23 +2033,29 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     fun addCustomDnsBlockDomain(rawDomain: String, onError: (String?) -> Unit) {
         val current = preferences.value
-        val result = com.example.vpn.CustomDnsRulesHelper.addToBlocklist(
+        val result = com.example.vpn.CustomDnsRulesHelper.addMultipleToBlocklist(
             blocklist = current.customDnsBlocklist,
             allowlist = current.customDnsAllowlist,
-            rawDomain = rawDomain
+            rawInput = rawDomain
         )
         result.fold(
-            onSuccess = { (nextBlock, nextAllow) ->
+            onSuccess = { batch ->
+                com.example.vpn.DnsRamCache.clear()
                 viewModelScope.launch {
-                    runCatching { repository.setCustomDnsLists(nextBlock, nextAllow) }
+                    runCatching { repository.setCustomDnsLists(batch.blocklist, batch.allowlist) }
                     com.example.system.SecurityLogStore.appendEvent(
                         context = app,
                         type = com.example.system.SecurityLogType.DNS_RULE_CHANGE,
-                        message = "Block: ${rawDomain.trim()}"
+                        message = "Block (+${batch.addedCount}): ${rawDomain.trim().replace('\n', ',').take(80)}"
                     )
                     notifyServiceReloadRules()
                 }
-                onError(null)
+                val notice = if (batch.invalidCount > 0 || batch.hitLimit) {
+                    "BATCH_PARTIAL:${batch.addedCount}"
+                } else {
+                    "BATCH_OK:${batch.addedCount}"
+                }
+                onError(notice)
             },
             onFailure = { err -> onError(err.message) }
         )
@@ -1944,23 +2063,29 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     fun addCustomDnsAllowDomain(rawDomain: String, onError: (String?) -> Unit) {
         val current = preferences.value
-        val result = com.example.vpn.CustomDnsRulesHelper.addToAllowlist(
+        val result = com.example.vpn.CustomDnsRulesHelper.addMultipleToAllowlist(
             blocklist = current.customDnsBlocklist,
             allowlist = current.customDnsAllowlist,
-            rawDomain = rawDomain
+            rawInput = rawDomain
         )
         result.fold(
-            onSuccess = { (nextBlock, nextAllow) ->
+            onSuccess = { batch ->
+                com.example.vpn.DnsRamCache.clear()
                 viewModelScope.launch {
-                    runCatching { repository.setCustomDnsLists(nextBlock, nextAllow) }
+                    runCatching { repository.setCustomDnsLists(batch.blocklist, batch.allowlist) }
                     com.example.system.SecurityLogStore.appendEvent(
                         context = app,
                         type = com.example.system.SecurityLogType.DNS_RULE_CHANGE,
-                        message = "Allow: ${rawDomain.trim()}"
+                        message = "Allow (+${batch.addedCount}): ${rawDomain.trim().replace('\n', ',').take(80)}"
                     )
                     notifyServiceReloadRules()
                 }
-                onError(null)
+                val notice = if (batch.invalidCount > 0 || batch.hitLimit) {
+                    "BATCH_PARTIAL:${batch.addedCount}"
+                } else {
+                    "BATCH_OK:${batch.addedCount}"
+                }
+                onError(notice)
             },
             onFailure = { err -> onError(err.message) }
         )
@@ -1973,6 +2098,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             allowlist = current.customDnsAllowlist,
             domain = domain
         )
+        com.example.vpn.DnsRamCache.clear()
         viewModelScope.launch {
             runCatching { repository.setCustomDnsLists(nextBlock, nextAllow) }
             com.example.system.SecurityLogStore.appendEvent(
@@ -1981,6 +2107,35 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                 message = "Removed: ${domain.trim()}"
             )
             notifyServiceReloadRules()
+        }
+    }
+
+    fun clearDnsCache(onDone: (Int) -> Unit = {}) {
+        val previousSize = com.example.vpn.DnsRamCache.size()
+        com.example.vpn.DnsRamCache.clear()
+        notifyServiceReloadRules()
+        onDone(previousSize)
+    }
+
+    fun saveCustomDnsIpv4(rawIp: String, onResult: (Boolean) -> Unit = {}) {
+        val cleaned = rawIp.trim()
+        if (!com.example.vpn.CustomDnsRulesHelper.isValidIpv4(cleaned)) {
+            onResult(false)
+            return
+        }
+        com.example.vpn.DnsRamCache.clear()
+        viewModelScope.launch {
+            runCatching {
+                repository.setCustomDnsIpv4(cleaned)
+                repository.setDnsProvider(DnsProvider.CUSTOM)
+            }
+            com.example.system.SecurityLogStore.appendEvent(
+                context = app,
+                type = com.example.system.SecurityLogType.DNS_RULE_CHANGE,
+                message = "Custom DNS: $cleaned"
+            )
+            restartVpnIfConnected()
+            onResult(true)
         }
     }
 
@@ -2282,6 +2437,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setDnsProvider(provider: DnsProvider) {
+        com.example.vpn.DnsRamCache.clear()
         viewModelScope.launch {
             runCatching { repository.setDnsProvider(provider) }
             restartVpnIfConnected()

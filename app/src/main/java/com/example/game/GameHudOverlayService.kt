@@ -84,6 +84,11 @@ class GameHudOverlayService : Service() {
     private var pingValueText: TextView? = null
     private var speedValueText: TextView? = null
     private var batteryValueText: TextView? = null
+    private var modeChipText: TextView? = null
+    @Volatile
+    private var activeLowBandwidthMode: Boolean = false
+    @Volatile
+    private var activeProfileModeName: String = "BALANCED"
 
     private var layoutParams: WindowManager.LayoutParams? = null
     private var snapAnimator: ValueAnimator? = null
@@ -379,6 +384,22 @@ class GameHudOverlayService : Service() {
         val pingText = createMetricTextView("--", COLOR_EMERALD)
         val speedText = createMetricTextView("↓0K↑0K", COLOR_CYAN_BRIGHT)
         val batteryText = createMetricTextView("--%", COLOR_EMERALD)
+        val modeChip = createMetricTextView("BAL", COLOR_EMERALD).apply {
+            val chipBg = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(6).toFloat()
+                setColor(0x3334D399)
+                setStroke(dp(0.75f), 0x8834D399.toInt())
+            }
+            background = chipBg
+            setPadding(dp(5), dp(1), dp(5), dp(1))
+            contentDescription = "Toggle game network mode"
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                cycleQuickGameNetworkMode()
+            }
+        }
 
         strip.addView(fpsText)
         strip.addView(createMetricDivider())
@@ -391,6 +412,8 @@ class GameHudOverlayService : Service() {
         strip.addView(speedText)
         strip.addView(createMetricDivider())
         strip.addView(batteryText)
+        strip.addView(createMetricDivider())
+        strip.addView(modeChip)
 
         pill.addView(shieldIconView)
         pill.addView(
@@ -440,6 +463,8 @@ class GameHudOverlayService : Service() {
         pingValueText = pingText
         speedValueText = speedText
         batteryValueText = batteryText
+        modeChipText = modeChip
+        updateModeChipLabel()
         resetDiffCaches()
 
         runCatching {
@@ -700,6 +725,7 @@ class GameHudOverlayService : Service() {
                 val fadeChanged = isAutoFadeEnabled != prefs.hudAutoFadeEnabled
                 isAutoFadeEnabled = prefs.hudAutoFadeEnabled
                 thermalAlertThresholdC = prefs.thermalAlertThresholdC
+                activeLowBandwidthMode = prefs.gameLowBandwidthMode
                 val compatChanged = isGameTurboCompatMode != prefs.gameTurboCompatMode
                 isGameTurboCompatMode = prefs.gameTurboCompatMode
                 if (compatChanged && !isPositionLocked) {
@@ -714,6 +740,39 @@ class GameHudOverlayService : Service() {
                 }
                 if (fadeChanged) {
                     restoreHudOpacityAndScheduleFade(scheduleNext = isAutoFadeEnabled)
+                }
+                rootContainer?.post { updateModeChipLabel() }
+            }
+        }
+    }
+
+    private fun updateModeChipLabel() {
+        val chip = modeChipText ?: return
+        val (label, color) = when {
+            activeLowBandwidthMode -> "WEAK" to COLOR_AMBER
+            activeProfileModeName == "LOW_PING" -> "FAST" to COLOR_EMERALD
+            activeProfileModeName == "BATTERY_SAVER" -> "ECO" to COLOR_CYAN_BRIGHT
+            else -> "BAL" to COLOR_EMERALD
+        }
+        chip.text = label
+        chip.setTextColor(color)
+        (chip.background as? GradientDrawable)?.setStroke(dp(0.75f), color)
+    }
+
+    private fun cycleQuickGameNetworkMode() {
+        val app = application as? AegisApplication ?: return
+        restoreHudOpacityAndScheduleFade(scheduleNext = true)
+        val nextLowBw = !activeLowBandwidthMode
+        activeLowBandwidthMode = nextLowBw
+        activeProfileModeName = if (nextLowBw) "LOW_PING" else "BALANCED"
+        updateModeChipLabel()
+        serviceScope.launch {
+            runCatching { app.preferencesRepository.setGameLowBandwidthMode(nextLowBw) }
+            if (GameNetworkVpnService.isRunning) {
+                val gamePkg = GameNetworkVpnService.currentGamePackage
+                val gameName = app.vpnStateHolder.state.value.boostedGameName.ifBlank { gamePkg }
+                if (gamePkg.isNotBlank()) {
+                    app.startGameNetworkFirewallLocked(gamePkg, gameName)
                 }
             }
         }
@@ -1135,6 +1194,7 @@ class GameHudOverlayService : Service() {
         pingValueText = null
         speedValueText = null
         batteryValueText = null
+        modeChipText = null
         layoutParams = null
         windowManager = null
     }

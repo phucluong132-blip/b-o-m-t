@@ -8,7 +8,7 @@ package com.example.vpn
  * protocol-valid reply matching their incoming query.
  */
 object DnsRamCache {
-    const val MAX_ENTRIES = 200
+    const val MAX_ENTRIES = 150
     const val DEFAULT_TTL_MS = 120_000L
 
     private class CacheEntry(

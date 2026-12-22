@@ -35,20 +35,20 @@ class SecurityAndServersV2Test {
     }
 
     @Test
-    fun customDnsCapAtFiftyAndMoveBetweenLists() {
+    fun customDnsCapAtThreeHundredAndMoveBetweenLists() {
         var block = emptySet<String>()
         var allow = emptySet<String>()
-        for (i in 1..50) {
+        for (i in 1..300) {
             val res = CustomDnsRulesHelper.addToBlocklist(block, allow, "d$i.example.com")
             assertTrue(res.isSuccess)
             val pair = res.getOrThrow()
             block = pair.first
             allow = pair.second
         }
-        assertEquals(50, CustomDnsRulesHelper.totalCount(block, allow))
+        assertEquals(300, CustomDnsRulesHelper.totalCount(block, allow))
 
-        // 51st distinct domain is rejected
-        val overflow = CustomDnsRulesHelper.addToBlocklist(block, allow, "d51.example.com")
+        // 301st distinct domain is rejected
+        val overflow = CustomDnsRulesHelper.addToBlocklist(block, allow, "d301.example.com")
         assertTrue(overflow.isFailure)
         assertEquals("LIMIT_REACHED", overflow.exceptionOrNull()?.message)
 
@@ -56,10 +56,118 @@ class SecurityAndServersV2Test {
         val moved = CustomDnsRulesHelper.addToAllowlist(block, allow, "d1.example.com")
         assertTrue(moved.isSuccess)
         val (nextBlock, nextAllow) = moved.getOrThrow()
-        assertEquals(49, nextBlock.size)
+        assertEquals(299, nextBlock.size)
         assertEquals(1, nextAllow.size)
         assertTrue("d1.example.com" in nextAllow)
         assertFalse("d1.example.com" in nextBlock)
+    }
+
+    @Test
+    fun customDnsBatchMultiLinePasteAndWildcardSubdomains() {
+        val raw = """
+            https://Ads.Example.com/banner?a=1
+            http://TRACKER.foo.net:443/, *.sub.bar.org.
+            localhost
+            ads.example.com
+        """.trimIndent()
+        val batchRes = CustomDnsRulesHelper.addMultipleToBlocklist(emptySet(), emptySet(), raw)
+        assertTrue(batchRes.isSuccess)
+        val batch = batchRes.getOrThrow()
+        assertEquals(3, batch.addedCount)
+        assertEquals(1, batch.invalidCount)
+        assertTrue(CustomDnsRulesHelper.matchesDomainOrSubdomain("a.b.example.com", batch.blocklist).not())
+        assertTrue(CustomDnsRulesHelper.matchesDomainOrSubdomain("pixel.ads.example.com", batch.blocklist))
+        assertTrue(CustomDnsRulesHelper.matchesDomainOrSubdomain("deep.sub.bar.org", batch.blocklist))
+    }
+
+    @Test
+    fun customDnsIpv4Validation() {
+        assertTrue(CustomDnsRulesHelper.isValidIpv4("1.1.1.2"))
+        assertTrue(CustomDnsRulesHelper.isValidIpv4("208.67.222.222"))
+        assertTrue(CustomDnsRulesHelper.isValidIpv4("94.140.14.14"))
+        assertFalse(CustomDnsRulesHelper.isValidIpv4(""))
+        assertFalse(CustomDnsRulesHelper.isValidIpv4("0.0.0.0"))
+        assertFalse(CustomDnsRulesHelper.isValidIpv4("255.255.255.255"))
+        assertFalse(CustomDnsRulesHelper.isValidIpv4("999.1.1.1"))
+        assertFalse(CustomDnsRulesHelper.isValidIpv4("1.2.3"))
+        assertFalse(CustomDnsRulesHelper.isValidIpv4("01.2.3.4"))
+        assertFalse(CustomDnsRulesHelper.isValidIpv4("dns.google"))
+    }
+
+    @Test
+    fun customDnsDiagnoseDomainIdentifiesSource() {
+        val allow = setOf("safe.doubleclick.net")
+        val block = setOf("myblock.example")
+
+        val allowRes = CustomDnsRulesHelper.diagnoseDomain(
+            "https://safe.doubleclick.net/ok", block, allow, true, true
+        )
+        assertFalse(allowRes.isBlocked)
+        assertEquals(CustomDnsRulesHelper.DomainCheckSource.CUSTOM_ALLOWLIST, allowRes.source)
+
+        val customBlockRes = CustomDnsRulesHelper.diagnoseDomain(
+            "api.myblock.example", block, allow, false, false
+        )
+        assertTrue(customBlockRes.isBlocked)
+        assertEquals(CustomDnsRulesHelper.DomainCheckSource.CUSTOM_BLOCKLIST, customBlockRes.source)
+        assertEquals("myblock.example", customBlockRes.matchedRule)
+
+        val adsRes = CustomDnsRulesHelper.diagnoseDomain(
+            "stats.doubleclick.net", block, allow, true, true
+        )
+        assertTrue(adsRes.isBlocked)
+        assertEquals(CustomDnsRulesHelper.DomainCheckSource.BUILTIN_ADS_TRACKERS, adsRes.source)
+
+        val gamblingRes = CustomDnsRulesHelper.diagnoseDomain(
+            "m.1xbet.com", block, allow, true, true
+        )
+        assertTrue(gamblingRes.isBlocked)
+        assertEquals(CustomDnsRulesHelper.DomainCheckSource.BUILTIN_GAMBLING_PHISHING, gamblingRes.source)
+
+        val allowedRes = CustomDnsRulesHelper.diagnoseDomain(
+            "example.org", block, allow, true, true
+        )
+        assertFalse(allowedRes.isBlocked)
+        assertEquals(CustomDnsRulesHelper.DomainCheckSource.ALLOWED, allowedRes.source)
+    }
+
+    @Test
+    fun dnsBlockedPayloadReturnsZeroIpForAAndAaaaAndNxDomainOtherwise() {
+        fun buildQuery(domain: String, qtype: Int): ByteArray {
+            val out = ArrayList<Byte>()
+            out.add(0x12); out.add(0x34) // ID
+            out.add(0x01); out.add(0x00) // RD=1
+            out.add(0x00); out.add(0x01) // QDCOUNT=1
+            repeat(6) { out.add(0x00) }  // AN/NS/AR=0
+            for (label in domain.split('.')) {
+                out.add(label.length.toByte())
+                for (c in label) out.add(c.code.toByte())
+            }
+            out.add(0x00)
+            out.add(((qtype ushr 8) and 0xFF).toByte())
+            out.add((qtype and 0xFF).toByte())
+            out.add(0x00); out.add(0x01) // IN
+            return out.toByteArray()
+        }
+
+        val qA = buildQuery("ads.example.com", 1)
+        val rA = com.example.vpn.DnsPacketProcessor.buildBlockedDnsPayload(qA)
+        assertEquals(0x80.toByte(), rA[3]) // NOERROR + RA=1
+        assertEquals(1, rA[7].toInt() and 0xFF) // ANCOUNT=1
+        assertEquals(4, rA[rA.size - 5].toInt() and 0xFF) // RDLENGTH=4
+        assertTrue(rA.takeLast(4).all { it == 0.toByte() }) // 0.0.0.0
+
+        val qAaaa = buildQuery("ads.example.com", 28)
+        val rAaaa = com.example.vpn.DnsPacketProcessor.buildBlockedDnsPayload(qAaaa)
+        assertEquals(0x80.toByte(), rAaaa[3]) // NOERROR + RA=1
+        assertEquals(1, rAaaa[7].toInt() and 0xFF) // ANCOUNT=1
+        assertEquals(16, rAaaa[rAaaa.size - 17].toInt() and 0xFF) // RDLENGTH=16
+        assertTrue(rAaaa.takeLast(16).all { it == 0.toByte() }) // ::
+
+        val qTxt = buildQuery("ads.example.com", 16)
+        val rTxt = com.example.vpn.DnsPacketProcessor.buildBlockedDnsPayload(qTxt)
+        assertEquals(0x83.toByte(), rTxt[3]) // NXDOMAIN + RA=1
+        assertEquals(0, rTxt[7].toInt() and 0xFF) // ANCOUNT=0
     }
 
     @Test

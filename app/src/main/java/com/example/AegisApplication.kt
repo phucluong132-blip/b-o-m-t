@@ -462,18 +462,25 @@ class AegisApplication : Application() {
         val bestDns = prefs?.fastestDnsProviderName
             ?.takeIf { it.isNotBlank() }
             ?.let { name -> runCatching { com.example.data.preferences.DnsProvider.valueOf(name) }.getOrNull() }
-        val primaryDns = if (accelOn && bestDns != null) bestDns.ipAddress else "1.1.1.1"
-        val secondaryDns = if (accelOn && bestDns != null) bestDns.secondaryIp else "8.8.8.8"
-        val mtu = if (accelOn) 1280 else 1420
+        val profileMode = prefs?.perGameProfiles?.get(gamePackage)?.profileMode
+            ?: com.example.data.preferences.GameProfileMode.BALANCED
+        val lowBandwidth = prefs?.gameLowBandwidthMode ?: false
+        val tuning = GameNetworkVpnService.resolveNetworkTuning(
+            profileMode = profileMode,
+            lowBandwidthOverride = lowBandwidth,
+            preferredFastestDns = bestDns
+        )
+        vpnStateHolder.setActiveGameProfileMode(profileMode.name)
         GameNetworkVpnService.start(
             context = this,
             gamePackage = gamePackage,
             gameName = gameName,
             whitelistPackages = whitelist,
             blockIpv6 = blockIpv6,
-            primaryDns = primaryDns,
-            secondaryDns = secondaryDns,
-            mtu = mtu
+            primaryDns = tuning.primaryDns,
+            secondaryDns = tuning.secondaryDns,
+            mtu = tuning.mtu,
+            lowBandwidthMode = tuning.lowBandwidthMode
         )
         var waited = 0
         while ((!GameNetworkVpnService.isRunning || GameNetworkVpnService.configGeneration <= prevGeneration) &&
@@ -805,6 +812,43 @@ class AegisApplication : Application() {
         }
     }
 
+    fun restoreOnBootIfEnabledAsync(onFinished: (() -> Unit)? = null) {
+        if (!::preferencesRepository.isInitialized) {
+            onFinished?.invoke()
+            return
+        }
+        appScope.launch {
+            try {
+                val prefs = runCatching { preferencesRepository.preferencesFlow.first() }.getOrNull()
+                if (prefs?.autoRestoreOnBootEnabled == false) {
+                    Log.i("AegisApplication", "Boot auto-restore skipped by user setting")
+                    return@launch
+                }
+                com.example.vpn.ServiceRecoveryWorker.schedule(this@AegisApplication)
+                restoreDesiredVpnIfNeeded()
+                restoreDesiredMockLocationSuspend()
+            } finally {
+                onFinished?.invoke()
+            }
+        }
+    }
+
+    fun clearAppTempCache(): Long {
+        com.example.vpn.DnsRamCache.clear()
+        var freedBytes = 0L
+        runCatching {
+            cacheDir?.walkBottomUp()?.forEach { file ->
+                if (file != cacheDir && file.isFile) {
+                    val len = file.length()
+                    if (runCatching { file.delete() }.getOrDefault(false)) {
+                        freedBytes += len
+                    }
+                }
+            }
+        }
+        return freedBytes
+    }
+
     fun restoreDesiredVpnAsync(onFinished: (() -> Unit)? = null) {
         if (!::repository.isInitialized) {
             onFinished?.invoke()
@@ -826,44 +870,56 @@ class AegisApplication : Application() {
         }
         appScope.launch {
             try {
-                val prefs = runCatching { preferencesRepository.preferencesFlow.first() }.getOrNull()
-                if (prefs?.mockLocationDesiredActive == true &&
-                    !com.example.location.MockLocationService.state.value.isRunning
-                ) {
-                    val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(
-                        this@AegisApplication,
-                        android.Manifest.permission.ACCESS_FINE_LOCATION
-                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                    val hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(
-                        this@AegisApplication,
-                        android.Manifest.permission.ACCESS_COARSE_LOCATION
-                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                    if (!hasFine && !hasCoarse) {
-                        Log.w("AegisApplication", "Skipping MockLocationService restore: location permission missing")
-                        return@launch
-                    }
-                    val lat = prefs.mockLocationLat.replace('\u2212', '-').replace('\u2013', '-').trim().replace(',', '.').toDoubleOrNull()
-                    val lng = prefs.mockLocationLng.replace('\u2212', '-').replace('\u2013', '-').trim().replace(',', '.').toDoubleOrNull()
-                    if (lat != null && lng != null && lat.isFinite() && lng.isFinite() &&
-                        lat in -90.0..90.0 && lng in -180.0..180.0
-                    ) {
-                        com.example.location.MockLocationService.start(
-                            context = this@AegisApplication,
-                            latitude = lat,
-                            longitude = lng,
-                            mode = prefs.mockLocationMode,
-                            intervalSeconds = prefs.mockJumpIntervalSeconds,
-                            radiusMeters = prefs.mockJumpRadiusMeters,
-                            shuffleSavedList = prefs.mockShuffleSavedList,
-                            favorites = prefs.mockLocationFavorites
-                        )
-                    }
-                }
-            } catch (t: Throwable) {
-                Log.w("AegisApplication", "Unable to auto-restore MockLocationService", t)
+                restoreDesiredMockLocationSuspend()
             } finally {
                 onFinished?.invoke()
             }
+        }
+    }
+
+    private suspend fun restoreDesiredMockLocationSuspend() {
+        if (!::preferencesRepository.isInitialized) return
+        try {
+            val prefs = runCatching { preferencesRepository.preferencesFlow.first() }.getOrNull()
+            if (prefs?.mockLocationDesiredActive == true &&
+                !com.example.location.MockLocationService.state.value.isRunning
+            ) {
+                val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(
+                    this@AegisApplication,
+                    android.Manifest.permission.ACCESS_FINE_LOCATION
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                val hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(
+                    this@AegisApplication,
+                    android.Manifest.permission.ACCESS_COARSE_LOCATION
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (!hasFine && !hasCoarse) {
+                    Log.w("AegisApplication", "Skipping MockLocationService restore: location permission missing")
+                    return
+                }
+                if (!com.example.system.SystemDiagnosticsHelper.isMockLocationAppSelected(this@AegisApplication)) {
+                    Log.w("AegisApplication", "Skipping MockLocationService restore: mock app not selected")
+                    return
+                }
+                val lat = prefs.mockLocationLat.replace('\u2212', '-').replace('\u2013', '-').trim().replace(',', '.').toDoubleOrNull()
+                val lng = prefs.mockLocationLng.replace('\u2212', '-').replace('\u2013', '-').trim().replace(',', '.').toDoubleOrNull()
+                if (lat != null && lng != null && lat.isFinite() && lng.isFinite() &&
+                    lat in -90.0..90.0 && lng in -180.0..180.0
+                ) {
+                    com.example.location.MockLocationService.start(
+                        context = this@AegisApplication,
+                        latitude = lat,
+                        longitude = lng,
+                        mode = prefs.mockLocationMode,
+                        intervalSeconds = prefs.mockJumpIntervalSeconds,
+                        radiusMeters = prefs.mockJumpRadiusMeters,
+                        shuffleSavedList = prefs.mockShuffleSavedList,
+                        favorites = prefs.mockLocationFavorites,
+                        autoOffMinutes = prefs.mockAutoOffMinutes
+                    )
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w("AegisApplication", "Unable to auto-restore MockLocationService", t)
         }
     }
 

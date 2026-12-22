@@ -464,20 +464,24 @@ class NetworkAuditEngine(private val context: Context) {
         computePreGameCheckMetrics(samples)
     }
 
-    suspend fun pingDnsProvider(provider: DnsProvider): Int = withContext(Dispatchers.IO) {
+    suspend fun pingDnsProvider(
+        provider: DnsProvider,
+        customDnsIpv4: String = ""
+    ): Int = withContext(Dispatchers.IO) {
         if (!hasActiveInternetConnection()) return@withContext -1
+        val targetIp = provider.resolveEffectiveIp(customDnsIpv4)
         val startNs = System.nanoTime()
         val tcpHttps = runCatching {
             Socket().use { socket ->
                 socket.soTimeout = 3000
-                socket.connect(InetSocketAddress(provider.ipAddress, 443), 3000)
+                socket.connect(InetSocketAddress(targetIp, 443), 3000)
             }
             true
         }.getOrDefault(false)
         if (tcpHttps) {
             return@withContext ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
         }
-        measureTcpLatency(provider.ipAddress, 53, timeoutMs = 3000)
+        measureTcpLatency(targetIp, 53, timeoutMs = 3000)
     }
 
     suspend fun measureGamingLatencyAndDns(
@@ -558,7 +562,8 @@ class NetworkAuditEngine(private val context: Context) {
     suspend fun runQuickDnsAndLatencyCheck(
         vpnActive: Boolean,
         isLocalDnsOnly: Boolean,
-        selectedDnsProvider: DnsProvider
+        selectedDnsProvider: DnsProvider,
+        customDnsIpv4: String = ""
     ): QuickDnsLatencyResult = withContext(Dispatchers.IO) {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         val activeNetwork = cm?.activeNetwork
@@ -567,11 +572,14 @@ class NetworkAuditEngine(private val context: Context) {
 
         val hasVpnTransport = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true || vpnActive
         val dnsServers = linkProps?.dnsServers?.mapNotNull { it.hostAddress }.orEmpty()
-        val protectedDnsIps = setOf(
-            "94.140.14.14", "94.140.15.15", "194.242.2.4",
-            "1.1.1.1", "1.0.0.1", "9.9.9.9", "149.112.112.112",
-            "8.8.8.8", "8.8.4.4"
-        )
+        val protectedDnsIps = buildSet {
+            add("94.140.14.14"); add("94.140.15.15"); add("194.242.2.4")
+            add("1.1.1.1"); add("1.0.0.1"); add("9.9.9.9"); add("149.112.112.112")
+            add("8.8.8.8"); add("8.8.4.4")
+            if (CustomDnsRulesHelper.isValidIpv4(customDnsIpv4)) {
+                add(customDnsIpv4.trim())
+            }
+        }
         val usingTunnelDns = dnsServers.any {
             it.startsWith("10.") || it.startsWith("100.64.") || it.startsWith("fd") || it.startsWith("fc") || protectedDnsIps.contains(it)
         }
@@ -579,23 +587,28 @@ class NetworkAuditEngine(private val context: Context) {
 
         val bindToRemoteVpn = hasVpnTransport && !isLocalDnsOnly
         val vpnNetwork = if (bindToRemoteVpn) findActiveVpnNetwork() else null
+        val targetIp = selectedDnsProvider.resolveEffectiveIp(customDnsIpv4)
         val start = System.currentTimeMillis()
         val probeMs = runCatching {
             val socket = vpnNetwork?.socketFactory?.createSocket() ?: Socket()
             socket.use { s ->
-                s.connect(InetSocketAddress(selectedDnsProvider.ipAddress, 443), 2200)
+                s.connect(InetSocketAddress(targetIp, 443), 2200)
             }
             (System.currentTimeMillis() - start).toInt().coerceAtLeast(3)
         }.getOrElse {
-            pingDnsProvider(selectedDnsProvider)
+            pingDnsProvider(selectedDnsProvider, customDnsIpv4)
         }
 
         val dnsDisplay = if (dnsServers.isNotEmpty() && dnsLeakFree) {
-            selectedDnsProvider.label
+            if (selectedDnsProvider == DnsProvider.CUSTOM && customDnsIpv4.isNotBlank()) {
+                "${selectedDnsProvider.label} ($targetIp)"
+            } else {
+                selectedDnsProvider.label
+            }
         } else if (dnsServers.isNotEmpty()) {
             dnsServers.joinToString(", ")
         } else {
-            selectedDnsProvider.ipAddress
+            targetIp
         }
 
         QuickDnsLatencyResult(
@@ -639,10 +652,12 @@ class NetworkAuditEngine(private val context: Context) {
     suspend fun runTunnelSpeedBenchmark(
         vpnActive: Boolean,
         isLocalDnsOnly: Boolean,
-        selectedDnsProvider: DnsProvider
+        selectedDnsProvider: DnsProvider,
+        customDnsIpv4: String = ""
     ): TunnelSpeedResult = withContext(Dispatchers.IO) {
         val bindToRemoteVpn = vpnActive && !isLocalDnsOnly
         val vpnNet = if (bindToRemoteVpn) findActiveVpnNetwork() else null
+        val targetIp = selectedDnsProvider.resolveEffectiveIp(customDnsIpv4)
 
         val pingSamples = mutableListOf<Int>()
         repeat(3) {
@@ -650,7 +665,7 @@ class NetworkAuditEngine(private val context: Context) {
             val ok = runCatching {
                 val socket = vpnNet?.socketFactory?.createSocket() ?: Socket()
                 socket.use { s ->
-                    s.connect(InetSocketAddress(selectedDnsProvider.ipAddress, 443), 1800)
+                    s.connect(InetSocketAddress(targetIp, 443), 1800)
                 }
                 true
             }.getOrDefault(false)

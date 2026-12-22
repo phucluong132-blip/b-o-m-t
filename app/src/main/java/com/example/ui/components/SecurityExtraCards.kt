@@ -76,11 +76,15 @@ import com.example.vpn.CustomDnsRulesHelper
 fun AppLockCard(
     enabled: Boolean,
     availability: AppLockAvailability,
-    onToggle: (Boolean) -> Unit
+    pinHash: String = "",
+    onToggle: (Boolean) -> Unit,
+    onSetPinHash: (String) -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     val veloColors = VeloTheme.colors
     var expanded by rememberSaveable { mutableStateOf(false) }
+    var showPinDialog by remember { mutableStateOf(false) }
+    val hasPin = pinHash.isNotBlank()
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         VeloCollapsibleSectionHeader(
@@ -141,7 +145,7 @@ fun AppLockCard(
                         )
                     }
 
-                    if (availability == AppLockAvailability.NO_SECURITY_CREDENTIAL) {
+                    if (availability == AppLockAvailability.NO_SECURITY_CREDENTIAL && !hasPin) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -166,9 +170,132 @@ fun AppLockCard(
                             )
                         }
                     }
+
+                    HorizontalDivider(color = veloColors.subtleDivider)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = { showPinDialog = true },
+                            border = BorderStroke(1.dp, veloColors.glassBorder),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("app_lock_set_pin_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = null,
+                                tint = veloColors.emerald,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (hasPin) strings.appLockChangePinButton else strings.appLockSetPinButton,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (hasPin) {
+                            OutlinedButton(
+                                onClick = { onSetPinHash("") },
+                                border = BorderStroke(1.dp, veloColors.crimson.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("app_lock_clear_pin_button")
+                            ) {
+                                Text(
+                                    text = strings.appLockClearPinButton,
+                                    color = veloColors.crimson,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = if (hasPin) strings.appLockPinConfiguredNote else strings.appLockPinUnconfiguredNote,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (hasPin) veloColors.emerald else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
+    }
+
+    if (showPinDialog) {
+        var pin1 by remember { mutableStateOf("") }
+        var pin2 by remember { mutableStateOf("") }
+        var dialogError by remember { mutableStateOf<String?>(null) }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showPinDialog = false },
+            title = { Text(if (hasPin) strings.appLockChangePinButton else strings.appLockSetPinButton) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = pin1,
+                        onValueChange = { raw ->
+                            pin1 = raw.filter { it in '0'..'9' }.take(com.example.system.AppLockHelper.MAX_PIN_LENGTH)
+                            dialogError = null
+                        },
+                        label = { Text(strings.appLockPinInputLabel) },
+                        singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("app_lock_setup_pin_input")
+                    )
+                    OutlinedTextField(
+                        value = pin2,
+                        onValueChange = { raw ->
+                            pin2 = raw.filter { it in '0'..'9' }.take(com.example.system.AppLockHelper.MAX_PIN_LENGTH)
+                            dialogError = null
+                        },
+                        label = { Text(strings.appLockPinConfirmLabel) },
+                        singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
+                        ),
+                        isError = dialogError != null,
+                        supportingText = dialogError?.let { msg -> { Text(msg, color = veloColors.crimson) } },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("app_lock_setup_pin_confirm_input")
+                    )
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        when {
+                            !com.example.system.AppLockHelper.isValidPin(pin1) ->
+                                dialogError = strings.appLockPinInvalidLengthError
+                            pin1 != pin2 ->
+                                dialogError = strings.appLockPinMismatchError
+                            else -> {
+                                onSetPinHash(com.example.system.AppLockHelper.hashPin(pin1))
+                                if (!enabled) onToggle(true)
+                                showPinDialog = false
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("app_lock_save_pin_button")
+                ) {
+                    Text(strings.saveAction, color = veloColors.emerald)
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showPinDialog = false }) {
+                    Text(strings.cancelAction)
+                }
+            }
+        )
     }
 }
 
@@ -369,6 +496,8 @@ fun WifiSecurityAuditCard(
 fun CustomDnsRulesCard(
     blocklist: Set<String>,
     allowlist: Set<String>,
+    blockAdsAndTrackers: Boolean = true,
+    blockGamblingPhishing: Boolean = true,
     onAddBlockDomain: (String, onError: (String?) -> Unit) -> Unit,
     onAddAllowDomain: (String, onError: (String?) -> Unit) -> Unit,
     onRemoveDomain: (String) -> Unit
@@ -378,7 +507,10 @@ fun CustomDnsRulesCard(
     var expanded by rememberSaveable { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     var inputError by remember { mutableStateOf<String?>(null) }
+    var inputNotice by remember { mutableStateOf<String?>(null) }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var checkInput by remember { mutableStateOf("") }
+    var checkResult by remember { mutableStateOf<CustomDnsRulesHelper.DomainCheckResult?>(null) }
 
     val total = CustomDnsRulesHelper.totalCount(blocklist, allowlist)
     val sortedBlocks = remember(blocklist) { blocklist.sorted() }
@@ -386,13 +518,36 @@ fun CustomDnsRulesCard(
     val visibleItems = if (selectedTab == 0) sortedBlocks else sortedAllows
 
     val mapError: (String?) -> Unit = { code ->
-        inputError = when (code) {
-            "INVALID_DOMAIN" -> strings.customDnsInvalidError
-            "LIMIT_REACHED" -> strings.customDnsLimitError
-            else -> code
-        }
-        if (code == null) {
-            input = ""
+        when {
+            code == null -> {
+                inputError = null
+                inputNotice = null
+                input = ""
+            }
+            code.startsWith("BATCH_OK:") -> {
+                val count = code.removePrefix("BATCH_OK:").toIntOrNull() ?: 1
+                inputError = null
+                inputNotice = String.format(strings.customDnsBatchAddedFormat, count)
+                input = ""
+            }
+            code.startsWith("BATCH_PARTIAL:") -> {
+                val count = code.removePrefix("BATCH_PARTIAL:").toIntOrNull() ?: 1
+                inputError = null
+                inputNotice = String.format(strings.customDnsBatchPartialFormat, count)
+                input = ""
+            }
+            code == "INVALID_DOMAIN" -> {
+                inputNotice = null
+                inputError = strings.customDnsInvalidError
+            }
+            code == "LIMIT_REACHED" -> {
+                inputNotice = null
+                inputError = strings.customDnsLimitError
+            }
+            else -> {
+                inputNotice = null
+                inputError = code
+            }
         }
     }
 
@@ -427,12 +582,24 @@ fun CustomDnsRulesCard(
                         onValueChange = {
                             input = it
                             inputError = null
+                            inputNotice = null
                         },
                         label = { Text(strings.customDnsInputLabel) },
                         placeholder = { Text(strings.customDnsInputHint) },
-                        singleLine = true,
+                        singleLine = false,
+                        minLines = 1,
+                        maxLines = 4,
                         isError = inputError != null,
-                        supportingText = inputError?.let { err -> { Text(err) } },
+                        supportingText = {
+                            Text(
+                                text = inputError ?: inputNotice ?: strings.customDnsMultiLineHint,
+                                color = when {
+                                    inputError != null -> veloColors.crimson
+                                    inputNotice != null -> veloColors.emerald
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("custom_dns_input")
@@ -568,6 +735,115 @@ fun CustomDnsRulesCard(
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
+                                }
+                            }
+                        }
+                    }
+                    // Compact Quick Domain Check
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = strings.domainCheckTitle,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = checkInput,
+                                onValueChange = {
+                                    checkInput = it
+                                    checkResult = null
+                                },
+                                placeholder = {
+                                    Text(
+                                        text = strings.domainCheckHint,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("custom_dns_quick_check_input")
+                            )
+                            Button(
+                                onClick = {
+                                    checkResult = CustomDnsRulesHelper.diagnoseDomain(
+                                        rawDomain = checkInput,
+                                        customBlocklist = blocklist,
+                                        customAllowlist = allowlist,
+                                        blockAdsAndTrackers = blockAdsAndTrackers,
+                                        blockGamblingPhishing = blockGamblingPhishing
+                                    )
+                                },
+                                enabled = checkInput.isNotBlank(),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = veloColors.emerald,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("custom_dns_quick_check_button")
+                            ) {
+                                Text(strings.domainCheckButton, maxLines = 1)
+                            }
+                        }
+                        checkResult?.let { res ->
+                            val isInvalid = res.source == CustomDnsRulesHelper.DomainCheckSource.INVALID
+                            val statusColor = when {
+                                isInvalid -> veloColors.amber
+                                res.isBlocked -> veloColors.crimson
+                                else -> veloColors.emerald
+                            }
+                            val statusLabel = when {
+                                isInvalid -> strings.customDnsInvalidError
+                                res.isBlocked -> strings.domainCheckBlocked
+                                else -> strings.domainCheckAllowed
+                            }
+                            val sourceText = when (res.source) {
+                                CustomDnsRulesHelper.DomainCheckSource.CUSTOM_ALLOWLIST ->
+                                    String.format(strings.domainCheckSourceCustomAllowFormat, res.matchedRule ?: res.normalizedDomain)
+                                CustomDnsRulesHelper.DomainCheckSource.CUSTOM_BLOCKLIST ->
+                                    String.format(strings.domainCheckSourceCustomBlockFormat, res.matchedRule ?: res.normalizedDomain)
+                                CustomDnsRulesHelper.DomainCheckSource.BUILTIN_ADS_TRACKERS ->
+                                    String.format(strings.domainCheckSourceAdsFormat, res.matchedRule ?: res.normalizedDomain)
+                                CustomDnsRulesHelper.DomainCheckSource.BUILTIN_GAMBLING_PHISHING ->
+                                    strings.domainCheckSourceGambling
+                                CustomDnsRulesHelper.DomainCheckSource.ALLOWED ->
+                                    strings.domainCheckSourceNone
+                                CustomDnsRulesHelper.DomainCheckSource.INVALID -> ""
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(statusColor.copy(alpha = 0.12f))
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = if (isInvalid) statusLabel else "${res.normalizedDomain} • $statusLabel",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = statusColor,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (sourceText.isNotBlank()) {
+                                    Text(
+                                        text = sourceText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
                         }

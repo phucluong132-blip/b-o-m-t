@@ -213,6 +213,7 @@ data class MockLocationState(
     val jumpIntervalSeconds: Int = 30,
     val jumpRadiusMeters: Int = 2000,
     val savedListTooShort: Boolean = false,
+    val autoOffRemainingSeconds: Int = 0,
     val errorMessage: String? = null
 )
 
@@ -253,6 +254,8 @@ class MockLocationService : Service() {
     @Volatile private var currentFavoriteIndex: Int = 0
     @Volatile private var isPaused: Boolean = false
     @Volatile private var nextJumpAtElapsedMs: Long = 0L
+    @Volatile private var autoOffMinutes: Int = 0
+    @Volatile private var autoOffAtElapsedMs: Long = 0L
     @Volatile private var savedListTooShort: Boolean = false
     @Volatile private var stoppedExplicitly: Boolean = false
 
@@ -294,14 +297,19 @@ class MockLocationService : Service() {
                 return START_STICKY
             }
             ACTION_UPDATE_CONFIG -> {
+                val prevAutoOff = autoOffMinutes
                 applyConfigExtras(intent)
                 resetNextJumpSchedule()
+                if (intent.hasExtra(EXTRA_AUTO_OFF_MINUTES) && prevAutoOff != autoOffMinutes) {
+                    resetAutoOffSchedule()
+                }
                 _state.value = _state.value.copy(
                     mode = effectiveMode,
                     jumpIntervalSeconds = jumpIntervalSeconds,
                     jumpRadiusMeters = jumpRadiusMeters,
                     savedListTooShort = savedListTooShort,
-                    nextJumpCountdownSeconds = computeCountdownSeconds()
+                    nextJumpCountdownSeconds = computeCountdownSeconds(),
+                    autoOffRemainingSeconds = computeAutoOffRemainingSeconds()
                 )
                 refreshNotification()
                 return START_STICKY
@@ -345,6 +353,19 @@ class MockLocationService : Service() {
             applyConfigExtras(intent)
         }
         resetNextJumpSchedule()
+        resetAutoOffSchedule()
+
+        if (!com.example.system.SystemDiagnosticsHelper.isMockLocationAppSelected(this)) {
+            _state.value = _state.value.copy(
+                isRunning = false,
+                needsDeveloperOption = true,
+                autoOffRemainingSeconds = 0,
+                errorMessage = "Mock location app not selected in Developer Options"
+            )
+            persistDesiredState(active = false)
+            stopSelf()
+            return START_NOT_STICKY
+        }
 
         if (!startForegroundSafe()) {
             _state.value = _state.value.copy(
@@ -396,6 +417,11 @@ class MockLocationService : Service() {
                 intent.getStringExtra(EXTRA_FAVORITES_JSON)
             )
         }
+        if (intent.hasExtra(EXTRA_AUTO_OFF_MINUTES)) {
+            autoOffMinutes = intent.getIntExtra(EXTRA_AUTO_OFF_MINUTES, 0).let {
+                if (it in UserPreferencesRepository.VALID_AUTO_OFF_MINUTES) it else 0
+            }
+        }
         if (currentMode == MockLocationMode.AUTO_SAVED_LIST && savedFavorites.size < 2) {
             effectiveMode = MockLocationMode.STATIC
             savedListTooShort = true
@@ -403,6 +429,20 @@ class MockLocationService : Service() {
             effectiveMode = currentMode
             savedListTooShort = false
         }
+    }
+
+    private fun resetAutoOffSchedule() {
+        autoOffAtElapsedMs = if (autoOffMinutes > 0) {
+            SystemClock.elapsedRealtime() + autoOffMinutes * 60_000L
+        } else {
+            0L
+        }
+    }
+
+    private fun computeAutoOffRemainingSeconds(): Int {
+        if (autoOffAtElapsedMs <= 0L) return 0
+        val remainingMs = autoOffAtElapsedMs - SystemClock.elapsedRealtime()
+        return ((remainingMs + 999L) / 1000L).toInt().coerceAtLeast(0)
     }
 
     private fun resetNextJumpSchedule() {
@@ -598,6 +638,7 @@ class MockLocationService : Service() {
             mode = effectiveMode,
             isPaused = isPaused,
             nextJumpCountdownSeconds = computeCountdownSeconds(),
+            autoOffRemainingSeconds = computeAutoOffRemainingSeconds(),
             jumpIntervalSeconds = jumpIntervalSeconds,
             jumpRadiusMeters = jumpRadiusMeters,
             savedListTooShort = savedListTooShort,
@@ -622,6 +663,7 @@ class MockLocationService : Service() {
                 mode = effectiveMode,
                 isPaused = isPaused,
                 nextJumpCountdownSeconds = computeCountdownSeconds(),
+                autoOffRemainingSeconds = computeAutoOffRemainingSeconds(),
                 jumpIntervalSeconds = jumpIntervalSeconds,
                 jumpRadiusMeters = jumpRadiusMeters,
                 savedListTooShort = savedListTooShort,
@@ -629,8 +671,14 @@ class MockLocationService : Service() {
                 errorMessage = null
             )
             while (isActive) {
+                val nowElapsed = SystemClock.elapsedRealtime()
+                if (autoOffAtElapsedMs in 1..nowElapsed) {
+                    stoppedExplicitly = true
+                    persistDesiredState(active = false)
+                    stopMockingAndSelf(preserveErrorState = false)
+                    break
+                }
                 if (!isPaused && effectiveMode != MockLocationMode.STATIC) {
-                    val nowElapsed = SystemClock.elapsedRealtime()
                     if (nextJumpAtElapsedMs in 1..nowElapsed) {
                         performJumpStep()
                         resetNextJumpSchedule()
@@ -639,6 +687,7 @@ class MockLocationService : Service() {
                 }
                 val ok = injectAllProviders(lm)
                 if (!ok) {
+                    persistDesiredState(active = false)
                     stopMockingAndSelf(preserveErrorState = true)
                     break
                 }
@@ -805,6 +854,7 @@ class MockLocationService : Service() {
                 isRunning = false,
                 isPaused = false,
                 nextJumpCountdownSeconds = 0,
+                autoOffRemainingSeconds = 0,
                 activeProvidersLabel = "",
                 gpsInjected = false,
                 networkInjected = false,
@@ -818,6 +868,7 @@ class MockLocationService : Service() {
                 isRunning = false,
                 isPaused = false,
                 nextJumpCountdownSeconds = 0,
+                autoOffRemainingSeconds = 0,
                 activeProvidersLabel = "",
                 gpsInjected = false,
                 networkInjected = false,
@@ -899,6 +950,7 @@ class MockLocationService : Service() {
         const val EXTRA_RADIUS_METERS = "extra_radius_meters"
         const val EXTRA_SHUFFLE_LIST = "extra_shuffle_list"
         const val EXTRA_FAVORITES_JSON = "extra_favorites_json"
+        const val EXTRA_AUTO_OFF_MINUTES = "extra_auto_off_minutes"
 
         private val _state = MutableStateFlow(MockLocationState())
         val state: StateFlow<MockLocationState> = _state.asStateFlow()
@@ -961,9 +1013,19 @@ class MockLocationService : Service() {
             intervalSeconds: Int = 30,
             radiusMeters: Int = 2000,
             shuffleSavedList: Boolean = false,
-            favorites: List<MockLocationPreset> = emptyList()
-        ) {
+            favorites: List<MockLocationPreset> = emptyList(),
+            autoOffMinutes: Int = 0
+        ): Boolean {
             val appCtx = context.applicationContext
+            if (!com.example.system.SystemDiagnosticsHelper.isMockLocationAppSelected(appCtx)) {
+                _state.value = _state.value.copy(
+                    isRunning = false,
+                    needsDeveloperOption = true,
+                    autoOffRemainingSeconds = 0,
+                    errorMessage = "Mock location app not selected in Developer Options"
+                )
+                return false
+            }
             val intent = Intent(appCtx, MockLocationService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_LATITUDE, latitude)
@@ -973,17 +1035,20 @@ class MockLocationService : Service() {
                 putExtra(EXTRA_RADIUS_METERS, radiusMeters)
                 putExtra(EXTRA_SHUFFLE_LIST, shuffleSavedList)
                 putExtra(EXTRA_FAVORITES_JSON, UserPreferencesRepository.encodeMockFavorites(favorites))
+                putExtra(EXTRA_AUTO_OFF_MINUTES, autoOffMinutes)
             }
-            runCatching {
+            return runCatching {
                 ContextCompat.startForegroundService(appCtx, intent)
                 com.example.system.SecurityLogStore.appendEvent(
                     context = appCtx,
                     type = com.example.system.SecurityLogType.FAKE_GPS_ON,
                     message = "Fake GPS ON (${mode.name} • %.4f, %.4f)".format(Locale.US, latitude, longitude)
                 )
-            }.onFailure { err ->
+                true
+            }.getOrElse { err ->
                 Log.w(TAG, "Unable to start MockLocationService", err)
                 _state.value = _state.value.copy(isRunning = false, errorMessage = err.message)
+                false
             }
         }
 
@@ -993,7 +1058,8 @@ class MockLocationService : Service() {
             intervalSeconds: Int,
             radiusMeters: Int,
             shuffleSavedList: Boolean,
-            favorites: List<MockLocationPreset>
+            favorites: List<MockLocationPreset>,
+            autoOffMinutes: Int = 0
         ) {
             if (!_state.value.isRunning) return
             val appCtx = context.applicationContext
@@ -1006,6 +1072,7 @@ class MockLocationService : Service() {
                         putExtra(EXTRA_RADIUS_METERS, radiusMeters)
                         putExtra(EXTRA_SHUFFLE_LIST, shuffleSavedList)
                         putExtra(EXTRA_FAVORITES_JSON, UserPreferencesRepository.encodeMockFavorites(favorites))
+                        putExtra(EXTRA_AUTO_OFF_MINUTES, autoOffMinutes)
                     }
                 )
             }

@@ -66,6 +66,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tonality
 import androidx.compose.material.icons.filled.TrackChanges
 import androidx.compose.material.icons.filled.Wifi
@@ -74,6 +75,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -137,7 +140,6 @@ import com.example.vpn.GamingLatencyMeasurement
 import com.example.vpn.PublicIpInfo
 import com.example.vpn.QuickDnsLatencyResult
 import com.example.vpn.TunnelSpeedResult
-import com.example.ui.components.LiveMetricsChartCard
 import com.example.ui.components.NetworkAccelerationCard
 import com.example.ui.components.TunnelRoutingStatusBadge
 import com.example.vpn.VpnConnectionState
@@ -210,6 +212,8 @@ fun ShieldScreen(
     isMeasuringFastestDns: Boolean = false,
     onToggleNetworkAcceleration: (Boolean) -> Unit = {},
     onRetestFastestDns: () -> Unit = {},
+    onClearDnsCache: () -> Unit = {},
+    onSelectVpnAutoOffMinutes: (Int) -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -539,6 +543,18 @@ fun ShieldScreen(
                     )
                 }
 
+                // Compact VPN Auto-Off timer chips
+                item {
+                    VpnAutoOffTimerRow(
+                        selectedMinutes = preferences.vpnAutoOffMinutes,
+                        remainingSeconds = vpnState.vpnAutoOffRemainingSeconds,
+                        onSelectMinutes = { mins ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectVpnAutoOffMinutes(mins)
+                        }
+                    )
+                }
+
                 // Network Acceleration card (compact MTU + auto fastest DNS + Retest)
                 item {
                     val bestName = vpnState.fastestDnsLabel.ifBlank {
@@ -553,16 +569,8 @@ fun ShieldScreen(
                         fastestDnsPingMs = bestPing,
                         isMeasuring = isMeasuringFastestDns,
                         onToggleEnabled = onToggleNetworkAcceleration,
-                        onRetestClick = onRetestFastestDns
-                    )
-                }
-
-                // Live Compose Canvas Network Speed/Ping & RAM % Chart
-                item {
-                    LiveMetricsChartCard(
-                        rxSpeedBytesPerSec = vpnState.rxSpeedBytesPerSec,
-                        txSpeedBytesPerSec = vpnState.txSpeedBytesPerSec,
-                        pingMs = quickDnsResult?.latencyMs ?: vpnState.fastestDnsPingMs
+                        onRetestClick = onRetestFastestDns,
+                        onClearDnsCache = onClearDnsCache
                     )
                 }
 
@@ -1688,4 +1696,94 @@ private fun QuickModesRow(
         }
     }
 }
+
+@Composable
+private fun VpnAutoOffTimerRow(
+    selectedMinutes: Int,
+    remainingSeconds: Int,
+    onSelectMinutes: (Int) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val veloColors = VeloTheme.colors
+    val options = com.example.data.preferences.UserPreferencesRepository.VALID_AUTO_OFF_MINUTES
+    val emeraldChipColors = FilterChipDefaults.filterChipColors(
+        selectedContainerColor = veloColors.emeraldDim,
+        selectedLabelColor = veloColors.emerald,
+        selectedLeadingIconColor = veloColors.emerald
+    )
+    VeloGlassCard(
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.testTag("vpn_auto_off_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Timer,
+                        contentDescription = strings.autoOffTimerLabel,
+                        tint = if (selectedMinutes > 0) veloColors.emerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = strings.autoOffTimerLabel,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                if (remainingSeconds > 0) {
+                    val mins = remainingSeconds / 60
+                    val secs = remainingSeconds % 60
+                    Text(
+                        text = String.format(Locale.getDefault(), strings.autoOffRemainingFormat, mins, secs),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = veloColors.amber,
+                        modifier = Modifier.testTag("vpn_auto_off_countdown")
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                options.forEach { mins ->
+                    val label = if (mins <= 0) "∞" else "${mins}m"
+                    FilterChip(
+                        selected = selectedMinutes == mins,
+                        onClick = { onSelectMinutes(mins) },
+                        colors = emeraldChipColors,
+                        label = {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("vpn_auto_off_chip_$mins")
+                    )
+                }
+            }
+        }
+    }
+}
+
 

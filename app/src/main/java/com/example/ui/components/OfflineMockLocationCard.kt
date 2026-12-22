@@ -100,12 +100,14 @@ fun OfflineMockLocationCard(
     jumpIntervalSeconds: Int = 30,
     jumpRadiusMeters: Int = 2000,
     shuffleSavedList: Boolean = false,
+    autoOffMinutes: Int = 0,
     onSaveCoordinates: (String, String) -> Unit,
     onSaveFavorites: (List<MockLocationPreset>) -> Unit = {},
     onSelectMode: (MockLocationMode) -> Unit = {},
     onSelectIntervalSeconds: (Int) -> Unit = {},
     onSelectRadiusMeters: (Int) -> Unit = {},
     onToggleShuffleSaved: (Boolean) -> Unit = {},
+    onSelectAutoOffMinutes: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -134,7 +136,7 @@ fun OfflineMockLocationCard(
     }
 
     // Push config updates live if Fake GPS is already running
-    LaunchedEffect(mockMode, jumpIntervalSeconds, jumpRadiusMeters, shuffleSavedList, savedFavorites) {
+    LaunchedEffect(mockMode, jumpIntervalSeconds, jumpRadiusMeters, shuffleSavedList, savedFavorites, autoOffMinutes) {
         if (mockState.isRunning) {
             MockLocationService.updateConfig(
                 context = context,
@@ -142,7 +144,8 @@ fun OfflineMockLocationCard(
                 intervalSeconds = jumpIntervalSeconds,
                 radiusMeters = jumpRadiusMeters,
                 shuffleSavedList = shuffleSavedList,
-                favorites = savedFavorites
+                favorites = savedFavorites,
+                autoOffMinutes = autoOffMinutes
             )
         }
     }
@@ -217,14 +220,21 @@ fun OfflineMockLocationCard(
             inlineFeedback = strings.mockLocationInvalidCoords
             return
         }
-        inlineFeedback = null
         isMockAppSelected = SystemDiagnosticsHelper.isMockLocationAppSelected(context)
+        if (!isMockAppSelected) {
+            inlineFeedback = strings.mockLocationDevOptionsHint
+            runCatching {
+                context.startActivity(MockLocationService.buildDeveloperOptionsIntent())
+            }
+            return
+        }
+        inlineFeedback = null
         onSaveCoordinates(
             String.format(Locale.US, "%.6f", coords.first),
             String.format(Locale.US, "%.6f", coords.second)
         )
         recordRecent(coords.first, coords.second)
-        MockLocationService.start(
+        val started = MockLocationService.start(
             context = context,
             latitude = coords.first,
             longitude = coords.second,
@@ -232,8 +242,13 @@ fun OfflineMockLocationCard(
             intervalSeconds = jumpIntervalSeconds,
             radiusMeters = jumpRadiusMeters,
             shuffleSavedList = shuffleSavedList,
-            favorites = savedFavorites
+            favorites = savedFavorites,
+            autoOffMinutes = autoOffMinutes
         )
+        if (!started) {
+            isMockAppSelected = SystemDiagnosticsHelper.isMockLocationAppSelected(context)
+            inlineFeedback = strings.mockLocationDevOptionsHint
+        }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -653,12 +668,20 @@ fun OfflineMockLocationCard(
                         ),
                         color = veloColors.emerald
                     )
+                    val autoOffPart = if (mockState.autoOffRemainingSeconds > 0) {
+                        val mm = mockState.autoOffRemainingSeconds / 60
+                        val ss = mockState.autoOffRemainingSeconds % 60
+                        " • " + String.format(Locale.getDefault(), strings.autoOffRemainingFormat, mm, ss)
+                    } else {
+                        ""
+                    }
                     Text(
                         text = String.format(
                             Locale.US,
-                            "±%.1fm • 0.0 m/s • %s",
+                            "±%.1fm • 0.0 m/s • %s%s",
                             mockState.accuracyMeters,
-                            String.format(strings.mockLocationTicksFormat, mockState.tickCount)
+                            String.format(strings.mockLocationTicksFormat, mockState.tickCount),
+                            autoOffPart
                         ),
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                         color = MaterialTheme.colorScheme.onSurface
@@ -742,6 +765,34 @@ fun OfflineMockLocationCard(
                             text = strings.mockLocationOpenDevOptionsButton,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // Auto-Off Timer chips (15m / 30m / 60m / Unlimited)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = strings.autoOffTimerLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(0, 15, 30, 60).forEach { mins ->
+                        val label = if (mins == 0) strings.autoOffUnlimited else "${mins}m"
+                        FilterChip(
+                            selected = autoOffMinutes == mins,
+                            onClick = { onSelectAutoOffMinutes(mins) },
+                            colors = chipColors,
+                            label = { Text(label, maxLines = 1) },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("mock_auto_off_chip_$mins")
                         )
                     }
                 }

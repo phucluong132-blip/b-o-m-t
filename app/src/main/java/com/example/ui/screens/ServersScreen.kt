@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
@@ -169,6 +170,9 @@ fun ServersScreen(
         countryCode: String,
         onResult: (Result<Unit>) -> Unit
     ) -> Unit = { _, _, _, _, _, onRes -> onRes(Result.success(Unit)) },
+    customDnsIpv4: String = "",
+    onSaveCustomDnsIpv4: (String, (Boolean) -> Unit) -> Unit = { _, cb -> cb(true) },
+    onClearDnsCache: () -> Unit = {},
     hasFloatingBottomBar: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -329,9 +333,11 @@ fun ServersScreen(
                     item {
                         ActiveDnsHeroCard(
                             provider = selectedDnsProvider,
+                            customDnsIpv4 = customDnsIpv4,
                             latencyMs = dnsLatencies[selectedDnsProvider],
                             isPinging = isPingingDns,
-                            onRetest = onPingAllDns
+                            onRetest = onPingAllDns,
+                            onClearDnsCache = onClearDnsCache
                         )
                     }
 
@@ -668,9 +674,11 @@ fun ServersScreen(
                                 if (hasLocalDnsInList) {
                                     DnsQuickPickerCard(
                                         selectedProvider = selectedDnsProvider,
+                                        customDnsIpv4 = customDnsIpv4,
                                         latencies = dnsLatencies,
                                         isPinging = isPingingDns,
                                         onSelectProvider = onSelectDnsProvider,
+                                        onSaveCustomDnsIpv4 = onSaveCustomDnsIpv4,
                                         onPingAll = onPingAllDns
                                     )
                                 }
@@ -859,13 +867,17 @@ fun ServersScreen(
 @Composable
 private fun DnsQuickPickerCard(
     selectedProvider: DnsProvider,
+    customDnsIpv4: String,
     latencies: Map<DnsProvider, Int>,
     isPinging: Boolean,
     onSelectProvider: (DnsProvider) -> Unit,
+    onSaveCustomDnsIpv4: (String, (Boolean) -> Unit) -> Unit,
     onPingAll: () -> Unit
 ) {
     val strings = LocalAppStrings.current
     val veloColors = VeloTheme.colors
+    var customIpInput by remember(customDnsIpv4) { mutableStateOf(customDnsIpv4) }
+    var customIpError by remember { mutableStateOf<String?>(null) }
     VeloGlassCard {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -943,15 +955,15 @@ private fun DnsQuickPickerCard(
                                 pingMs < 130 -> veloColors.amber
                                 else -> veloColors.crimson
                             }
-                            val providerLabel = if (provider == DnsProvider.DEFAULT) {
-                                strings.dnsDefaultLabel
-                            } else {
-                                provider.label
+                            val providerLabel = when (provider) {
+                                DnsProvider.DEFAULT -> strings.dnsDefaultLabel
+                                DnsProvider.CUSTOM -> strings.dnsCustomLabel
+                                else -> provider.label
                             }
-                            val providerDetail = if (provider == DnsProvider.DEFAULT) {
-                                strings.dnsDefaultDesc
-                            } else {
-                                provider.ipAddress
+                            val providerDetail = when (provider) {
+                                DnsProvider.DEFAULT -> strings.dnsDefaultDesc
+                                DnsProvider.CUSTOM -> customDnsIpv4.ifBlank { strings.dnsCustomDesc }
+                                else -> provider.ipAddress
                             }
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
@@ -1029,6 +1041,55 @@ private fun DnsQuickPickerCard(
                     }
                 }
             }
+
+            if (selectedProvider == DnsProvider.CUSTOM) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    OutlinedTextField(
+                        value = customIpInput,
+                        onValueChange = {
+                            customIpInput = it.trim()
+                            customIpError = null
+                        },
+                        label = { Text(strings.dnsCustomInputLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        placeholder = { Text(strings.dnsCustomInputHint) },
+                        singleLine = true,
+                        isError = customIpError != null,
+                        supportingText = customIpError?.let { err -> { Text(err) } },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("custom_dns_ipv4_input")
+                    )
+                    Button(
+                        onClick = {
+                            val candidate = customIpInput.trim()
+                            if (!com.example.vpn.CustomDnsRulesHelper.isValidIpv4(candidate)) {
+                                customIpError = strings.dnsCustomInvalidError
+                            } else {
+                                customIpError = null
+                                onSaveCustomDnsIpv4(candidate) { ok ->
+                                    if (!ok) {
+                                        customIpError = strings.dnsCustomInvalidError
+                                    }
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = veloColors.emerald,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier
+                            .padding(top = 8.dp)
+                            .heightIn(min = 48.dp)
+                            .testTag("custom_dns_ipv4_save_button")
+                    ) {
+                        Text(strings.dnsCustomSaveButton, maxLines = 1)
+                    }
+                }
+            }
         }
     }
 }
@@ -1036,9 +1097,11 @@ private fun DnsQuickPickerCard(
 @Composable
 private fun ActiveDnsHeroCard(
     provider: DnsProvider,
+    customDnsIpv4: String,
     latencyMs: Int?,
     isPinging: Boolean,
-    onRetest: () -> Unit
+    onRetest: () -> Unit,
+    onClearDnsCache: () -> Unit
 ) {
     val strings = LocalAppStrings.current
     val veloColors = VeloTheme.colors
@@ -1048,94 +1111,129 @@ private fun ActiveDnsHeroCard(
         latencyMs < 130 -> veloColors.amber
         else -> veloColors.crimson
     }
-    val providerLabel = if (provider == DnsProvider.DEFAULT) strings.dnsDefaultLabel else provider.label
-    val providerIp = if (provider == DnsProvider.DEFAULT) strings.dnsDefaultDesc else provider.ipAddress
+    val providerLabel = when (provider) {
+        DnsProvider.DEFAULT -> strings.dnsDefaultLabel
+        DnsProvider.CUSTOM -> strings.dnsCustomLabel
+        else -> provider.label
+    }
+    val providerIp = when (provider) {
+        DnsProvider.DEFAULT -> strings.dnsDefaultDesc
+        DnsProvider.CUSTOM -> provider.resolveEffectiveIp(customDnsIpv4)
+        else -> provider.ipAddress
+    }
 
     VeloGlassCard(
         elevated = true,
         borderColor = veloColors.emerald.copy(alpha = 0.4f),
         modifier = Modifier.testTag("servers_hero_dns_card")
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(
-                imageVector = Icons.Filled.Dns,
-                contentDescription = strings.serversHeroDnsTitle,
-                tint = veloColors.emerald,
-                modifier = Modifier.size(24.dp)
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = strings.serversHeroDnsTitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Dns,
+                    contentDescription = strings.serversHeroDnsTitle,
+                    tint = veloColors.emerald,
+                    modifier = Modifier.size(24.dp)
                 )
-                Text(
-                    text = providerLabel,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = providerIp,
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                        text = strings.serversHeroDnsTitle,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = providerLabel,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (latencyMs != null && latencyMs > 0) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = "${latencyMs}ms",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = pingColor,
-                            maxLines = 1
+                            text = providerIp,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        if (latencyMs != null && latencyMs > 0) {
+                            Text(
+                                text = "${latencyMs}ms",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = pingColor,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
-            }
-            OutlinedButton(
-                onClick = onRetest,
-                enabled = !isPinging,
-                border = BorderStroke(1.dp, veloColors.glassBorder),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("servers_hero_retest_button")
-            ) {
-                if (isPinging) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(14.dp),
-                        strokeWidth = 2.dp,
-                        color = veloColors.emerald
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Filled.Speed,
-                        contentDescription = strings.serversHeroRetestButton,
-                        tint = veloColors.emerald,
-                        modifier = Modifier.size(16.dp)
+                OutlinedButton(
+                    onClick = onRetest,
+                    enabled = !isPinging,
+                    border = BorderStroke(1.dp, veloColors.glassBorder),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("servers_hero_retest_button")
+                ) {
+                    if (isPinging) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = veloColors.emerald
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Speed,
+                            contentDescription = strings.serversHeroRetestButton,
+                            tint = veloColors.emerald,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = strings.serversHeroRetestButton,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
+            }
+
+            OutlinedButton(
+                onClick = onClearDnsCache,
+                border = BorderStroke(1.dp, veloColors.glassBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("servers_clear_dns_cache_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Refresh,
+                    contentDescription = strings.clearDnsCacheButton,
+                    tint = veloColors.emerald,
+                    modifier = Modifier.size(16.dp)
+                )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = strings.serversHeroRetestButton,
+                    text = strings.clearDnsCacheButton,
                     style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1,
-                    softWrap = false
+                    maxLines = 1
                 )
             }
         }

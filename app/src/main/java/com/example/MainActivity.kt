@@ -10,6 +10,7 @@ import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -83,6 +84,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -251,9 +253,12 @@ fun AegisRootApp(
     var showWhatsNewDialog by remember { mutableStateOf(false) }
     var diagnosticsTick by remember { mutableStateOf(0) }
     var wifiAuditTick by remember { mutableStateOf(0) }
+    var showSplash by rememberSaveable { mutableStateOf(true) }
     var isAppLocked by remember { mutableStateOf(false) }
     var wentToBackground by remember { mutableStateOf(false) }
     var isPromptShowing by remember { mutableStateOf(false) }
+    var lastPromptDismissElapsedMs by remember { mutableStateOf(0L) }
+    var pendingPinResetAuth by remember { mutableStateOf(false) }
     var didInitialAppLockCheck by remember { mutableStateOf(false) }
     val wireGuardPoolCount = remember(servers) {
         servers.count { !it.isLocalDnsOnly && it.rawConfig.isNotBlank() }
@@ -285,12 +290,26 @@ fun AegisRootApp(
     val strings = stringsFor(preferences.language)
     val veloColors = VeloTheme.colors
 
+    val canEnforceAppLock: () -> Boolean = {
+        preferences.appLockEnabled && (
+            com.example.system.AppLockHelper.checkAvailability(context) == com.example.system.AppLockAvailability.READY ||
+                preferences.appLockPinHash.isNotBlank()
+            )
+    }
+
     val deviceCredentialLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
         isPromptShowing = false
+        lastPromptDismissElapsedMs = SystemClock.elapsedRealtime()
         if (result.resultCode == Activity.RESULT_OK) {
+            if (pendingPinResetAuth) {
+                pendingPinResetAuth = false
+                viewModel.setAppLockPinHash("")
+            }
             isAppLocked = false
+        } else {
+            pendingPinResetAuth = false
         }
     }
 
@@ -299,7 +318,9 @@ fun AegisRootApp(
         if (hostActivity == null ||
             com.example.system.AppLockHelper.checkAvailability(context) != com.example.system.AppLockAvailability.READY
         ) {
-            isAppLocked = false
+            if (preferences.appLockPinHash.isBlank()) {
+                isAppLocked = false
+            }
         } else if (!isPromptShowing) {
             isPromptShowing = true
             com.example.system.AppLockHelper.promptAuthenticate(
@@ -309,6 +330,11 @@ fun AegisRootApp(
                 cancelText = strings.cancelAction,
                 onSuccess = {
                     isPromptShowing = false
+                    lastPromptDismissElapsedMs = SystemClock.elapsedRealtime()
+                    if (pendingPinResetAuth) {
+                        pendingPinResetAuth = false
+                        viewModel.setAppLockPinHash("")
+                    }
                     isAppLocked = false
                 },
                 onFallbackRequired = {
@@ -321,37 +347,50 @@ fun AegisRootApp(
                         // keep isPromptShowing = true until result returns
                     } else {
                         isPromptShowing = false
-                        isAppLocked = false
+                        lastPromptDismissElapsedMs = SystemClock.elapsedRealtime()
+                        pendingPinResetAuth = false
+                        if (preferences.appLockPinHash.isBlank()) {
+                            isAppLocked = false
+                        }
                     }
                 },
                 onCancelledOrError = {
                     isPromptShowing = false
+                    lastPromptDismissElapsedMs = SystemClock.elapsedRealtime()
+                    pendingPinResetAuth = false
                 }
             )
         }
     }
 
-    LaunchedEffect(preferences.appLockEnabled) {
+    LaunchedEffect(preferences.appLockEnabled, preferences.appLockPinHash, showSplash) {
+        if (showSplash) return@LaunchedEffect
         if (!didInitialAppLockCheck) {
             didInitialAppLockCheck = true
-            if (preferences.appLockEnabled &&
-                com.example.system.AppLockHelper.checkAvailability(context) == com.example.system.AppLockAvailability.READY
-            ) {
+            if (canEnforceAppLock()) {
                 isAppLocked = true
-                triggerAppLockPrompt()
+                if (com.example.system.AppLockHelper.checkAvailability(context) == com.example.system.AppLockAvailability.READY) {
+                    triggerAppLockPrompt()
+                }
             }
         } else if (!preferences.appLockEnabled) {
             isAppLocked = false
+            pendingPinResetAuth = false
         }
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, preferences.appLockEnabled) {
+    DisposableEffect(lifecycleOwner, preferences.appLockEnabled, preferences.appLockPinHash) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
+                Lifecycle.Event.ON_START -> {
+                    viewModel.setAppForeground(true)
+                }
                 Lifecycle.Event.ON_STOP -> {
+                    viewModel.setAppForeground(false)
                     val changingConfig = context.findHostActivity()?.isChangingConfigurations == true
-                    if (!changingConfig && !isPromptShowing && preferences.appLockEnabled) {
+                    val withinPromptGrace = (SystemClock.elapsedRealtime() - lastPromptDismissElapsedMs) < 1200L
+                    if (!changingConfig && !isPromptShowing && !withinPromptGrace && canEnforceAppLock()) {
                         wentToBackground = true
                     }
                 }
@@ -360,13 +399,16 @@ fun AegisRootApp(
                     viewModel.syncGameBoosterPermissionsOnResume()
                     diagnosticsTick++
                     wifiAuditTick++
+                    val withinPromptGrace = (SystemClock.elapsedRealtime() - lastPromptDismissElapsedMs) < 1200L
                     if (wentToBackground) {
                         wentToBackground = false
-                        if (preferences.appLockEnabled &&
-                            com.example.system.AppLockHelper.checkAvailability(context) == com.example.system.AppLockAvailability.READY
-                        ) {
+                        if (!withinPromptGrace && !isPromptShowing && canEnforceAppLock() && !isAppLocked) {
                             isAppLocked = true
-                            triggerAppLockPrompt()
+                            if (!showSplash &&
+                                com.example.system.AppLockHelper.checkAvailability(context) == com.example.system.AppLockAvailability.READY
+                            ) {
+                                triggerAppLockPrompt()
+                            }
                         }
                     }
                 }
@@ -1001,7 +1043,7 @@ fun AegisRootApp(
                                 onExportRulePack = {
                                     viewModel.exportRulePackJson { json ->
                                         pendingExportRulePackJson = json
-                                        exportRulePackLauncher.launch("velo-vpn-rules.json")
+                                        exportRulePackLauncher.launch("ldp-vpn-rules.json")
                                     }
                                 },
                                 onImportRulePack = {
@@ -1053,6 +1095,16 @@ fun AegisRootApp(
                                         }
                                     }
                                 },
+                                onClearDnsCache = {
+                                    viewModel.clearDnsCache { cleared ->
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                String.format(strings.dnsCacheClearedFormat, cleared)
+                                            )
+                                        }
+                                    }
+                                },
+                                onSelectVpnAutoOffMinutes = viewModel::setVpnAutoOffMinutes,
                                 onShowMessage = { msg ->
                                     scope.launch { snackbarHostState.showSnackbar(msg) }
                                 }
@@ -1133,6 +1185,7 @@ fun AegisRootApp(
                                 onRefreshTelemetry = viewModel::refreshSystemTelemetry,
                                 isMeasuringFastestDns = isMeasuringFastestDnsGame,
                                 onToggleNetworkAcceleration = viewModel::setNetworkAccelerationEnabled,
+                                onToggleLowBandwidthMode = viewModel::setGameLowBandwidthMode,
                                 onRetestFastestDns = { viewModel.measureFastestDnsAndApply() }
                             )
                         }
@@ -1184,6 +1237,28 @@ fun AegisRootApp(
                                 onPingSingleServer = viewModel::pingSingleServer,
                                 onSelectFastestServer = viewModel::selectFastestServer,
                                 onSaveProxyProfile = viewModel::addCustomProxyServer,
+                                customDnsIpv4 = preferences.customDnsIpv4,
+                                onSaveCustomDnsIpv4 = { ip, onResult ->
+                                    viewModel.saveCustomDnsIpv4(ip) { ok ->
+                                        onResult(ok)
+                                        if (ok) {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    String.format(strings.dnsCustomSavedFormat, ip.trim())
+                                                )
+                                            }
+                                        }
+                                    }
+                                },
+                                onClearDnsCache = {
+                                    viewModel.clearDnsCache { cleared ->
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                String.format(strings.dnsCacheClearedFormat, cleared)
+                                            )
+                                        }
+                                    }
+                                },
                                 hasFloatingBottomBar = !isWideScreen
                             )
                         }
@@ -1295,6 +1370,7 @@ fun AegisRootApp(
                                 onSelectMockJumpInterval = viewModel::setMockJumpIntervalSeconds,
                                 onSelectMockJumpRadius = viewModel::setMockJumpRadiusMeters,
                                 onToggleMockShuffleSaved = viewModel::setMockShuffleSavedList,
+                                onSelectMockAutoOffMinutes = viewModel::setMockAutoOffMinutes,
                                 hotspotProxyState = hotspotProxyState,
                                 onToggleHotspotProxy = viewModel::toggleHotspotProxy,
                                 diagnosticsSnapshot = diagnosticsSnapshot,
@@ -1406,14 +1482,16 @@ fun AegisRootApp(
                                 onSelectThemeMode = viewModel::setThemeMode,
                                 onSelectLanguage = viewModel::setLanguage,
                                 onToggleAppLock = viewModel::setAppLockEnabled,
+                                onSetAppLockPinHash = viewModel::setAppLockPinHash,
                                 onToggleAutoReconnect = viewModel::setAutoReconnectEnabled,
+                                onToggleAutoRestoreOnBoot = viewModel::setAutoRestoreOnBootEnabled,
                                 onRequestIgnoreBatteryOptimization = requestIgnoreBatteryOptimization,
                                 onOpenAlwaysOnVpnSettings = { openAlwaysOnVpnSettings(context) },
                                 onOpenAutoStartSettings = { OemBatteryHelper.openOemAutoStartSettings(context) },
                                 onExportBackupJson = {
                                     viewModel.exportFullBackupJson { json ->
                                         pendingExportBackupJson = json
-                                        exportBackupLauncher.launch("aegisguard-backup-v2.json")
+                                        exportBackupLauncher.launch("ldp-vpn-backup-v3.json")
                                     }
                                 },
                                 onImportBackupJson = {
@@ -1515,7 +1593,7 @@ fun AegisRootApp(
             onDismiss = viewModel::dismissRollbackDialog
         )
 
-        if (showWhatsNewDialog && !shouldShowOnboarding && !showDisclosureDialog && !isAppLocked) {
+        if (showWhatsNewDialog && !shouldShowOnboarding && !showDisclosureDialog && !isAppLocked && !showSplash) {
             com.example.ui.components.WhatsNewDialog(
                 onDismiss = {
                     showWhatsNewDialog = false
@@ -1524,9 +1602,32 @@ fun AegisRootApp(
             )
         }
 
-        if (isAppLocked) {
+        if (isAppLocked && !showSplash) {
             com.example.ui.components.AppLockOverlay(
-                onUnlockClick = triggerAppLockPrompt
+                availability = appLockAvailability,
+                pinHash = preferences.appLockPinHash,
+                onRequestBiometric = {
+                    pendingPinResetAuth = false
+                    triggerAppLockPrompt()
+                },
+                onUnlockedByPin = {
+                    isAppLocked = false
+                },
+                onRequestResetPinViaDeviceAuth = {
+                    pendingPinResetAuth = true
+                    triggerAppLockPrompt()
+                },
+                onDisableLockAfterReset = {
+                    viewModel.setAppLockPinHash("")
+                    viewModel.setAppLockEnabled(false)
+                    isAppLocked = false
+                }
+            )
+        }
+
+        if (showSplash) {
+            com.example.ui.components.LdpSplashScreen(
+                onFinished = { showSplash = false }
             )
         }
     }
@@ -1734,7 +1835,7 @@ private fun PermissionDisclosureDialog(
     )
 }
 
-@SuppressLint("BatteryLife") // Explicitly requested by user to keep Velo VPN persistent across OEM skins
+@SuppressLint("BatteryLife") // Explicitly requested by user to keep LDP VPN persistent across OEM skins
 private fun launchBatteryOptimizationSettings(
     context: Context,
     isIgnoringBatteryOptimizations: Boolean,

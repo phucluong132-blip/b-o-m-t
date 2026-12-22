@@ -34,6 +34,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.FileInputStream
 import java.io.IOException
+import java.nio.ByteBuffer
 
 /**
  * Local-only Game Network Firewall VPN (10.0.0.2/32) + Low-Latency WifiLock.
@@ -67,6 +68,7 @@ class GameNetworkVpnService : VpnService() {
     private var activePrimaryDns: String = "1.1.1.1"
     private var activeSecondaryDns: String = "8.8.8.8"
     private var activeMtu: Int = 1280
+    private var activeLowBandwidthMode: Boolean = false
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -89,6 +91,7 @@ class GameNetworkVpnService : VpnService() {
         val primaryDns = intent?.getStringExtra(EXTRA_PRIMARY_DNS).orEmpty().ifBlank { "1.1.1.1" }
         val secondaryDns = intent?.getStringExtra(EXTRA_SECONDARY_DNS).orEmpty().ifBlank { "8.8.8.8" }
         val mtu = (intent?.getIntExtra(EXTRA_MTU, 1280) ?: 1280).coerceIn(1280, 1500)
+        val lowBandwidth = intent?.getBooleanExtra(EXTRA_LOW_BANDWIDTH_MODE, false) ?: false
         activeGamePackage = gamePackage
         activeGameName = gameName.ifBlank { gamePackage }
         activeWhitelistPackages = whitelistPackages
@@ -96,6 +99,7 @@ class GameNetworkVpnService : VpnService() {
         activePrimaryDns = primaryDns
         activeSecondaryDns = secondaryDns
         activeMtu = mtu
+        activeLowBandwidthMode = lowBandwidth
 
         val promoted = promoteForegroundNotification(activeGameName)
         if (!promoted) {
@@ -248,19 +252,30 @@ class GameNetworkVpnService : VpnService() {
 
     private fun startBlackholeDrainLoop(tunFd: ParcelFileDescriptor) {
         drainJob?.cancel()
-        val buffer = ByteArray(32768)
+        val buffer = ByteArray(16384)
+        val readBuffer = ByteBuffer.wrap(buffer)
         drainJob = serviceScope.launch {
             var droppedPackets = 0L
             var lastPushMs = 0L
             try {
                 FileInputStream(tunFd.fileDescriptor).use { input ->
+                    val channel = input.channel
                     while (isActive && isRunning) {
-                        val readBytes = input.read(buffer)
+                        readBuffer.clear()
+                        val readBytes = channel.read(readBuffer)
                         if (readBytes > 0) {
                             droppedPackets++
-                            val now = System.currentTimeMillis()
-                            if (droppedPackets == 1L || now - lastPushMs >= 2000L) {
-                                lastPushMs = now
+                            if (!activeLowBandwidthMode) {
+                                val now = System.currentTimeMillis()
+                                if (droppedPackets == 1L || now - lastPushMs >= 2000L) {
+                                    lastPushMs = now
+                                    updateStateHolder(
+                                        active = true,
+                                        wifiLocked = isWifiLocked,
+                                        blockedPackets = droppedPackets
+                                    )
+                                }
+                            } else if (droppedPackets == 1L) {
                                 updateStateHolder(
                                     active = true,
                                     wifiLocked = isWifiLocked,
@@ -478,6 +493,54 @@ class GameNetworkVpnService : VpnService() {
         const val EXTRA_PRIMARY_DNS = "extra_primary_dns"
         const val EXTRA_SECONDARY_DNS = "extra_secondary_dns"
         const val EXTRA_MTU = "extra_mtu"
+        const val EXTRA_LOW_BANDWIDTH_MODE = "extra_low_bandwidth_mode"
+
+        data class GameNetworkTuning(
+            val primaryDns: String,
+            val secondaryDns: String,
+            val mtu: Int,
+            val lowBandwidthMode: Boolean
+        )
+
+        fun resolveNetworkTuning(
+            profileMode: com.example.data.preferences.GameProfileMode,
+            lowBandwidthOverride: Boolean,
+            preferredFastestDns: com.example.data.preferences.DnsProvider?
+        ): GameNetworkTuning {
+            val weakOrLowPing = lowBandwidthOverride || profileMode == com.example.data.preferences.GameProfileMode.LOW_PING
+            if (weakOrLowPing) {
+                val primary = if (preferredFastestDns != null &&
+                    (preferredFastestDns == com.example.data.preferences.DnsProvider.CLOUDFLARE ||
+                        preferredFastestDns == com.example.data.preferences.DnsProvider.GOOGLE)
+                ) {
+                    preferredFastestDns.ipAddress
+                } else {
+                    "1.1.1.1"
+                }
+                val secondary = if (primary == "1.1.1.1") "8.8.8.8" else "1.1.1.1"
+                return GameNetworkTuning(
+                    primaryDns = primary,
+                    secondaryDns = secondary,
+                    mtu = 1280,
+                    lowBandwidthMode = lowBandwidthOverride
+                )
+            }
+            return when (profileMode) {
+                com.example.data.preferences.GameProfileMode.BALANCED -> GameNetworkTuning(
+                    primaryDns = preferredFastestDns?.ipAddress ?: "1.1.1.1",
+                    secondaryDns = preferredFastestDns?.secondaryIp ?: "8.8.8.8",
+                    mtu = 1350,
+                    lowBandwidthMode = false
+                )
+                com.example.data.preferences.GameProfileMode.BATTERY_SAVER -> GameNetworkTuning(
+                    primaryDns = preferredFastestDns?.ipAddress ?: "94.140.14.14",
+                    secondaryDns = "1.1.1.1",
+                    mtu = 1420,
+                    lowBandwidthMode = true
+                )
+                com.example.data.preferences.GameProfileMode.LOW_PING -> GameNetworkTuning("1.1.1.1", "8.8.8.8", 1280, false)
+            }
+        }
 
         @Volatile
         var isRunning: Boolean = false
@@ -503,7 +566,8 @@ class GameNetworkVpnService : VpnService() {
             blockIpv6: Boolean = true,
             primaryDns: String = "1.1.1.1",
             secondaryDns: String = "8.8.8.8",
-            mtu: Int = 1280
+            mtu: Int = 1280,
+            lowBandwidthMode: Boolean = false
         ) {
             if (prepare(context) != null) return
             val appCtx = context.applicationContext
@@ -516,6 +580,7 @@ class GameNetworkVpnService : VpnService() {
                 putExtra(EXTRA_PRIMARY_DNS, primaryDns)
                 putExtra(EXTRA_SECONDARY_DNS, secondaryDns)
                 putExtra(EXTRA_MTU, mtu)
+                putExtra(EXTRA_LOW_BANDWIDTH_MODE, lowBandwidthMode)
             }
             runCatching {
                 ContextCompat.startForegroundService(appCtx, intent)

@@ -9,6 +9,7 @@ import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.CancellationSignal
 import androidx.core.content.ContextCompat
+import java.security.MessageDigest
 
 enum class AppLockAvailability {
     READY,
@@ -20,6 +21,32 @@ enum class AppLockAvailability {
  * with BIOMETRIC_WEAK | DEVICE_CREDENTIAL on API 30+ and KeyguardManager fallback on older Android.
  */
 object AppLockHelper {
+    private const val PIN_HASH_SALT = "ldp_vpn_lock_v3:"
+    const val MIN_PIN_LENGTH = 4
+    const val MAX_PIN_LENGTH = 6
+
+    fun isValidPin(pin: String): Boolean {
+        return pin.length in MIN_PIN_LENGTH..MAX_PIN_LENGTH && pin.all { it in '0'..'9' }
+    }
+
+    fun hashPin(pin: String): String {
+        require(isValidPin(pin)) { "PIN must be 4-6 numeric digits" }
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest((PIN_HASH_SALT + pin).toByteArray(Charsets.UTF_8))
+        val sb = StringBuilder(digest.size * 2)
+        for (b in digest) {
+            sb.append(String.format("%02x", b.toInt() and 0xFF))
+        }
+        return sb.toString()
+    }
+
+    fun verifyPin(pin: String, storedHash: String): Boolean {
+        if (storedHash.isBlank() || !isValidPin(pin)) return false
+        return MessageDigest.isEqual(
+            hashPin(pin).toByteArray(Charsets.US_ASCII),
+            storedHash.trim().lowercase().toByteArray(Charsets.US_ASCII)
+        )
+    }
 
     fun checkAvailability(context: Context): AppLockAvailability {
         return try {

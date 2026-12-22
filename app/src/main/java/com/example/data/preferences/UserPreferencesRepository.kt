@@ -39,7 +39,16 @@ enum class DnsProvider(val label: String, val dohUrl: String, val ipAddress: Str
     ADGUARD("AdGuard DNS (Ad + Malware)", "https://dns.adguard-dns.com/dns-query", "94.140.14.14", "94.140.15.15"),
     GOOGLE("Google DNS (8.8.8.8)", "https://dns.google/dns-query", "8.8.8.8", "8.8.4.4"),
     QUAD9("Quad9 Malware Shield", "https://dns.quad9.net/dns-query", "9.9.9.9", "149.112.112.112"),
-    MULLVAD("Mullvad Adblock DNS", "https://adblock.dns.mullvad.net/dns-query", "194.242.2.4", "94.140.14.14")
+    MULLVAD("Mullvad Adblock DNS", "https://adblock.dns.mullvad.net/dns-query", "194.242.2.4", "94.140.14.14"),
+    CUSTOM("Custom DNS", "", "1.1.1.2", "1.0.0.2");
+
+    fun resolveEffectiveIp(customIpv4: String): String {
+        if (this == CUSTOM) {
+            val cleaned = customIpv4.trim()
+            if (com.example.vpn.CustomDnsRulesHelper.isValidIpv4(cleaned)) return cleaned
+        }
+        return ipAddress
+    }
 }
 
 enum class AppThemeMode(val code: String) {
@@ -81,13 +90,25 @@ enum class MockLocationMode {
     }
 }
 
+enum class GameProfileMode {
+    LOW_PING,
+    BALANCED,
+    BATTERY_SAVER;
+
+    companion object {
+        fun fromName(name: String?): GameProfileMode =
+            entries.firstOrNull { it.name == name } ?: BALANCED
+    }
+}
+
 data class PerGameProfile(
     val packageName: String,
     val autoHud: Boolean = true,
     val keepScreenOn: Boolean = false,
     val rotationLock: Boolean = true,
     val brightnessLock: Boolean = false,
-    val lockedBrightnessValue: Int = -1
+    val lockedBrightnessValue: Int = -1,
+    val profileMode: GameProfileMode = GameProfileMode.BALANCED
 )
 
 data class GameSessionSummary(
@@ -163,7 +184,13 @@ data class UserSecurityPreferences(
     val mockLocationMode: MockLocationMode = MockLocationMode.STATIC,
     val mockJumpIntervalSeconds: Int = 30,
     val mockJumpRadiusMeters: Int = 2000,
-    val mockShuffleSavedList: Boolean = false
+    val mockShuffleSavedList: Boolean = false,
+    val customDnsIpv4: String = "",
+    val appLockPinHash: String = "",
+    val autoRestoreOnBootEnabled: Boolean = true,
+    val vpnAutoOffMinutes: Int = 0,
+    val mockAutoOffMinutes: Int = 0,
+    val gameLowBandwidthMode: Boolean = false
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -228,6 +255,12 @@ class UserPreferencesRepository(private val context: Context) {
         val MOCK_JUMP_INTERVAL_SECONDS = intPreferencesKey("mock_jump_interval_seconds")
         val MOCK_JUMP_RADIUS_METERS = intPreferencesKey("mock_jump_radius_meters")
         val MOCK_SHUFFLE_SAVED_LIST = booleanPreferencesKey("mock_shuffle_saved_list")
+        val CUSTOM_DNS_IPV4 = stringPreferencesKey("custom_dns_ipv4")
+        val APP_LOCK_PIN_HASH = stringPreferencesKey("app_lock_pin_hash")
+        val AUTO_RESTORE_ON_BOOT = booleanPreferencesKey("auto_restore_on_boot_enabled")
+        val VPN_AUTO_OFF_MINUTES = intPreferencesKey("vpn_auto_off_minutes")
+        val MOCK_AUTO_OFF_MINUTES = intPreferencesKey("mock_auto_off_minutes")
+        val GAME_LOW_BANDWIDTH_MODE = booleanPreferencesKey("game_low_bandwidth_mode")
     }
 
     val preferencesFlow: Flow<UserSecurityPreferences> = context.aegisDataStore.data.map { prefs ->
@@ -312,7 +345,13 @@ class UserPreferencesRepository(private val context: Context) {
             mockJumpRadiusMeters = prefs[Keys.MOCK_JUMP_RADIUS_METERS]?.takeIf {
                 it in VALID_JUMP_RADIUS_METERS
             } ?: 2000,
-            mockShuffleSavedList = prefs[Keys.MOCK_SHUFFLE_SAVED_LIST] ?: false
+            mockShuffleSavedList = prefs[Keys.MOCK_SHUFFLE_SAVED_LIST] ?: false,
+            customDnsIpv4 = prefs[Keys.CUSTOM_DNS_IPV4].orEmpty().trim(),
+            appLockPinHash = prefs[Keys.APP_LOCK_PIN_HASH].orEmpty().trim(),
+            autoRestoreOnBootEnabled = prefs[Keys.AUTO_RESTORE_ON_BOOT] ?: true,
+            vpnAutoOffMinutes = prefs[Keys.VPN_AUTO_OFF_MINUTES]?.takeIf { it in VALID_AUTO_OFF_MINUTES } ?: 0,
+            mockAutoOffMinutes = prefs[Keys.MOCK_AUTO_OFF_MINUTES]?.takeIf { it in VALID_AUTO_OFF_MINUTES } ?: 0,
+            gameLowBandwidthMode = prefs[Keys.GAME_LOW_BANDWIDTH_MODE] ?: false
         )
     }
 
@@ -374,6 +413,10 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setDnsProvider(provider: DnsProvider) {
         context.aegisDataStore.edit { it[Keys.DNS_PROVIDER] = provider.name }
+    }
+
+    suspend fun setCustomDnsIpv4(ip: String) {
+        context.aegisDataStore.edit { it[Keys.CUSTOM_DNS_IPV4] = ip.trim() }
     }
 
     suspend fun setKillSwitchAlertEnabled(enabled: Boolean) {
@@ -547,6 +590,28 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setAppLockEnabled(enabled: Boolean) {
         context.aegisDataStore.edit { it[Keys.APP_LOCK_ENABLED] = enabled }
+    }
+
+    suspend fun setAppLockPinHash(pinHash: String) {
+        context.aegisDataStore.edit { it[Keys.APP_LOCK_PIN_HASH] = pinHash.trim() }
+    }
+
+    suspend fun setAutoRestoreOnBootEnabled(enabled: Boolean) {
+        context.aegisDataStore.edit { it[Keys.AUTO_RESTORE_ON_BOOT] = enabled }
+    }
+
+    suspend fun setVpnAutoOffMinutes(minutes: Int) {
+        val valid = if (minutes in VALID_AUTO_OFF_MINUTES) minutes else 0
+        context.aegisDataStore.edit { it[Keys.VPN_AUTO_OFF_MINUTES] = valid }
+    }
+
+    suspend fun setMockAutoOffMinutes(minutes: Int) {
+        val valid = if (minutes in VALID_AUTO_OFF_MINUTES) minutes else 0
+        context.aegisDataStore.edit { it[Keys.MOCK_AUTO_OFF_MINUTES] = valid }
+    }
+
+    suspend fun setGameLowBandwidthMode(enabled: Boolean) {
+        context.aegisDataStore.edit { it[Keys.GAME_LOW_BANDWIDTH_MODE] = enabled }
     }
 
     suspend fun setCustomDnsLists(blocklist: Set<String>, allowlist: Set<String>) {
@@ -732,6 +797,7 @@ class UserPreferencesRepository(private val context: Context) {
         const val MAX_GAME_SESSIONS = 15
         val VALID_JUMP_INTERVALS = listOf(10, 30, 60, 300)
         val VALID_JUMP_RADIUS_METERS = listOf(500, 2000, 10000, 50000)
+        val VALID_AUTO_OFF_MINUTES = listOf(0, 15, 30, 60)
 
         fun encodePerGameProfiles(profiles: Map<String, PerGameProfile>): String {
             val array = JSONArray()
@@ -743,6 +809,7 @@ class UserPreferencesRepository(private val context: Context) {
                 obj.put("rotationLock", profile.rotationLock)
                 obj.put("brightnessLock", profile.brightnessLock)
                 obj.put("lockedBrightnessValue", profile.lockedBrightnessValue)
+                obj.put("profileMode", profile.profileMode.name)
                 array.put(obj)
             }
             return array.toString()
@@ -763,7 +830,8 @@ class UserPreferencesRepository(private val context: Context) {
                         keepScreenOn = obj.optBoolean("keepScreenOn", false),
                         rotationLock = obj.optBoolean("rotationLock", true),
                         brightnessLock = obj.optBoolean("brightnessLock", false),
-                        lockedBrightnessValue = obj.optInt("lockedBrightnessValue", -1)
+                        lockedBrightnessValue = obj.optInt("lockedBrightnessValue", -1),
+                        profileMode = GameProfileMode.fromName(obj.optString("profileMode", ""))
                     )
                 }
                 map.toMap()

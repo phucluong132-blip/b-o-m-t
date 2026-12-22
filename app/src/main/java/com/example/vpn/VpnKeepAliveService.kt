@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Foreground Keep-Alive & Watchdog service for remote VPN protocols (WireGuard, OpenVPN, IKEv2).
- * Keeps the main AegisGuard process in foreground-service priority on Xiaomi HyperOS & Android 14-16,
+ * Keeps the main LDP VPN process in foreground-service priority on Xiaomi HyperOS & Android 14-16,
  * monitors tunnel health, and triggers automatic recovery if the OS stops the tunnel unexpectedly.
  */
 class VpnKeepAliveService : Service() {

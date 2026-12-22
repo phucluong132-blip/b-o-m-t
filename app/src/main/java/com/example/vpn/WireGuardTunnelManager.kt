@@ -243,8 +243,21 @@ class WireGuardTunnelManager(
             preferredDnsProvider: com.example.data.preferences.DnsProvider,
             gameBoosterEnabled: Boolean = false,
             socialBlockEnabled: Boolean = false,
-            gamblingBlockEnabled: Boolean = false
+            gamblingBlockEnabled: Boolean = false,
+            customDnsIpv4: String = ""
         ): String? {
+            if (preferredDnsProvider == com.example.data.preferences.DnsProvider.CUSTOM &&
+                CustomDnsRulesHelper.isValidIpv4(customDnsIpv4)
+            ) {
+                val customIp = customDnsIpv4.trim()
+                return if (gameBoosterEnabled || (!adBlockEnabled && !trackerBlockEnabled &&
+                    !malwareBlockEnabled && !socialBlockEnabled && !gamblingBlockEnabled)
+                ) {
+                    customIp
+                } else {
+                    "$customIp, 94.140.14.14"
+                }
+            }
             if (gameBoosterEnabled) {
                 return "${preferredDnsProvider.ipAddress}, ${preferredDnsProvider.secondaryIp}"
             }

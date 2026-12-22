@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
@@ -30,10 +31,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.widget.Toast
 import com.example.ui.strings.LocalAppStrings
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.VeloTheme
@@ -92,6 +97,7 @@ fun NetworkAccelerationCard(
     isMeasuring: Boolean,
     onToggleEnabled: (Boolean) -> Unit,
     onRetestClick: () -> Unit,
+    onClearDnsCache: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -185,6 +191,26 @@ fun NetworkAccelerationCard(
                     Text(strings.netAccelRetestButton, maxLines = 1)
                 }
             }
+
+            if (onClearDnsCache != null) {
+                OutlinedButton(
+                    onClick = onClearDnsCache,
+                    border = BorderStroke(1.dp, veloColors.glassBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("shield_clear_dns_cache_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = strings.clearDnsCacheButton,
+                        tint = veloColors.emerald,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(strings.clearDnsCacheButton, maxLines = 1)
+                }
+            }
         }
     }
 }
@@ -197,6 +223,9 @@ fun HotspotProxyCard(
 ) {
     val strings = LocalAppStrings.current
     val veloColors = VeloTheme.colors
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val ipPortValue = if (proxyState.lanIp.isNotBlank()) "${proxyState.lanIp}:${proxyState.port}" else ""
     VeloGlassCard(
         shape = MaterialTheme.shapes.medium,
         modifier = modifier.testTag("hotspot_proxy_card")
@@ -294,10 +323,40 @@ fun HotspotProxyCard(
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    if (ipPortValue.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(ipPortValue))
+                                Toast.makeText(
+                                    context,
+                                    String.format(Locale.getDefault(), strings.hotspotProxyCopiedMessage, ipPortValue),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            border = BorderStroke(1.dp, veloColors.emerald.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("hotspot_proxy_copy_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentCopy,
+                                contentDescription = strings.hotspotProxyCopyButton,
+                                tint = veloColors.emerald,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = strings.hotspotProxyCopyButton,
+                                color = veloColors.emerald,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     text = strings.hotspotProxyGuideLine1,
                     style = MaterialTheme.typography.bodySmall,
@@ -307,6 +366,13 @@ fun HotspotProxyCard(
                     text = strings.hotspotProxyGuideLine2,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = strings.hotspotProxyOsNote,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = veloColors.amber,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 

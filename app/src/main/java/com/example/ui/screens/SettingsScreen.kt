@@ -93,7 +93,9 @@ fun SettingsScreen(
     onSelectThemeMode: (AppThemeMode) -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
     onToggleAppLock: (Boolean) -> Unit,
+    onSetAppLockPinHash: (String) -> Unit = {},
     onToggleAutoReconnect: (Boolean) -> Unit,
+    onToggleAutoRestoreOnBoot: (Boolean) -> Unit = {},
     onRequestIgnoreBatteryOptimization: () -> Unit,
     onOpenAlwaysOnVpnSettings: () -> Unit,
     onOpenAutoStartSettings: () -> Unit,
@@ -309,12 +311,16 @@ fun SettingsScreen(
                             AppLockCard(
                                 enabled = preferences.appLockEnabled,
                                 availability = appLockAvailability,
-                                onToggle = onToggleAppLock
+                                pinHash = preferences.appLockPinHash,
+                                onToggle = onToggleAppLock,
+                                onSetPinHash = onSetAppLockPinHash
                             )
                             SettingsBatteryKeepAliveCard(
                                 isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
                                 autoReconnectEnabled = preferences.autoReconnectEnabled,
+                                autoRestoreOnBootEnabled = preferences.autoRestoreOnBootEnabled,
                                 onToggleAutoReconnect = onToggleAutoReconnect,
+                                onToggleAutoRestoreOnBoot = onToggleAutoRestoreOnBoot,
                                 onRequestIgnoreBatteryOptimization = onRequestIgnoreBatteryOptimization,
                                 onOpenAlwaysOnVpnSettings = onOpenAlwaysOnVpnSettings,
                                 onOpenAutoStartSettings = onOpenAutoStartSettings
@@ -513,7 +519,9 @@ fun SettingsScreen(
 private fun SettingsBatteryKeepAliveCard(
     isIgnoringBatteryOptimizations: Boolean,
     autoReconnectEnabled: Boolean,
+    autoRestoreOnBootEnabled: Boolean,
     onToggleAutoReconnect: (Boolean) -> Unit,
+    onToggleAutoRestoreOnBoot: (Boolean) -> Unit,
     onRequestIgnoreBatteryOptimization: () -> Unit,
     onOpenAlwaysOnVpnSettings: () -> Unit,
     onOpenAutoStartSettings: () -> Unit
@@ -594,6 +602,46 @@ private fun SettingsBatteryKeepAliveCard(
                     checked = autoReconnectEnabled,
                     onCheckedChange = onToggleAutoReconnect,
                     modifier = Modifier.testTag("toggle_auto_reconnect"),
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                        checkedTrackColor = veloColors.emerald
+                    )
+                )
+            }
+
+            HorizontalDivider(color = veloColors.subtleDivider)
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable { onToggleAutoRestoreOnBoot(!autoRestoreOnBootEnabled) },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.VpnKey,
+                    contentDescription = strings.autoRestoreBootTitle,
+                    tint = if (autoRestoreOnBootEnabled) veloColors.emerald else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.autoRestoreBootTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = strings.autoRestoreBootDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Switch(
+                    checked = autoRestoreOnBootEnabled,
+                    onCheckedChange = onToggleAutoRestoreOnBoot,
+                    modifier = Modifier.testTag("toggle_auto_restore_boot"),
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                         checkedTrackColor = veloColors.emerald

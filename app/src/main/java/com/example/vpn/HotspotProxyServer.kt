@@ -1,6 +1,5 @@
 package com.example.vpn
 
-import android.util.Log
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +24,8 @@ import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 data class HotspotProxyState(
     val isRunning: Boolean = false,
@@ -46,13 +47,16 @@ data class HotspotProxyState(
  * Concurrency is strictly bounded with a [Semaphore] to protect 3-4GB RAM devices.
  */
 object HotspotProxyServer {
-    private const val TAG = "HotspotProxyServer"
     const val DEFAULT_PORT = 8888
-    private const val MAX_CONCURRENT_CLIENTS = 32
+    private const val MAX_CONCURRENT_CLIENTS = 24
     private const val HEADER_READ_LIMIT = 8192
-    private const val CONNECT_TIMEOUT_MS = 6000
-    private const val SOCKET_SO_TIMEOUT_MS = 25000
-    private const val RELAY_BUFFER_SIZE = 4096
+    private const val CONNECT_TIMEOUT_MS = 5000
+    private const val SOCKET_SO_TIMEOUT_MS = 12000
+    private const val RELAY_BUFFER_SIZE = 16384
+    private const val MAX_RELAY_POOL_SIZE = 16
+
+    private val relayPoolLock = Any()
+    private val relayBufferPool = ArrayDeque<ByteArray>(MAX_RELAY_POOL_SIZE)
 
     @Volatile
     private var serverSocket: ServerSocket? = null
@@ -98,9 +102,7 @@ object HotspotProxyServer {
         }
         stop()
         val lanIp = detectLanIpAddress().orEmpty()
-        val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
-            Log.w(TAG, "Recovered proxy coroutine error", throwable)
-        }
+        val exceptionHandler = CoroutineExceptionHandler { _, _ -> }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
         return try {
             val ss = ServerSocket().apply {
@@ -123,9 +125,6 @@ object HotspotProxyServer {
                     val client = try {
                         ss.accept()
                     } catch (_: Throwable) {
-                        if (!ss.isClosed) {
-                            Log.d(TAG, "Accept loop ended")
-                        }
                         break
                     }
                     if (!semaphore.tryAcquire()) {
@@ -175,6 +174,9 @@ object HotspotProxyServer {
         serverSocket = null
         serverScope?.cancel()
         serverScope = null
+        synchronized(relayPoolLock) {
+            relayBufferPool.clear()
+        }
         _state.update {
             it.copy(
                 isRunning = false,
@@ -344,34 +346,63 @@ object HotspotProxyServer {
         return newRequestLine + fullHeaders.substring(requestLine.length)
     }
 
+    private fun acquireRelayBuffer(): ByteArray {
+        synchronized(relayPoolLock) {
+            if (relayBufferPool.isNotEmpty()) {
+                return relayBufferPool.removeFirst()
+            }
+        }
+        return ByteArray(RELAY_BUFFER_SIZE)
+    }
+
+    private fun releaseRelayBuffer(buffer: ByteArray) {
+        if (buffer.size != RELAY_BUFFER_SIZE) return
+        synchronized(relayPoolLock) {
+            if (relayBufferPool.size < MAX_RELAY_POOL_SIZE) {
+                relayBufferPool.addLast(buffer)
+            }
+        }
+    }
+
     private fun relayBidirectional(
         clientIn: InputStream,
         clientOut: OutputStream,
         upstreamIn: InputStream,
         upstreamOut: OutputStream
     ) {
-        val t1 = Thread {
-            copyStream(clientIn, upstreamOut)
-        }.apply { isDaemon = true; name = "HotspotProxy-Up" }
-        t1.start()
+        val scope = serverScope
+        if (scope == null) {
+            copyStream(upstreamIn, clientOut)
+            return
+        }
+        val done = CountDownLatch(1)
+        val upJob = scope.launch(Dispatchers.IO) {
+            try {
+                copyStream(clientIn, upstreamOut)
+            } finally {
+                done.countDown()
+            }
+        }
         try {
             copyStream(upstreamIn, clientOut)
         } finally {
-            runCatching { t1.join(400L) }
+            upJob.cancel()
+            runCatching { done.await(300L, TimeUnit.MILLISECONDS) }
         }
     }
 
     private fun copyStream(input: InputStream, output: OutputStream) {
-        val buffer = ByteArray(RELAY_BUFFER_SIZE)
+        val buffer = acquireRelayBuffer()
         try {
             while (true) {
                 val n = input.read(buffer)
                 if (n <= 0) break
                 output.write(buffer, 0, n)
-                output.flush()
             }
         } catch (_: Throwable) {
-            // Stream closed or timed out
+            // Stream closed or idle socket timed out
+        } finally {
+            releaseRelayBuffer(buffer)
         }
     }
 

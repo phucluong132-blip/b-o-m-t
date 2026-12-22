@@ -154,6 +154,7 @@ fun GameBoosterScreen(
     onRefreshTelemetry: () -> Unit,
     isMeasuringFastestDns: Boolean = false,
     onToggleNetworkAcceleration: (Boolean) -> Unit = {},
+    onToggleLowBandwidthMode: (Boolean) -> Unit = {},
     onRetestFastestDns: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -297,6 +298,54 @@ fun GameBoosterScreen(
                     )
                 }
 
+                // Weak-Signal / Low-Bandwidth Game Mode Quick Card
+                item {
+                    VeloGlassCard(modifier = Modifier.testTag("game_weak_signal_card")) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable { onToggleLowBandwidthMode(!preferences.gameLowBandwidthMode) }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Speed,
+                                contentDescription = strings.gameWeakSignalTitle,
+                                tint = if (preferences.gameLowBandwidthMode) veloColors.amber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = strings.gameWeakSignalTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = strings.gameWeakSignalDesc,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Switch(
+                                checked = preferences.gameLowBandwidthMode,
+                                onCheckedChange = onToggleLowBandwidthMode,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                    checkedTrackColor = veloColors.amber
+                                ),
+                                modifier = Modifier.testTag("game_weak_signal_switch")
+                            )
+                        }
+                    }
+                }
+
                 // Real-time Hardware & Network Telemetry Grid (100% real sensors, 0% mock)
                 item {
                     val ramValid = systemTelemetry.ramTotalGb > 0f
@@ -416,7 +465,40 @@ fun GameBoosterScreen(
                 // Primary CTA: Activate Game Network Boost / Stop Booster
                 item {
                     val activeGame = selectedGameApp
+                    val isDeviceHot = systemTelemetry.batteryTempCelsius >= preferences.thermalAlertThresholdC.toFloat()
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (isDeviceHot) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = veloColors.amber.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, veloColors.amber.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("game_thermal_warning_banner")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Thermostat,
+                                        contentDescription = null,
+                                        tint = veloColors.amber,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = String.format(
+                                            Locale.getDefault(),
+                                            strings.gameThermalPreLaunchWarningFormat,
+                                            systemTelemetry.batteryTempCelsius
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = veloColors.amber
+                                    )
+                                }
+                            }
+                        }
                         if (activeGame != null &&
                             vpnState.isGameBoosterActive &&
                             vpnState.boostedGamePackage == activeGame.packageName
@@ -630,6 +712,30 @@ fun GameBoosterScreen(
                                                                 maxLines = 1,
                                                                 overflow = TextOverflow.Ellipsis
                                                             )
+                                                            val cardMode = preferences.perGameProfiles[game.packageName]?.profileMode
+                                                                ?: com.example.data.preferences.GameProfileMode.BALANCED
+                                                            val badgeLabel = when (cardMode) {
+                                                                com.example.data.preferences.GameProfileMode.LOW_PING -> strings.gameModeLowPingShort
+                                                                com.example.data.preferences.GameProfileMode.BALANCED -> strings.gameModeBalancedShort
+                                                                com.example.data.preferences.GameProfileMode.BATTERY_SAVER -> strings.gameModeBatteryShort
+                                                            }
+                                                            val badgeColor = when (cardMode) {
+                                                                com.example.data.preferences.GameProfileMode.LOW_PING -> veloColors.emerald
+                                                                com.example.data.preferences.GameProfileMode.BALANCED -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                                com.example.data.preferences.GameProfileMode.BATTERY_SAVER -> veloColors.amber
+                                                            }
+                                                            Surface(
+                                                                shape = RoundedCornerShape(6.dp),
+                                                                color = badgeColor.copy(alpha = 0.14f)
+                                                            ) {
+                                                                Text(
+                                                                    text = badgeLabel,
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = badgeColor,
+                                                                    maxLines = 1,
+                                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                )
+                                                            }
                                                         }
                                                         if (isManual) {
                                                             IconButton(
@@ -673,6 +779,42 @@ fun GameBoosterScreen(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            val chipColors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = veloColors.emeraldDim,
+                                                selectedLabelColor = veloColors.emerald
+                                            )
+                                            com.example.data.preferences.GameProfileMode.entries.forEach { mode ->
+                                                val modeLabel = when (mode) {
+                                                    com.example.data.preferences.GameProfileMode.LOW_PING -> strings.gameModeLowPingShort
+                                                    com.example.data.preferences.GameProfileMode.BALANCED -> strings.gameModeBalancedShort
+                                                    com.example.data.preferences.GameProfileMode.BATTERY_SAVER -> strings.gameModeBatteryShort
+                                                }
+                                                FilterChip(
+                                                    selected = currentProfile.profileMode == mode,
+                                                    onClick = {
+                                                        onUpdatePerGameProfile(currentProfile.copy(profileMode = mode), activity)
+                                                    },
+                                                    colors = chipColors,
+                                                    label = {
+                                                        Text(
+                                                            text = modeLabel,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    },
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("game_profile_mode_${mode.name}")
+                                                )
+                                            }
+                                        }
+                                        HorizontalDivider(color = veloColors.subtleDivider)
                                         GameOptimizerToggleRow(
                                             icon = Icons.Filled.PictureInPictureAlt,
                                             title = strings.profileAutoHudLabel,

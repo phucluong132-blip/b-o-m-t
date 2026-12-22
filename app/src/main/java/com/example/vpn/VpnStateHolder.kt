@@ -50,6 +50,8 @@ data class VpnRuntimeState(
     val isWifiLowLatencyLocked: Boolean = false,
     val gameFirewallBlockedPackets: Long = 0L,
     val publicWifiWarningOpen: Boolean = false,
+    val vpnAutoOffRemainingSeconds: Int = 0,
+    val activeGameProfileMode: String = "BALANCED",
     val errorMessage: String? = null
 ) {
     val estimatedDataSavedBytes: Long
@@ -346,6 +348,21 @@ class VpnStateHolder {
                 fastestDnsLabel = label,
                 fastestDnsPingMs = pingMs
             )
+        }
+    }
+
+    fun setVpnAutoOffRemaining(seconds: Int) {
+        val clean = seconds.coerceAtLeast(0)
+        _state.update {
+            if (it.vpnAutoOffRemainingSeconds == clean) it
+            else it.copy(vpnAutoOffRemainingSeconds = clean)
+        }
+    }
+
+    fun setActiveGameProfileMode(modeName: String) {
+        _state.update {
+            if (it.activeGameProfileMode == modeName) it
+            else it.copy(activeGameProfileMode = modeName)
         }
     }
 

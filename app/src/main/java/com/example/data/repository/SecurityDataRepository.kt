@@ -358,6 +358,7 @@ class SecurityDataRepository(
     suspend fun setGamblingBlockEnabled(enabled: Boolean) = prefsRepo.setGamblingBlockEnabled(enabled)
     suspend fun setSplitTunnelMode(mode: SplitTunnelMode) = prefsRepo.setSplitTunnelMode(mode)
     suspend fun setDnsProvider(provider: DnsProvider) = prefsRepo.setDnsProvider(provider)
+    suspend fun setCustomDnsIpv4(ip: String) = prefsRepo.setCustomDnsIpv4(ip)
     suspend fun setKillSwitchAlertEnabled(enabled: Boolean) = prefsRepo.setKillSwitchAlertEnabled(enabled)
     suspend fun setIpv6LeakProtection(enabled: Boolean) = prefsRepo.setIpv6LeakProtection(enabled)
     suspend fun setDisclosureAccepted(accepted: Boolean) = prefsRepo.setDisclosureAccepted(accepted)
@@ -399,6 +400,11 @@ class SecurityDataRepository(
     suspend fun applySecurityQuickMode(mode: com.example.data.preferences.SecurityQuickMode) =
         prefsRepo.applySecurityQuickMode(mode)
     suspend fun setAppLockEnabled(enabled: Boolean) = prefsRepo.setAppLockEnabled(enabled)
+    suspend fun setAppLockPinHash(pinHash: String) = prefsRepo.setAppLockPinHash(pinHash)
+    suspend fun setAutoRestoreOnBootEnabled(enabled: Boolean) = prefsRepo.setAutoRestoreOnBootEnabled(enabled)
+    suspend fun setVpnAutoOffMinutes(minutes: Int) = prefsRepo.setVpnAutoOffMinutes(minutes)
+    suspend fun setMockAutoOffMinutes(minutes: Int) = prefsRepo.setMockAutoOffMinutes(minutes)
+    suspend fun setGameLowBandwidthMode(enabled: Boolean) = prefsRepo.setGameLowBandwidthMode(enabled)
     suspend fun setCustomDnsLists(blocklist: Set<String>, allowlist: Set<String>) =
         prefsRepo.setCustomDnsLists(blocklist, allowlist)
     suspend fun toggleFavoriteServerId(serverId: Long) = prefsRepo.toggleFavoriteServerId(serverId)

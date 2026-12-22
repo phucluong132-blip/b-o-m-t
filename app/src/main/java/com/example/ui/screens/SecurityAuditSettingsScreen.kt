@@ -25,15 +25,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PublicOff
-import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.WarningAmber
@@ -113,6 +110,7 @@ fun SecurityAuditSettingsScreen(
     onSelectMockJumpInterval: (Int) -> Unit = {},
     onSelectMockJumpRadius: (Int) -> Unit = {},
     onToggleMockShuffleSaved: (Boolean) -> Unit = {},
+    onSelectMockAutoOffMinutes: (Int) -> Unit = {},
     hotspotProxyState: com.example.vpn.HotspotProxyState = com.example.vpn.HotspotProxyState(),
     onToggleHotspotProxy: (Boolean) -> Unit = {},
     diagnosticsSnapshot: DiagnosticsSnapshot = DiagnosticsSnapshot(),
@@ -147,11 +145,8 @@ fun SecurityAuditSettingsScreen(
     val veloColors = VeloTheme.colors
 
     var diagnosticsExpanded by rememberSaveable { mutableStateOf(false) }
-    var splitTunnelExpanded by rememberSaveable { mutableStateOf(false) }
     var filtersPermExpanded by rememberSaveable { mutableStateOf(false) }
-    var localLogExpanded by rememberSaveable { mutableStateOf(false) }
     var fakeGpsExpanded by rememberSaveable { mutableStateOf(false) }
-    var panicExpanded by rememberSaveable { mutableStateOf(false) }
 
     VeloAmbientBackdrop(
         accentColor = veloColors.emerald,
@@ -393,48 +388,27 @@ fun SecurityAuditSettingsScreen(
                                     }
                                 }
                             }
+                            LocalSecurityLogCard(
+                                entries = securityLogEntries,
+                                onClear = onClearSecurityLog
+                            )
+
+                            PanicResetCard(onConfirmPanicReset = onPanicReset)
                         }
                     }
                 }
 
-                // 2. Split Tunnel & App Firewall (moved here from Servers tab)
-                if (splitTunnelContent != null) {
-                    item {
-                        VeloCollapsibleSectionHeader(
-                            icon = Icons.Filled.Apps,
-                            title = strings.securitySectionSplitTunnelTitle,
-                            summary = String.format(strings.securitySectionSplitTunnelSummaryFormat, selectedSplitCount),
-                            badgeText = if (selectedSplitCount > 0) "$selectedSplitCount" else null,
-                            expanded = splitTunnelExpanded,
-                            onToggle = { splitTunnelExpanded = !splitTunnelExpanded },
-                            testTag = "security_section_split_tunnel_header"
-                        )
-                    }
-                    item {
-                        AnimatedVisibility(
-                            visible = splitTunnelExpanded,
-                            enter = expandVertically() + fadeIn(),
-                            exit = shrinkVertically() + fadeOut()
-                        ) {
-                            VeloGlassCard {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(520.dp)
-                                ) {
-                                    splitTunnelContent()
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 3. Filters, Permissions & Sideload Audit
+                // 2. App Controls, Split Tunnel, DNS Filters, Permissions & Sideload Audit
                 item {
                     VeloCollapsibleSectionHeader(
                         icon = Icons.Filled.Shield,
                         title = strings.securitySectionFiltersPermTitle,
-                        summary = strings.securitySectionFiltersPermSummary,
+                        summary = if (selectedSplitCount > 0) {
+                            "${strings.securitySectionFiltersPermSummary} • $selectedSplitCount"
+                        } else {
+                            strings.securitySectionFiltersPermSummary
+                        },
+                        badgeText = if (selectedSplitCount > 0) "$selectedSplitCount" else null,
                         expanded = filtersPermExpanded,
                         onToggle = { filtersPermExpanded = !filtersPermExpanded },
                         testTag = "security_section_filters_perm_header"
@@ -447,9 +421,22 @@ fun SecurityAuditSettingsScreen(
                         exit = shrinkVertically() + fadeOut()
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (splitTunnelContent != null) {
+                                VeloGlassCard {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(480.dp)
+                                    ) {
+                                        splitTunnelContent()
+                                    }
+                                }
+                            }
                             CustomDnsRulesCard(
                                 blocklist = preferences.customDnsBlocklist,
                                 allowlist = preferences.customDnsAllowlist,
+                                blockAdsAndTrackers = preferences.adBlockEnabled || preferences.trackerBlockEnabled,
+                                blockGamblingPhishing = preferences.gamblingBlockEnabled,
                                 onAddBlockDomain = onAddCustomDnsBlock,
                                 onAddAllowDomain = onAddCustomDnsAllow,
                                 onRemoveDomain = onRemoveCustomDnsDomain
@@ -473,32 +460,7 @@ fun SecurityAuditSettingsScreen(
                     }
                 }
 
-                // 4. Local Security Log (max 20 events)
-                item {
-                    VeloCollapsibleSectionHeader(
-                        icon = Icons.Filled.History,
-                        title = strings.securitySectionLocalLogTitle,
-                        summary = String.format(strings.securitySectionLocalLogSummaryFormat, securityLogEntries.size),
-                        badgeText = if (securityLogEntries.isNotEmpty()) "${securityLogEntries.size}" else null,
-                        expanded = localLogExpanded,
-                        onToggle = { localLogExpanded = !localLogExpanded },
-                        testTag = "security_section_local_log_header"
-                    )
-                }
-                item {
-                    AnimatedVisibility(
-                        visible = localLogExpanded,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut()
-                    ) {
-                        LocalSecurityLogCard(
-                            entries = securityLogEntries,
-                            onClear = onClearSecurityLog
-                        )
-                    }
-                }
-
-                // 5. Offline Fake GPS (300ms stationary lock)
+                // 3. Offline Fake GPS (with strict pre-check & auto-off timer)
                 item {
                     VeloCollapsibleSectionHeader(
                         icon = Icons.Filled.LocationOn,
@@ -523,34 +485,15 @@ fun SecurityAuditSettingsScreen(
                             jumpIntervalSeconds = preferences.mockJumpIntervalSeconds,
                             jumpRadiusMeters = preferences.mockJumpRadiusMeters,
                             shuffleSavedList = preferences.mockShuffleSavedList,
+                            autoOffMinutes = preferences.mockAutoOffMinutes,
                             onSaveCoordinates = onSaveMockLocationCoordinates,
                             onSaveFavorites = onSaveMockLocationFavorites,
                             onSelectMode = onSelectMockLocationMode,
                             onSelectIntervalSeconds = onSelectMockJumpInterval,
                             onSelectRadiusMeters = onSelectMockJumpRadius,
-                            onToggleShuffleSaved = onToggleMockShuffleSaved
+                            onToggleShuffleSaved = onToggleMockShuffleSaved,
+                            onSelectAutoOffMinutes = onSelectMockAutoOffMinutes
                         )
-                    }
-                }
-
-                // 6. Safety Mode (Panic Reset)
-                item {
-                    VeloCollapsibleSectionHeader(
-                        icon = Icons.Filled.RestartAlt,
-                        title = strings.securitySectionPanicResetTitle,
-                        summary = strings.securitySectionPanicResetSummary,
-                        expanded = panicExpanded,
-                        onToggle = { panicExpanded = !panicExpanded },
-                        testTag = "security_section_panic_reset_header"
-                    )
-                }
-                item {
-                    AnimatedVisibility(
-                        visible = panicExpanded,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut()
-                    ) {
-                        PanicResetCard(onConfirmPanicReset = onPanicReset)
                     }
                 }
             }

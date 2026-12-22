@@ -1,7 +1,5 @@
 package com.example.vpn
 
-import java.nio.ByteBuffer
-
 data class ParsedDnsUdpPacket(
     val sourceIp: ByteArray,
     val destIp: ByteArray,
@@ -134,6 +132,114 @@ object DnsPacketProcessor {
         applyNxDomainHeaderFlags(outBuffer, truncatedSize)
         return truncatedSize
     }
+
+    /**
+     * Returns a blocked DNS response: `0.0.0.0` for A (IPv4), `::` for AAAA (IPv6),
+     * or `NXDOMAIN` for other record types so apps fail fast without IPv6 leak or timeout.
+     */
+    fun buildBlockedDnsPayload(queryPayload: ByteArray): ByteArray {
+        val qtype = extractQueryType(queryPayload)
+        val qEnd = findQuestionEndOffset(queryPayload)
+        val extraBytes = when (qtype) {
+            DNS_TYPE_A -> 16     // pointer(2) + type(2) + class(2) + ttl(4) + rdlen(2) + rdata(4)
+            DNS_TYPE_AAAA -> 28  // pointer(2) + type(2) + class(2) + ttl(4) + rdlen(2) + rdata(16)
+            else -> return buildNxDomainDnsPayload(queryPayload)
+        }
+        val out = ByteArray(qEnd + extraBytes)
+        val len = buildBlockedDnsPayloadInto(queryPayload, out)
+        return if (len > 0) out.copyOf(len) else buildNxDomainDnsPayload(queryPayload)
+    }
+
+    /**
+     * Writes a blocked DNS response directly into [outBuffer] without extra heap allocation.
+     * `A` (type 1) -> `0.0.0.0`, `AAAA` (type 28) -> `::`, other QTYPEs -> `NXDOMAIN`.
+     */
+    fun buildBlockedDnsPayloadInto(queryPayload: ByteArray, outBuffer: ByteArray): Int {
+        val qdCount = if (queryPayload.size >= 12) {
+            ((queryPayload[4].toInt() and 0xFF) shl 8) or (queryPayload[5].toInt() and 0xFF)
+        } else {
+            0
+        }
+        if (qdCount != 1) return buildNxDomainDnsPayloadInto(queryPayload, outBuffer)
+
+        val qtype = extractQueryType(queryPayload)
+        val rdataLen = when (qtype) {
+            DNS_TYPE_A -> 4
+            DNS_TYPE_AAAA -> 16
+            else -> return buildNxDomainDnsPayloadInto(queryPayload, outBuffer)
+        }
+        val qEnd = findQuestionEndOffset(queryPayload)
+        val totalLen = qEnd + 12 + rdataLen
+        if (qEnd < 17 || totalLen > outBuffer.size) {
+            return buildNxDomainDnsPayloadInto(queryPayload, outBuffer)
+        }
+
+        System.arraycopy(queryPayload, 0, outBuffer, 0, qEnd)
+        // QR = 1 (Response), preserve Opcode & RD
+        outBuffer[2] = ((outBuffer[2].toInt() and 0x79) or 0x80).toByte()
+        // RA = 1, RCODE = 0 (NOERROR)
+        outBuffer[3] = 0x80.toByte()
+        // ANCOUNT = 1, NSCOUNT = 0, ARCOUNT = 0
+        outBuffer[6] = 0
+        outBuffer[7] = 1
+        outBuffer[8] = 0
+        outBuffer[9] = 0
+        outBuffer[10] = 0
+        outBuffer[11] = 0
+
+        // Answer RR: compression pointer to QNAME at offset 12 (0xC00C)
+        var pos = qEnd
+        outBuffer[pos++] = 0xC0.toByte()
+        outBuffer[pos++] = 0x0C.toByte()
+        // TYPE (A = 1, AAAA = 28)
+        outBuffer[pos++] = ((qtype ushr 8) and 0xFF).toByte()
+        outBuffer[pos++] = (qtype and 0xFF).toByte()
+        // CLASS = IN (1)
+        outBuffer[pos++] = 0
+        outBuffer[pos++] = 1
+        // TTL = 60 seconds
+        outBuffer[pos++] = 0
+        outBuffer[pos++] = 0
+        outBuffer[pos++] = 0
+        outBuffer[pos++] = 60
+        // RDLENGTH (4 for IPv4, 16 for IPv6)
+        outBuffer[pos++] = 0
+        outBuffer[pos++] = rdataLen.toByte()
+        // RDATA: 0.0.0.0 or ::
+        for (i in 0 until rdataLen) {
+            outBuffer[pos++] = 0
+        }
+        return totalLen
+    }
+
+    fun extractQueryType(dns: ByteArray, length: Int = dns.size): Int {
+        val safeLen = minOf(length, dns.size)
+        if (safeLen < 17) return DNS_TYPE_A
+        var offset = 12
+        var safety = 0
+        while (offset < safeLen && safety < 128) {
+            safety++
+            val labelLen = dns[offset].toInt() and 0xFF
+            if (labelLen == 0) {
+                offset += 1
+                break
+            }
+            if ((labelLen and 0xC0) == 0xC0) {
+                offset += 2
+                break
+            }
+            offset += 1 + labelLen
+            if (offset > safeLen) return DNS_TYPE_A
+        }
+        return if (offset + 2 <= safeLen) {
+            ((dns[offset].toInt() and 0xFF) shl 8) or (dns[offset + 1].toInt() and 0xFF)
+        } else {
+            DNS_TYPE_A
+        }
+    }
+
+    private const val DNS_TYPE_A = 1
+    private const val DNS_TYPE_AAAA = 28
 
     private fun applyNxDomainHeaderFlags(response: ByteArray, size: Int) {
         if (size >= 12) {

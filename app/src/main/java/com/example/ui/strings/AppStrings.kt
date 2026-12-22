@@ -728,6 +728,68 @@ interface AppStrings {
     val serversProxyTypeLabel: String
     val serversProxySavedMessage: String
     val serversProxyInvalidMessage: String
+    // DNS system upgrade strings
+    val clearDnsCacheButton: String
+    val dnsCacheClearedFormat: String
+    val dnsCustomLabel: String
+    val dnsCustomDesc: String
+    val dnsCustomInputLabel: String
+    val dnsCustomInputHint: String
+    val dnsCustomSaveButton: String
+    val dnsCustomInvalidError: String
+    val dnsCustomSavedFormat: String
+    val customDnsBatchAddedFormat: String
+    val customDnsBatchPartialFormat: String
+    val customDnsMultiLineHint: String
+    val domainCheckTitle: String
+    val domainCheckHint: String
+    val domainCheckButton: String
+    val domainCheckAllowed: String
+    val domainCheckBlocked: String
+    val domainCheckSourceCustomAllowFormat: String
+    val domainCheckSourceCustomBlockFormat: String
+    val domainCheckSourceAdsFormat: String
+    val domainCheckSourceGambling: String
+    val domainCheckSourceNone: String
+    // Common
+    val saveAction: String
+    // Splash
+    val splashTagline: String
+    // App Lock & Backup PIN
+    val appLockPinInputLabel: String
+    val appLockPinConfirmLabel: String
+    val appLockPinUnlockButton: String
+    val appLockPinWrongError: String
+    val appLockForgotPinButton: String
+    val appLockForgotPinDialogTitle: String
+    val appLockForgotPinBodyBiometric: String
+    val appLockForgotPinBodyNoBiometric: String
+    val appLockResetConfirmButton: String
+    val appLockSetPinButton: String
+    val appLockChangePinButton: String
+    val appLockClearPinButton: String
+    val appLockPinConfiguredNote: String
+    val appLockPinUnconfiguredNote: String
+    val appLockPinInvalidLengthError: String
+    val appLockPinMismatchError: String
+    // Auto-Off Timer
+    val autoOffTimerLabel: String
+    val autoOffUnlimited: String
+    val autoOffRemainingFormat: String
+    // Game Weak-Signal & Per-Game Profile Modes
+    val gameWeakSignalTitle: String
+    val gameWeakSignalDesc: String
+    val gameThermalPreLaunchWarningFormat: String
+    val gameModeLowPingShort: String
+    val gameModeBalancedShort: String
+    val gameModeBatteryShort: String
+    // Hotspot Proxy UX
+    val hotspotProxyCopyButton: String
+    val hotspotProxyCopiedMessage: String
+    val hotspotProxyOsNote: String
+    // Auto-Restore on Boot
+    val autoRestoreBootTitle: String
+    val autoRestoreBootDesc: String
 }
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {
