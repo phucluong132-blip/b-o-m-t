@@ -1,0 +1,868 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.NetworkCheck
+import androidx.compose.material.icons.outlined.PowerSettingsNew
+import androidx.compose.material.icons.outlined.SportsEsports
+import androidx.compose.material.icons.outlined.VpnKey
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.preferences.DnsProvider
+import com.example.data.preferences.VpnMode
+import com.example.data.preferences.WgMtuMode
+import com.example.ui.theme.AlertCrimson
+import com.example.ui.theme.CyberAmber
+import com.example.ui.theme.CyberEmerald
+import com.example.ui.theme.CyberEmeraldDim
+import com.example.ui.theme.DeepSlateSurface
+import com.example.ui.theme.ElevatedNavySurface
+import com.example.ui.theme.SubtleBorderNavy
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.viewmodel.MainUiState
+import com.example.vpn.DnsTransport
+import com.example.vpn.VpnStatus
+import java.util.Locale
+
+@Composable
+fun VpnHomeTab(
+    state: MainUiState,
+    onTogglePower: () -> Unit,
+    onSelectMode: (VpnMode) -> Unit,
+    onSelectDnsProvider: (DnsProvider) -> Unit,
+    onToggleDnsRace: (Boolean) -> Unit,
+    onTogglePreferDoh: (Boolean) -> Unit,
+    onMeasureNetwork: () -> Unit,
+    onImportWgFile: () -> Unit,
+    onSaveWgPaste: (String, String) -> Boolean,
+    onClearWgConfig: () -> Unit,
+    onToggleWgFilterDns: (Boolean) -> Unit,
+    onSelectWgFilterDns: (DnsProvider) -> Unit,
+    onSelectWgMtu: (WgMtuMode) -> Unit
+) {
+    var showPasteWgDialog by remember { mutableStateOf(false) }
+
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 640.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "LDP VPN",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                        val netLabel = state.runtime.networkTransportLabel.ifBlank { "Đang sẵn sàng" }
+                        Text(
+                            text = "Siêu nhẹ • $netLabel",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                    StatusPill(status = state.runtime.status)
+                }
+            }
+
+            item {
+                PowerHeroSection(
+                    status = state.runtime.status,
+                    selectedMode = state.prefs.vpnMode,
+                    onClick = onTogglePower
+                )
+            }
+
+            item {
+                ModeSelectorRow(
+                    selectedMode = state.prefs.vpnMode,
+                    onSelectMode = onSelectMode
+                )
+            }
+
+            if (!state.runtime.errorMessage.isNullOrBlank()) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF2A1414)),
+                        border = BorderStroke(1.dp, AlertCrimson.copy(alpha = 0.5f)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = state.runtime.errorMessage,
+                            color = Color(0xFFFCA5A5),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                }
+            }
+
+            item {
+                LiveStatusCard(
+                    state = state,
+                    onMeasureNetwork = onMeasureNetwork
+                )
+            }
+
+            item {
+                when (state.prefs.vpnMode) {
+                    VpnMode.DNS_FILTER -> DnsQuickControlsCard(
+                        selectedProvider = state.prefs.dnsProvider,
+                        dnsRaceEnabled = state.prefs.dnsRaceEnabled,
+                        preferDoh = state.prefs.preferDoh,
+                        onSelectDns = onSelectDnsProvider,
+                        onToggleRace = onToggleDnsRace,
+                        onToggleDoh = onTogglePreferDoh
+                    )
+                    VpnMode.GAME_FOCUS -> GameFocusSummaryCard(
+                        selectedBlockedCount = state.prefs.gameFocusBlockedApps.size
+                    )
+                    VpnMode.WIREGUARD -> WireGuardControlsCard(
+                        profileName = state.prefs.wireGuardProfileName,
+                        hasConfig = state.prefs.wireGuardConfigText.isNotBlank(),
+                        forceFilterDns = state.prefs.wgForceFilterDns,
+                        filterDnsProvider = state.prefs.wgFilterDnsProvider,
+                        mtuMode = state.prefs.wgMtuMode,
+                        onImportFile = onImportWgFile,
+                        onOpenPaste = { showPasteWgDialog = true },
+                        onClear = onClearWgConfig,
+                        onToggleFilterDns = onToggleWgFilterDns,
+                        onSelectFilterDns = onSelectWgFilterDns,
+                        onSelectMtu = onSelectWgMtu
+                    )
+                }
+            }
+
+            item { Spacer(modifier = Modifier.height(8.dp)) }
+        }
+    }
+
+    if (showPasteWgDialog) {
+        PasteWireGuardDialog(
+            initialName = state.prefs.wireGuardProfileName,
+            initialText = state.prefs.wireGuardConfigText,
+            onDismiss = { showPasteWgDialog = false },
+            onSave = { name, text ->
+                if (onSaveWgPaste(name, text)) {
+                    showPasteWgDialog = false
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun StatusPill(status: VpnStatus) {
+    val (bg, fg, label) = when (status) {
+        VpnStatus.CONNECTED -> Triple(CyberEmeraldDim, CyberEmerald, "Đang bật")
+        VpnStatus.CONNECTING -> Triple(Color(0xFF261E0D), CyberAmber, "Đang kết nối")
+        VpnStatus.ERROR -> Triple(Color(0xFF2A1414), AlertCrimson, "Lỗi")
+        VpnStatus.DISCONNECTED -> Triple(ElevatedNavySurface, TextSecondary, "Đã tắt")
+    }
+    Surface(
+        color = bg,
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(1.dp, fg.copy(alpha = 0.35f))
+    ) {
+        Text(
+            text = label,
+            color = fg,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+        )
+    }
+}
+
+@Composable
+private fun PowerHeroSection(
+    status: VpnStatus,
+    selectedMode: VpnMode,
+    onClick: () -> Unit
+) {
+    val isConnected = status == VpnStatus.CONNECTED
+    val isConnecting = status == VpnStatus.CONNECTING
+    val accent = when {
+        isConnected -> CyberEmerald
+        isConnecting -> CyberAmber
+        else -> TextSecondary
+    }
+    val fill = when {
+        isConnected -> CyberEmeraldDim
+        isConnecting -> Color(0xFF261E0D)
+        else -> DeepSlateSurface
+    }
+    val actionDesc = if (isConnected || isConnecting) "Tắt VPN" else "Bật ${selectedMode.labelVi}"
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Surface(
+            modifier = Modifier
+                .size(136.dp)
+                .testTag("vpn_power_button")
+                .semantics { contentDescription = actionDesc }
+                .clickable(onClick = onClick),
+            shape = CircleShape,
+            color = fill,
+            border = BorderStroke(2.5.dp, accent.copy(alpha = if (isConnected) 0.9f else 0.45f))
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                if (isConnecting) {
+                    CircularProgressIndicator(
+                        color = CyberAmber,
+                        strokeWidth = 3.dp,
+                        modifier = Modifier.size(48.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.PowerSettingsNew,
+                        contentDescription = actionDesc,
+                        tint = accent,
+                        modifier = Modifier.size(56.dp)
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = when {
+                isConnected -> "Chạm để tắt"
+                isConnecting -> "Đang thiết lập..."
+                else -> "Chạm để bật ${selectedMode.labelVi}"
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (isConnected) CyberEmerald else TextSecondary,
+            fontWeight = FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+private fun ModeSelectorRow(
+    selectedMode: VpnMode,
+    onSelectMode: (VpnMode) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        VpnMode.entries.forEach { mode ->
+            val selected = mode == selectedMode
+            val icon = when (mode) {
+                VpnMode.DNS_FILTER -> Icons.Outlined.Dns
+                VpnMode.GAME_FOCUS -> Icons.Outlined.SportsEsports
+                VpnMode.WIREGUARD -> Icons.Outlined.VpnKey
+            }
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(56.dp)
+                    .testTag("mode_chip_${mode.name.lowercase()}")
+                    .clickable { onSelectMode(mode) },
+                shape = RoundedCornerShape(14.dp),
+                color = if (selected) CyberEmeraldDim else DeepSlateSurface,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (selected) CyberEmerald else SubtleBorderNavy
+                )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 4.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = mode.labelVi,
+                        tint = if (selected) CyberEmerald else TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = mode.labelVi,
+                        color = if (selected) CyberEmerald else TextPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveStatusCard(
+    state: MainUiState,
+    onMeasureNetwork: () -> Unit
+) {
+    val runtime = state.runtime
+    val quality = runtime.networkQuality
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = DeepSlateSurface),
+        border = BorderStroke(1.dp, SubtleBorderNavy),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "Trạng thái thực tế",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = TextPrimary
+            )
+
+            when (runtime.activeMode ?: state.prefs.vpnMode) {
+                VpnMode.DNS_FILTER -> {
+                    val transportText = when (runtime.activeTransport) {
+                        DnsTransport.DOH -> "DoH (Mã hóa)"
+                        DnsTransport.UDP_53 -> "UDP/53 (Dự phòng)"
+                        DnsTransport.NONE -> "Chưa chạy"
+                    }
+                    InfoRow("DNS đang dùng", runtime.activeDnsIp.ifBlank { state.prefs.dnsProvider.primaryIp })
+                    InfoRow("Giao thức", transportText)
+                    InfoRow("Đã chặn phiên này", "${runtime.totalBlocked} (QC ${runtime.blockedAds} • Cờ bạc ${runtime.blockedGambling} • Lừa đảo ${runtime.blockedPhishing})")
+                    InfoRow("Cache RAM hit", "${runtime.cacheHits} / ${runtime.totalQueries}")
+                }
+                VpnMode.GAME_FOCUS -> {
+                    val blocked = if (runtime.status == VpnStatus.CONNECTED) {
+                        runtime.gameFocusBlockedCount
+                    } else {
+                        state.prefs.gameFocusBlockedApps.size
+                    }
+                    InfoRow("Ứng dụng bị chặn nền", "$blocked app")
+                    InfoRow("Đường truyền game", "Trực tiếp 100%")
+                    Text(
+                        text = "Lưu ý: Chế độ Tập trung Game chỉ chặn mạng nền các app bạn chọn, không lọc quảng cáo song song.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                }
+                VpnMode.WIREGUARD -> {
+                    InfoRow("Endpoint", runtime.wgEndpoint.ifBlank { "Chưa kết nối" })
+                    InfoRow("Bắt tay gần nhất", formatHandshake(runtime.wgLatestHandshakeMs))
+                    InfoRow("Lưu lượng (Rx / Tx)", "${formatBytes(runtime.wgRxBytes)} / ${formatBytes(runtime.wgTxBytes)}")
+                    if (runtime.activeDnsIp.isNotBlank()) {
+                        InfoRow("DNS hầm WG", runtime.activeDnsIp)
+                    }
+                }
+            }
+
+            HorizontalDivider(color = SubtleBorderNavy)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Chất lượng DNS (${quality?.targetDns ?: state.prefs.dnsProvider.primaryIp})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextSecondary
+                    )
+                    val summary = when {
+                        runtime.isMeasuringNetwork -> "Đang đo thực tế..."
+                        quality == null -> "Chưa đo"
+                        !quality.responded -> "Không phản hồi (mất gói 100%)"
+                        else -> "${quality.avgLatencyMs} ms • Jitter ${quality.jitterMs} ms • Mất ${quality.packetLossPercent}%"
+                    }
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = when {
+                            quality == null -> TextMuted
+                            !quality.responded -> AlertCrimson
+                            quality.packetLossPercent >= 25 -> CyberAmber
+                            else -> CyberEmerald
+                        }
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = onMeasureNetwork,
+                    enabled = !runtime.isMeasuringNetwork,
+                    border = BorderStroke(1.dp, CyberEmerald.copy(alpha = 0.6f)),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("measure_network_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.NetworkCheck,
+                        contentDescription = "Kiểm tra mạng",
+                        tint = CyberEmerald,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Kiểm tra", color = CyberEmerald, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DnsQuickControlsCard(
+    selectedProvider: DnsProvider,
+    dnsRaceEnabled: Boolean,
+    preferDoh: Boolean,
+    onSelectDns: (DnsProvider) -> Unit,
+    onToggleRace: (Boolean) -> Unit,
+    onToggleDoh: (Boolean) -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = DeepSlateSurface),
+        border = BorderStroke(1.dp, SubtleBorderNavy),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "Máy chủ DNS nhanh",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = TextPrimary
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                DnsProvider.entries.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        pair.forEach { provider ->
+                            val selected = provider == selectedProvider
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(54.dp)
+                                    .testTag("dns_provider_${provider.name.lowercase()}")
+                                    .clickable { onSelectDns(provider) },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) CyberEmeraldDim else ElevatedNavySurface,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) CyberEmerald else SubtleBorderNavy
+                                )
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = provider.label,
+                                        color = if (selected) CyberEmerald else TextPrimary,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = provider.primaryIp,
+                                        color = TextSecondary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = SubtleBorderNavy)
+            ToggleSettingRow(
+                title = "Ưu tiên DNS mã hóa (DoH)",
+                subtitle = "Tự chuyển UDP/53 nếu TLS/mạng yếu",
+                checked = preferDoh,
+                testTag = "toggle_prefer_doh",
+                onCheckedChange = onToggleDoh
+            )
+            ToggleSettingRow(
+                title = "Tự chọn DNS nhanh nhất (DNS Race)",
+                subtitle = "Ghi nhớ máy chủ nhanh riêng cho Wi-Fi và 4G/5G",
+                checked = dnsRaceEnabled,
+                testTag = "toggle_dns_race",
+                onCheckedChange = onToggleRace
+            )
+        }
+    }
+}
+
+@Composable
+private fun GameFocusSummaryCard(selectedBlockedCount: Int) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = DeepSlateSurface),
+        border = BorderStroke(1.dp, SubtleBorderNavy),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Outlined.Bolt,
+                    contentDescription = "Tập trung Game",
+                    tint = CyberEmerald,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Đang chọn chặn nền: $selectedBlockedCount ứng dụng",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary
+                )
+            }
+            Text(
+                text = "Vào tab Game & Lọc để chọn các app hay chạy ngầm (mạng xã hội, tải video...). Game và ứng dụng còn lại đi thẳng qua Wi-Fi/4G/5G.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+        }
+    }
+}
+
+@Composable
+private fun WireGuardControlsCard(
+    profileName: String,
+    hasConfig: Boolean,
+    forceFilterDns: Boolean,
+    filterDnsProvider: DnsProvider,
+    mtuMode: WgMtuMode,
+    onImportFile: () -> Unit,
+    onOpenPaste: () -> Unit,
+    onClear: () -> Unit,
+    onToggleFilterDns: (Boolean) -> Unit,
+    onSelectFilterDns: (DnsProvider) -> Unit,
+    onSelectMtu: (WgMtuMode) -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = DeepSlateSurface),
+        border = BorderStroke(1.dp, SubtleBorderNavy),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "Hồ sơ WireGuard (.conf)",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = TextPrimary
+            )
+            Text(
+                text = if (hasConfig) "Đã nạp: ${profileName.ifBlank { "WireGuard.conf" }}" else "Chưa có tệp cấu hình WireGuard.",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (hasConfig) CyberEmerald else TextSecondary
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onImportFile,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CyberEmeraldDim,
+                        contentColor = CyberEmerald
+                    ),
+                    border = BorderStroke(1.dp, CyberEmerald.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("wg_import_file_button")
+                ) {
+                    Icon(Icons.Outlined.FolderOpen, contentDescription = "Nhập tệp .conf", modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Chọn .conf", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onOpenPaste,
+                    border = BorderStroke(1.dp, SubtleBorderNavy),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("wg_paste_button")
+                ) {
+                    Icon(Icons.Outlined.ContentPaste, contentDescription = "Dán cấu hình", tint = TextPrimary, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Dán chữ", color = TextPrimary, maxLines = 1)
+                }
+            }
+            if (hasConfig) {
+                TextButton(
+                    onClick = onClear,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("wg_clear_button")
+                ) {
+                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Xóa cấu hình", tint = AlertCrimson, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Xóa cấu hình đã lưu", color = AlertCrimson)
+                }
+            }
+
+            HorizontalDivider(color = SubtleBorderNavy)
+            ToggleSettingRow(
+                title = "Ép DNS lọc trong WireGuard",
+                subtitle = "Chặn quảng cáo/cá cược/mã độc qua AdGuard hoặc Quad9",
+                checked = forceFilterDns,
+                testTag = "toggle_wg_filter_dns",
+                onCheckedChange = onToggleFilterDns
+            )
+            if (forceFilterDns) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(DnsProvider.ADGUARD, DnsProvider.QUAD9).forEach { p ->
+                        val selected = p == filterDnsProvider
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clickable { onSelectFilterDns(p) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) CyberEmeraldDim else ElevatedNavySurface,
+                            border = BorderStroke(1.dp, if (selected) CyberEmerald else SubtleBorderNavy)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = p.label,
+                                    color = if (selected) CyberEmerald else TextPrimary,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = "MTU WireGuard",
+                style = MaterialTheme.typography.labelMedium,
+                color = TextSecondary
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                WgMtuMode.entries.forEach { m ->
+                    val selected = m == mtuMode
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clickable { onSelectMtu(m) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selected) CyberEmeraldDim else ElevatedNavySurface,
+                        border = BorderStroke(1.dp, if (selected) CyberEmerald else SubtleBorderNavy)
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                            Text(
+                                text = m.labelVi,
+                                color = if (selected) CyberEmerald else TextPrimary,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PasteWireGuardDialog(
+    initialName: String,
+    initialText: String,
+    onDismiss: () -> Unit,
+    onSave: (String, String) -> Unit
+) {
+    var name by remember { mutableStateOf(initialName.ifBlank { "WireGuard.conf" }) }
+    var text by remember { mutableStateOf(initialText) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = DeepSlateSurface,
+        title = { Text("Dán cấu hình WireGuard", color = TextPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Tên hồ sơ") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("[Interface] ... [Peer] ...") },
+                    minLines = 6,
+                    maxLines = 10,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "PrivateKey chỉ lưu cục bộ trên máy, không bao giờ ghi log.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(name.trim(), text.trim()) }) {
+                Text("Lưu", color = CyberEmerald)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Hủy", color = TextSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+fun ToggleSettingRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    testTag: String,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(text = title, style = MaterialTheme.typography.bodyMedium, color = TextPrimary, fontWeight = FontWeight.Medium)
+            Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(testTag),
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.Black,
+                checkedTrackColor = CyberEmerald,
+                uncheckedThumbColor = TextSecondary,
+                uncheckedTrackColor = ElevatedNavySurface
+            )
+        )
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(text = label, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            color = TextPrimary,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+private fun formatHandshake(epochMs: Long): String {
+    if (epochMs <= 0L) return "Chưa bắt tay"
+    val agoSec = ((System.currentTimeMillis() - epochMs) / 1000L).coerceAtLeast(0L)
+    return when {
+        agoSec < 60 -> "$agoSec giây trước"
+        agoSec < 3600 -> "${agoSec / 60} phút trước"
+        else -> "${agoSec / 3600} giờ trước"
+    }
+}
+
+private fun formatBytes(bytes: Long): String {
+    if (bytes <= 0L) return "0 B"
+    val kb = bytes / 1024.0
+    if (kb < 1024) return String.format(Locale.US, "%.1f KB", kb)
+    val mb = kb / 1024.0
+    if (mb < 1024) return String.format(Locale.US, "%.2f MB", mb)
+    return String.format(Locale.US, "%.2f GB", mb / 1024.0)
+}

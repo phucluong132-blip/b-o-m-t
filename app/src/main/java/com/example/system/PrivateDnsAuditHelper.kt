@@ -5,49 +5,31 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.os.Build
 import android.provider.Settings
-import com.example.data.preferences.DnsProvider
 
 data class PrivateDnsStatusSnapshot(
+    val isSupported: Boolean = false,
     val systemPrivateDnsActive: Boolean = false,
-    val systemPrivateDnsHost: String = "",
-    val appDohActive: Boolean = false,
-    val appDohProviderLabel: String = ""
-) {
-    val isEncrypted: Boolean
-        get() = systemPrivateDnsActive || appDohActive
-}
+    val systemPrivateDnsHost: String = ""
+)
 
 /**
- * Checks whether system Private DNS (DoT) or LDP VPN encrypted DoH is currently protecting DNS queries.
+ * Safely checks Android 9+ (API 28+) Private DNS status so we can warn the user
+ * when system Private DNS may bypass or conflict with local DNS filtering.
  */
 object PrivateDnsAuditHelper {
-    fun evaluateStatus(
-        context: Context,
-        activeProvider: DnsProvider,
-        isVpnConnected: Boolean
-    ): PrivateDnsStatusSnapshot {
+    fun evaluateStatus(context: Context): PrivateDnsStatusSnapshot {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return PrivateDnsStatusSnapshot(isSupported = false)
+        }
         val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         val linkProps = runCatching {
             cm?.activeNetwork?.let { cm.getLinkProperties(it) }
         }.getOrNull()
 
-        val sysActive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            linkProps?.isPrivateDnsActive == true
-        } else {
-            false
-        }
-        val sysHost = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            linkProps?.privateDnsServerName.orEmpty().trim()
-        } else {
-            ""
-        }
-
-        val appDohOn = isVpnConnected && activeProvider != DnsProvider.DEFAULT
         return PrivateDnsStatusSnapshot(
-            systemPrivateDnsActive = sysActive,
-            systemPrivateDnsHost = sysHost,
-            appDohActive = appDohOn,
-            appDohProviderLabel = activeProvider.label
+            isSupported = true,
+            systemPrivateDnsActive = linkProps?.isPrivateDnsActive == true,
+            systemPrivateDnsHost = linkProps?.privateDnsServerName.orEmpty().trim()
         )
     }
 

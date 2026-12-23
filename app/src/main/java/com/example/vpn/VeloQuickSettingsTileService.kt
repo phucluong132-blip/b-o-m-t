@@ -1,133 +1,93 @@
 package com.example.vpn
 
-import android.annotation.SuppressLint
-import android.app.PendingIntent
 import android.content.Intent
-import android.graphics.drawable.Icon
 import android.net.VpnService
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import androidx.annotation.RequiresApi
 import com.example.AegisApplication
 import com.example.MainActivity
-import com.example.R
-import com.example.data.local.VpnProtocol
-import com.example.data.preferences.AppLanguage
-import com.wireguard.android.backend.GoBackend
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
+@RequiresApi(Build.VERSION_CODES.N)
 class VeloQuickSettingsTileService : TileService() {
 
-    private val scope = CoroutineScope(
-        SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, _ -> }
-    )
-    private var stateObserverJob: Job? = null
+    private var scope: CoroutineScope? = null
+    private var observeJob: Job? = null
 
     override fun onStartListening() {
         super.onStartListening()
-        val app = applicationContext as? AegisApplication ?: return
-        updateTileFromState(app)
-        stateObserverJob?.cancel()
-        stateObserverJob = scope.launch {
-            app.vpnStateHolder.state.collect {
-                updateTileFromState(app)
+        val app = application as? AegisApplication ?: return
+        val s = scope ?: CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { scope = it }
+        observeJob?.cancel()
+        observeJob = s.launch {
+            app.vpnStateHolder.state.collectLatest { runtime ->
+                val tile = qsTile ?: return@collectLatest
+                tile.state = when (runtime.status) {
+                    VpnStatus.CONNECTED, VpnStatus.CONNECTING -> Tile.STATE_ACTIVE
+                    VpnStatus.DISCONNECTED, VpnStatus.ERROR -> Tile.STATE_INACTIVE
+                }
+                tile.label = "LDP VPN"
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    tile.subtitle = when (runtime.status) {
+                        VpnStatus.CONNECTED -> runtime.activeMode?.labelVi ?: "Đang bật"
+                        VpnStatus.CONNECTING -> "Đang kết nối"
+                        VpnStatus.ERROR -> "Lỗi"
+                        VpnStatus.DISCONNECTED -> "Đã tắt"
+                    }
+                }
+                tile.updateTile()
             }
         }
     }
 
     override fun onStopListening() {
-        stateObserverJob?.cancel()
-        stateObserverJob = null
+        observeJob?.cancel()
+        observeJob = null
         super.onStopListening()
     }
 
     override fun onDestroy() {
-        scope.cancel()
+        scope?.cancel()
+        scope = null
         super.onDestroy()
     }
 
     override fun onClick() {
         super.onClick()
-        val app = applicationContext as? AegisApplication ?: return
-        val isActive = app.isAnyTunnelCurrentlyRunning() ||
-            app.vpnStateHolder.state.value.connectionState == VpnConnectionState.CONNECTED ||
-            app.vpnStateHolder.state.value.connectionState == VpnConnectionState.CONNECTING
-
-        if (isActive) {
-            app.disconnectAllByUserAsync {
-                scope.launch { updateTileFromState(app) }
-            }
-            return
-        }
-
-        scope.launch {
-            val selected = runCatching { app.repository.getSelectedServer() }.getOrNull()
-            val needsVpnConsent = selected?.protocol != VpnProtocol.IKEV2.name &&
-                ((runCatching { GoBackend.VpnService.prepare(this@VeloQuickSettingsTileService) }.getOrNull()
-                    ?: runCatching { VpnService.prepare(this@VeloQuickSettingsTileService) }.getOrNull()) != null)
-
-            if (needsVpnConsent || selected?.protocol == VpnProtocol.IKEV2.name) {
-                openAppActivity()
-                return@launch
-            }
-
-            runCatching { app.repository.setVpnDesiredActive(true) }
-            app.restoreDesiredVpnAsync {
-                scope.launch { updateTileFromState(app) }
-            }
-        }
-    }
-
-    @SuppressLint("StartActivityAndCollapseDeprecated")
-    private fun openAppActivity() {
-        val intent = Intent(this, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val pending = PendingIntent.getActivity(
-                this,
-                401,
-                intent,
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
-            runCatching { startActivityAndCollapse(pending) }
+        val app = application as? AegisApplication ?: return
+        val runtime = app.vpnStateHolder.state.value
+        val s = scope ?: CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scope = it }
+        if (runtime.isActive) {
+            s.launch { app.stopAllVpn() }
         } else {
-            @Suppress("DEPRECATION")
-            runCatching { startActivityAndCollapse(intent) }
-        }
-    }
-
-    private fun updateTileFromState(app: AegisApplication) {
-        val tile = qsTile ?: return
-        val state = app.vpnStateHolder.state.value
-        val isVi = app.currentLanguageSnapshot() == AppLanguage.VI
-
-        tile.icon = Icon.createWithResource(this, R.drawable.ic_shield_notification)
-        tile.label = "LDP VPN"
-
-        val newTileState = when {
-            state.connectionState == VpnConnectionState.CONNECTED ||
-                state.connectionState == VpnConnectionState.CONNECTING -> Tile.STATE_ACTIVE
-            else -> Tile.STATE_INACTIVE
-        }
-        tile.state = newTileState
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            tile.subtitle = when {
-                state.isQuickPaused -> if (isVi) "Đang tạm dừng" else "Paused"
-                state.connectionState == VpnConnectionState.CONNECTED ->
-                    if (state.isLocalDnsOnly) (if (isVi) "Lá chắn DNS" else "DNS Shield") else state.activeProfileName
-                state.connectionState == VpnConnectionState.CONNECTING ->
-                    if (isVi) "Đang kết nối..." else "Connecting..."
-                else -> if (isVi) "Chạm để bật" else "Tap to protect"
+            val prepareIntent = runCatching { VpnService.prepare(this) }.getOrNull()
+            if (prepareIntent != null) {
+                val openApp = Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    val pi = android.app.PendingIntent.getActivity(
+                        this,
+                        0,
+                        openApp,
+                        android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+                    )
+                    startActivityAndCollapse(pi)
+                } else {
+                    @Suppress("DEPRECATION")
+                    startActivityAndCollapse(openApp)
+                }
+            } else {
+                s.launch { app.startPreferredVpnMode() }
             }
         }
-        runCatching { tile.updateTile() }
     }
 }

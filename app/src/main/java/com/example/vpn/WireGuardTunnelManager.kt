@@ -3,15 +3,14 @@ package com.example.vpn
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import android.util.Log
-import com.example.data.local.VpnServerProfile
-import com.example.data.preferences.SplitTunnelMode
+import com.example.data.preferences.DnsProvider
+import com.example.data.preferences.VpnMode
+import com.example.data.preferences.WgMtuMode
 import com.wireguard.android.backend.BackendException
 import com.wireguard.android.backend.GoBackend
 import com.wireguard.android.backend.Tunnel
 import com.wireguard.config.Config
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -25,124 +24,116 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
 
+/**
+ * Official WireGuard GoBackend manager.
+ * Exposes real GoBackend.getStatistics(tunnel) (handshake timestamp, Rx/Tx bytes).
+ * Never logs PrivateKey or raw .conf contents.
+ */
 class WireGuardTunnelManager(
     private val context: Context,
-    private val stateHolder: VpnStateHolder
+    private val stateHolder: VpnStateHolder,
+    private val onUnexpectedDrop: () -> Unit
 ) {
-    private val scopeExceptionHandler = CoroutineExceptionHandler { _, throwable ->
-        Log.w("WireGuardTunnelManager", "Recovered tunnel scope error", throwable)
-    }
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + scopeExceptionHandler)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val backend: GoBackend by lazy { GoBackend(context.applicationContext) }
-    private val tunnelMutex = Mutex()
+    private val mutex = Mutex()
 
     private var statsJob: Job? = null
-    @Volatile
-    private var activeTunnel: AegisWgTunnel? = null
-    @Volatile
-    private var suppressDownCallback: Boolean = false
+    @Volatile private var activeTunnel: LdpWgTunnel? = null
+    @Volatile private var suppressDownCallback = false
 
     val isTunnelRunning: Boolean
         get() {
             val current = activeTunnel ?: return false
-            return runCatching {
-                backend.getState(current) == Tunnel.State.UP
-            }.getOrDefault(false)
+            return runCatching { backend.getState(current) == Tunnel.State.UP }.getOrDefault(false)
         }
 
     suspend fun connect(
-        profile: VpnServerProfile,
-        splitMode: SplitTunnelMode,
-        splitPackages: List<String>,
-        adBlockDnsServers: String? = null,
-        isRotation: Boolean = false,
-        onConnected: () -> Unit
-    ) = withContext(Dispatchers.IO) {
-        tunnelMutex.withLock {
+        rawConfig: String,
+        profileName: String,
+        excludedPackages: Set<String>,
+        forceFilterDns: Boolean,
+        filterDnsProvider: DnsProvider,
+        mtuMode: WgMtuMode
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        mutex.withLock {
             try {
-                val prepareIntent = runCatching {
-                    GoBackend.VpnService.prepare(context)
-                }.getOrElse { throwable ->
-                    stateHolder.setError(throwable.message ?: "WireGuard backend unavailable.")
-                    return@withContext
-                }
+                val parsed = WireGuardConfigParser.parse(rawConfig, profileName.ifBlank { "WireGuard.conf" })
+                    .getOrElse { err ->
+                        val msg = err.message ?: "Cấu hình WireGuard không hợp lệ"
+                        stateHolder.setError(msg)
+                        return@withContext Result.failure(err)
+                    }
+
+                val prepareIntent = runCatching { GoBackend.VpnService.prepare(context) }.getOrNull()
                 if (prepareIntent != null) {
-                    stateHolder.setError("VPN permission is required before starting WireGuard.")
-                    return@withContext
+                    val msg = "Chưa cấp quyền VPN hệ thống."
+                    stateHolder.setError(msg)
+                    return@withContext Result.failure(IllegalStateException(msg))
                 }
 
-                stateHolder.setConnecting(
-                    profileName = profile.name,
-                    regionLabel = profile.regionLabel,
-                    protocol = "WireGuard GoBackend",
-                    virtualIp = profile.virtualIp,
-                    profileId = profile.id,
-                    isLocalDnsOnly = false,
-                    isRotatingIp = isRotation
-                )
+                stateHolder.setConnecting(VpnMode.WIREGUARD, parsed.endpoint)
 
-                // Completely tear down any previous WireGuard tunnel before establishing the next one
-                val hadPreviousTunnel = disconnectInternal()
-                if (hadPreviousTunnel) {
-                    // Allow GoBackend$VpnService.stopSelf() / onDestroy() to finish cleaning up
-                    delay(450L)
+                val hadPrev = disconnectInternal()
+                if (hadPrev) delay(350L)
+
+                val overrideDns = if (forceFilterDns) {
+                    "${filterDnsProvider.primaryIp}, ${filterDnsProvider.secondaryIp}"
+                } else {
+                    null
                 }
-
-                val installedSplitPackages = filterInstalledPackages(splitPackages)
-                val preparedRaw = buildRoutedConfigText(
-                    rawConfig = profile.rawConfig,
-                    splitMode = splitMode,
-                    splitPackages = installedSplitPackages,
+                val installedExcluded = filterInstalledPackages(excludedPackages)
+                val routedText = WireGuardConfigParser.buildRoutedConfig(
+                    rawConfig = parsed.rawConfig,
+                    excludedPackages = installedExcluded,
                     appPackageName = context.packageName,
-                    adBlockDnsServers = adBlockDnsServers
-                )
-                val wgConfig = Config.parse(
-                    ByteArrayInputStream(preparedRaw.toByteArray(StandardCharsets.UTF_8))
+                    overrideDns = overrideDns,
+                    overrideMtu = mtuMode.mtuValue
                 )
 
-                val tunnelName = sanitizeTunnelName(profile.name)
-                lateinit var tunnel: AegisWgTunnel
-                tunnel = AegisWgTunnel(tunnelName) { newState ->
+                val wgConfig = Config.parse(
+                    ByteArrayInputStream(routedText.toByteArray(StandardCharsets.UTF_8))
+                )
+
+                val tunnelName = sanitizeTunnelName(profileName)
+                lateinit var tunnel: LdpWgTunnel
+                tunnel = LdpWgTunnel(tunnelName) { newState ->
                     if (!suppressDownCallback && newState == Tunnel.State.DOWN && activeTunnel === tunnel) {
                         statsJob?.cancel()
                         activeTunnel = null
                         stateHolder.setDisconnected()
-                        (context.applicationContext as? com.example.AegisApplication)
-                            ?.onUnexpectedTunnelDrop("WireGuard")
+                        onUnexpectedDrop()
                     }
                 }
 
-                // Note: com.wireguard.android:tunnel prebuilt libwg-go.so attempts an optional UAPI
-                // socket mkdir under /data/data/com.wireguard.android which logs permission denied
-                // on non-official package IDs, then continues establishing the TUN tunnel normally.
                 backend.setState(tunnel, Tunnel.State.UP, wgConfig)
                 activeTunnel = tunnel
-                val activeDnsDisplay = adBlockDnsServers?.takeIf { it.isNotBlank() }
-                    ?: profile.dnsServer.ifBlank { "1.1.1.1" }
-                stateHolder.setConnected(activeDnsDisplay)
+                val dnsShown = overrideDns ?: parsed.dnsServer
+                stateHolder.setWireGuardConnected(endpoint = parsed.endpoint, dnsDisplay = dnsShown)
                 startStatsPolling(tunnel)
-                onConnected()
+                Result.success(Unit)
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (e: BackendException) {
+            } catch (be: BackendException) {
                 statsJob?.cancel()
                 activeTunnel = null
-                stateHolder.setError("WireGuard ${e.reason}: ${e.localizedMessage ?: e.message.orEmpty()}")
+                val msg = "Lỗi WireGuard (${be.reason}): ${be.localizedMessage ?: "Không thể tạo hầm VPN"}"
+                stateHolder.setError(msg)
+                Result.failure(be)
             } catch (t: Throwable) {
                 statsJob?.cancel()
                 activeTunnel = null
-                stateHolder.setError(t.message ?: "WireGuard tunnel error")
+                val msg = t.message ?: "Không thể khởi động WireGuard"
+                stateHolder.setError(msg)
+                Result.failure(t)
             }
         }
     }
 
     suspend fun disconnect() = withContext(Dispatchers.IO) {
-        tunnelMutex.withLock {
-            val hadPrevious = disconnectInternal()
-            if (hadPrevious) {
-                delay(200L)
-            }
-            stateHolder.setDisconnected()
+        mutex.withLock {
+            val hadPrev = disconnectInternal()
+            if (hadPrev) delay(250L)
         }
     }
 
@@ -174,13 +165,21 @@ class WireGuardTunnelManager(
         return false
     }
 
-    private fun startStatsPolling(tunnel: AegisWgTunnel) {
+    private fun startStatsPolling(tunnel: LdpWgTunnel) {
         statsJob?.cancel()
         statsJob = scope.launch {
             while (isActive && activeTunnel === tunnel) {
                 runCatching {
                     val stats = backend.getStatistics(tunnel)
-                    stateHolder.updateTrafficStats(
+                    var latestHandshake = 0L
+                    for (peerKey in stats.peers()) {
+                        val peerStats = stats.peer(peerKey) ?: continue
+                        if (peerStats.latestHandshakeEpochMillis > latestHandshake) {
+                            latestHandshake = peerStats.latestHandshakeEpochMillis
+                        }
+                    }
+                    stateHolder.updateWireGuardStats(
+                        latestHandshakeMs = latestHandshake,
                         rxBytes = stats.totalRx(),
                         txBytes = stats.totalTx()
                     )
@@ -190,7 +189,7 @@ class WireGuardTunnelManager(
         }
     }
 
-    private fun filterInstalledPackages(packages: List<String>): List<String> {
+    private fun filterInstalledPackages(packages: Set<String>): List<String> {
         if (packages.isEmpty()) return emptyList()
         val pm = context.packageManager
         return packages.asSequence()
@@ -198,7 +197,7 @@ class WireGuardTunnelManager(
             .filter { it.isNotBlank() && it != context.packageName }
             .distinct()
             .filter { pkg ->
-                try {
+                runCatching {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0L))
                     } else {
@@ -206,166 +205,24 @@ class WireGuardTunnelManager(
                         pm.getPackageInfo(pkg, 0)
                     }
                     true
-                } catch (_: PackageManager.NameNotFoundException) {
-                    false
-                } catch (_: Throwable) {
-                    false
-                }
+                }.getOrDefault(false)
             }
             .toList()
     }
 
     private fun sanitizeTunnelName(name: String): String {
-        val cleaned = name.replace(Regex("[^a-zA-Z0-9_=+.-]"), "_")
+        val cleaned = name.removeSuffix(".conf")
+            .replace(Regex("[^a-zA-Z0-9_=+.-]"), "_")
             .trim('_')
             .take(15)
-        return cleaned.ifBlank { "aegis_wg0" }
+        return cleaned.ifBlank { "ldp_wg0" }
     }
 
-    private class AegisWgTunnel(
+    private class LdpWgTunnel(
         private val tunnelName: String,
-        private val stateCallback: (Tunnel.State) -> Unit
+        private val callback: (Tunnel.State) -> Unit
     ) : Tunnel {
         override fun getName(): String = tunnelName
-        override fun onStateChange(newState: Tunnel.State) {
-            stateCallback(newState)
-        }
-    }
-
-    companion object {
-        const val ADGUARD_FILTER_DNS = "94.140.14.14, 94.140.15.15"
-        const val MULLVAD_ADBLOCK_DNS = "194.242.2.4, 94.140.14.14"
-
-        fun resolveAdBlockDns(
-            adBlockEnabled: Boolean,
-            trackerBlockEnabled: Boolean,
-            malwareBlockEnabled: Boolean,
-            preferredDnsProvider: com.example.data.preferences.DnsProvider,
-            gameBoosterEnabled: Boolean = false,
-            socialBlockEnabled: Boolean = false,
-            gamblingBlockEnabled: Boolean = false,
-            customDnsIpv4: String = ""
-        ): String? {
-            if (preferredDnsProvider == com.example.data.preferences.DnsProvider.CUSTOM &&
-                CustomDnsRulesHelper.isValidIpv4(customDnsIpv4)
-            ) {
-                val customIp = customDnsIpv4.trim()
-                return if (gameBoosterEnabled || (!adBlockEnabled && !trackerBlockEnabled &&
-                    !malwareBlockEnabled && !socialBlockEnabled && !gamblingBlockEnabled)
-                ) {
-                    customIp
-                } else {
-                    "$customIp, 94.140.14.14"
-                }
-            }
-            if (gameBoosterEnabled) {
-                return "${preferredDnsProvider.ipAddress}, ${preferredDnsProvider.secondaryIp}"
-            }
-            if (!adBlockEnabled && !trackerBlockEnabled && !malwareBlockEnabled &&
-                !socialBlockEnabled && !gamblingBlockEnabled
-            ) {
-                return "${com.example.data.preferences.DnsProvider.CLOUDFLARE.ipAddress}, ${com.example.data.preferences.DnsProvider.CLOUDFLARE.secondaryIp}"
-            }
-            return if (preferredDnsProvider == com.example.data.preferences.DnsProvider.MULLVAD) {
-                MULLVAD_ADBLOCK_DNS
-            } else {
-                ADGUARD_FILTER_DNS
-            }
-        }
-
-        /**
-         * Ensures full traffic routing (0.0.0.0/0) through the WireGuard peer, injects
-         * ad/malware-filtering DNS when protection shields are enabled, and applies
-         * Split Tunneling application filters configured in the Apps tab.
-         */
-        internal fun buildRoutedConfigText(
-            rawConfig: String,
-            splitMode: SplitTunnelMode,
-            splitPackages: List<String>,
-            appPackageName: String,
-            adBlockDnsServers: String? = null
-        ): String {
-            val outputLines = mutableListOf<String>()
-            var currentSection = ""
-            var hasAllowedIpsInPeer = false
-            var injectedInterfaceDns = false
-            val overrideDns = adBlockDnsServers?.trim()?.takeIf { it.isNotBlank() }
-
-            val splitFiltered = splitPackages.filter { it != appPackageName }.distinct()
-
-            for (rawLine in rawConfig.lines()) {
-                val trimmed = rawLine.trim()
-                if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-                    if (currentSection == "interface") {
-                        if (overrideDns != null && !injectedInterfaceDns) {
-                            outputLines.add("DNS = $overrideDns")
-                            injectedInterfaceDns = true
-                        }
-                        if (splitFiltered.isNotEmpty()) {
-                            val key = if (splitMode == SplitTunnelMode.EXCLUDE_SELECTED) {
-                                "ExcludedApplications"
-                            } else {
-                                "IncludedApplications"
-                            }
-                            outputLines.add("$key = ${splitFiltered.joinToString(", ")}")
-                        }
-                    }
-                    if (currentSection == "peer" && !hasAllowedIpsInPeer) {
-                        outputLines.add("AllowedIPs = 0.0.0.0/0, ::/0")
-                    }
-                    currentSection = trimmed.substring(1, trimmed.length - 1).trim().lowercase()
-                    if (currentSection == "peer") {
-                        hasAllowedIpsInPeer = false
-                    }
-                    outputLines.add(rawLine)
-                    continue
-                }
-
-                val lowerKey = trimmed.substringBefore('=').trim().lowercase()
-                if (currentSection == "interface" &&
-                    (lowerKey == "excludedapplications" || lowerKey == "includedapplications")
-                ) {
-                    continue
-                }
-                if (currentSection == "interface" && lowerKey == "dns" && overrideDns != null) {
-                    if (!injectedInterfaceDns) {
-                        outputLines.add("DNS = $overrideDns")
-                        injectedInterfaceDns = true
-                    }
-                    continue
-                }
-                if (currentSection == "peer" && lowerKey == "allowedips") {
-                    hasAllowedIpsInPeer = true
-                    val existingVal = trimmed.substringAfter('=', "").trim()
-                    val updatedVal = if (existingVal.contains("0.0.0.0/0")) {
-                        existingVal
-                    } else {
-                        "0.0.0.0/0"
-                    }
-                    outputLines.add("AllowedIPs = $updatedVal")
-                    continue
-                }
-                outputLines.add(rawLine)
-            }
-
-            if (currentSection == "interface") {
-                if (overrideDns != null && !injectedInterfaceDns) {
-                    outputLines.add("DNS = $overrideDns")
-                }
-                if (splitFiltered.isNotEmpty()) {
-                    val key = if (splitMode == SplitTunnelMode.EXCLUDE_SELECTED) {
-                        "ExcludedApplications"
-                    } else {
-                        "IncludedApplications"
-                    }
-                    outputLines.add("$key = ${splitFiltered.joinToString(", ")}")
-                }
-            }
-            if (currentSection == "peer" && !hasAllowedIpsInPeer) {
-                outputLines.add("AllowedIPs = 0.0.0.0/0, ::/0")
-            }
-
-            return outputLines.joinToString("\n")
-        }
+        override fun onStateChange(newState: Tunnel.State) = callback(newState)
     }
 }

@@ -203,12 +203,19 @@ object OemBatteryHelper {
     }
 
     fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
         return runCatching { pm.isIgnoringBatteryOptimizations(context.packageName) }.getOrDefault(false)
     }
 
     @SuppressLint("BatteryLife")
     fun buildBatteryOptimizationIntent(context: Context, isIgnoring: Boolean): Intent {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                "package:${context.packageName}".toUri()
+            )
+        }
         val packageUri = "package:${context.packageName}".toUri()
         return if (!isIgnoring) {
             Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri)
@@ -219,6 +226,10 @@ object OemBatteryHelper {
 
     @SuppressLint("BatteryLife")
     fun openBatteryOptimizationSettings(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            openAppDetailsSettings(context)
+            return
+        }
         val isIgnoring = isIgnoringBatteryOptimizations(context)
         val direct = buildBatteryOptimizationIntent(context, isIgnoring).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

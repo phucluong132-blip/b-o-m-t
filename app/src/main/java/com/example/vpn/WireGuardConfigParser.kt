@@ -1,43 +1,33 @@
 package com.example.vpn
 
-import com.example.data.local.VpnProtocol
-import com.example.data.local.VpnServerProfile
-
 data class ParsedWireGuardConfig(
-    val privateKey: String,
     val addressCidr: String,
     val virtualIpv4: String,
     val dnsServer: String,
-    val mtu: Int,
-    val peerPublicKey: String,
+    val mtu: Int?,
     val host: String,
     val port: Int,
     val allowedIps: String,
-    val rawConfig: String,
-    val peerComment: String? = null
-)
+    val endpoint: String,
+    val rawConfig: String
+) {
+    // Redact raw config (contains PrivateKey) in toString()
+    override fun toString(): String {
+        return "ParsedWireGuardConfig(endpoint=$endpoint, dns=$dnsServer, mtu=$mtu, allowedIps=$allowedIps)"
+    }
+}
 
+/**
+ * Parses and transforms WireGuard .conf files safely without ever logging PrivateKey.
+ */
 object WireGuardConfigParser {
 
-    fun parse(rawText: String, fileName: String = "WireGuard"): Result<ParsedWireGuardConfig> {
-        val lines = rawText.lines()
+    fun parse(rawText: String, fileName: String = "WireGuard.conf"): Result<ParsedWireGuardConfig> {
         var section = ""
         val iface = mutableMapOf<String, String>()
         val peer = mutableMapOf<String, String>()
-        var peerComment: String? = null
 
-        for (rawLine in lines) {
-            val trimmedRaw = rawLine.trim()
-            if (section == "peer" && trimmedRaw.startsWith("#") && peerComment == null) {
-                val commentText = trimmedRaw.removePrefix("#").trim()
-                if (commentText.isNotEmpty() &&
-                    commentText.length <= 36 &&
-                    !commentText.contains('=') &&
-                    !commentText.startsWith("Uncomment", ignoreCase = true)
-                ) {
-                    peerComment = commentText
-                }
-            }
+        for (rawLine in rawText.lines()) {
             val cleanLine = rawLine.substringBefore('#').substringBefore(';').trim()
             if (cleanLine.isEmpty()) continue
             if (cleanLine.startsWith("[") && cleanLine.endsWith("]")) {
@@ -57,26 +47,31 @@ object WireGuardConfigParser {
         val privateKey = iface["privatekey"].orEmpty()
         val rawAddress = iface["address"].orEmpty()
         val rawDns = iface["dns"].orEmpty()
-        val mtu = iface["mtu"]?.toIntOrNull()?.coerceIn(1280, 1500) ?: 1420
+        val mtu = iface["mtu"]?.toIntOrNull()?.coerceIn(1280, 1500)
 
         val publicKey = peer["publickey"].orEmpty()
         val endpoint = peer["endpoint"].orEmpty()
-        val allowedIps = peer["allowedips"].orEmpty().ifBlank { "0.0.0.0/0" }
+        val allowedIps = peer["allowedips"].orEmpty().ifBlank { "0.0.0.0/0, ::/0" }
 
         if (privateKey.isBlank() || publicKey.isBlank() || endpoint.isBlank()) {
             return Result.failure(
-                IllegalArgumentException("Missing [Interface] PrivateKey or [Peer] PublicKey/Endpoint in $fileName")
+                IllegalArgumentException("Thiếu PrivateKey, PublicKey hoặc Endpoint trong $fileName")
+            )
+        }
+        if (rawAddress.isBlank()) {
+            return Result.failure(
+                IllegalArgumentException("Thiếu [Interface] Address trong $fileName")
             )
         }
 
         val (host, port) = parseEndpoint(endpoint)
-            ?: return Result.failure(IllegalArgumentException("Invalid WireGuard Endpoint: $endpoint"))
+            ?: return Result.failure(IllegalArgumentException("Endpoint WireGuard không hợp lệ: $endpoint"))
 
         val firstAddressCidr = rawAddress
             .split(',')
             .map { it.trim() }
             .firstOrNull { it.contains('.') }
-            ?: "10.66.66.2/24"
+            ?: rawAddress.split(',').first().trim()
         val virtualIpv4 = firstAddressCidr.substringBefore('/').ifBlank { "10.66.66.2" }
 
         val firstDns = rawDns
@@ -87,60 +82,97 @@ object WireGuardConfigParser {
 
         return Result.success(
             ParsedWireGuardConfig(
-                privateKey = privateKey,
                 addressCidr = firstAddressCidr,
                 virtualIpv4 = virtualIpv4,
                 dnsServer = firstDns,
                 mtu = mtu,
-                peerPublicKey = publicKey,
                 host = host,
                 port = port,
                 allowedIps = allowedIps,
-                rawConfig = rawText.trim(),
-                peerComment = peerComment
+                endpoint = "$host:$port",
+                rawConfig = rawText.trim()
             )
         )
     }
 
-    fun toServerProfile(
-        parsed: ParsedWireGuardConfig,
-        displayName: String
-    ): VpnServerProfile {
-        val stripped = displayName
-            .removeSuffix(".conf")
-            .removeSuffix(".CONF")
-            .trim()
-        val cleanName = when {
-            stripped.isBlank() || stripped.equals("WireGuard", ignoreCase = true) ->
-                parsed.peerComment ?: "WireGuard ${parsed.host}"
-            else -> stripped
+    /**
+     * Builds the runtime WireGuard config applying excluded apps, optional filter DNS override,
+     * and optional safe MTU override.
+     */
+    fun buildRoutedConfig(
+        rawConfig: String,
+        excludedPackages: List<String>,
+        appPackageName: String,
+        overrideDns: String? = null,
+        overrideMtu: Int? = null
+    ): String {
+        val out = mutableListOf<String>()
+        var currentSection = ""
+        var wroteDns = false
+        var wroteMtu = false
+        var hasAllowedIps = false
+        val cleanOverrideDns = overrideDns?.trim()?.takeIf { it.isNotBlank() }
+        val cleanMtu = overrideMtu?.coerceIn(1280, 1500)
+        val filteredExcluded = excludedPackages
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it != appPackageName }
+            .distinct()
+
+        fun flushInterfaceAdditions() {
+            if (cleanOverrideDns != null && !wroteDns) {
+                out.add("DNS = $cleanOverrideDns")
+                wroteDns = true
+            }
+            if (cleanMtu != null && !wroteMtu) {
+                out.add("MTU = $cleanMtu")
+                wroteMtu = true
+            }
+            if (filteredExcluded.isNotEmpty()) {
+                out.add("ExcludedApplications = ${filteredExcluded.joinToString(", ")}")
+            }
         }
 
-        val badgeCode = Regex("^(?:wg[-_])?([A-Za-z]{2})(?:[-_#]|$)")
-            .find(parsed.peerComment ?: cleanName)
-            ?.groupValues?.getOrNull(1)
-            ?.uppercase()
-            ?: "WG"
+        for (rawLine in rawConfig.lines()) {
+            val trimmed = rawLine.trim()
+            if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+                if (currentSection == "interface") flushInterfaceAdditions()
+                if (currentSection == "peer" && !hasAllowedIps) {
+                    out.add("AllowedIPs = 0.0.0.0/0, ::/0")
+                }
+                currentSection = trimmed.substring(1, trimmed.length - 1).trim().lowercase()
+                if (currentSection == "peer") hasAllowedIps = false
+                out.add(rawLine)
+                continue
+            }
 
-        return VpnServerProfile(
-            name = cleanName,
-            regionLabel = "WireGuard .conf • ${parsed.host}:${parsed.port}",
-            countryCode = badgeCode,
-            host = parsed.host,
-            port = parsed.port,
-            protocol = VpnProtocol.WIREGUARD.name,
-            publicKey = parsed.peerPublicKey,
-            dnsServer = parsed.dnsServer,
-            virtualIp = parsed.virtualIpv4,
-            latencyMs = 0,
-            isCustom = true,
-            isSelected = true,
-            isLocalDnsOnly = false,
-            addressCidr = parsed.addressCidr,
-            mtu = parsed.mtu,
-            allowedIps = parsed.allowedIps,
-            rawConfig = parsed.rawConfig
-        )
+            val key = trimmed.substringBefore('=').trim().lowercase()
+            if (currentSection == "interface") {
+                if (key == "excludedapplications" || key == "includedapplications") continue
+                if (key == "dns" && cleanOverrideDns != null) {
+                    if (!wroteDns) {
+                        out.add("DNS = $cleanOverrideDns")
+                        wroteDns = true
+                    }
+                    continue
+                }
+                if (key == "mtu" && cleanMtu != null) {
+                    if (!wroteMtu) {
+                        out.add("MTU = $cleanMtu")
+                        wroteMtu = true
+                    }
+                    continue
+                }
+            } else if (currentSection == "peer" && key == "allowedips") {
+                hasAllowedIps = true
+            }
+            out.add(rawLine)
+        }
+
+        if (currentSection == "interface") flushInterfaceAdditions()
+        if (currentSection == "peer" && !hasAllowedIps) {
+            out.add("AllowedIPs = 0.0.0.0/0, ::/0")
+        }
+        return out.joinToString("\n")
     }
 
     private fun parseEndpoint(endpoint: String): Pair<String, Int>? {
@@ -149,14 +181,15 @@ object WireGuardConfigParser {
             val closeIdx = trimmed.indexOf(']')
             if (closeIdx <= 1) return null
             val host = trimmed.substring(1, closeIdx)
-            val portStr = trimmed.substring(closeIdx + 1).removePrefix(":")
-            val port = portStr.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+            val port = trimmed.substring(closeIdx + 1).removePrefix(":").toIntOrNull()
+                ?.takeIf { it in 1..65535 } ?: return null
             return host to port
         }
         val lastColon = trimmed.lastIndexOf(':')
         if (lastColon <= 0) return null
         val host = trimmed.substring(0, lastColon).trim()
-        val port = trimmed.substring(lastColon + 1).trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+        val port = trimmed.substring(lastColon + 1).trim().toIntOrNull()
+            ?.takeIf { it in 1..65535 } ?: return null
         if (host.isBlank()) return null
         return host to port
     }

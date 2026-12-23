@@ -1,139 +1,158 @@
 package com.example.vpn
 
 /**
- * Ultra-lightweight in-RAM LRU DNS response cache capped at [MAX_ENTRIES] entries with
- * stale-while-revalidate (SWR) so repeated and near-expiry lookups return instantly
- * without stalling web pages or bloating RAM on 2-4GB devices.
- *
- * Rewrites the 2-byte DNS transaction ID on cache hit so callers always receive a
- * protocol-valid reply matching their incoming query.
+ * Lightweight in-RAM LRU DNS cache with stale-while-revalidate (SWR) prefetch signaling.
+ * Capped at [MAX_ENTRIES] entries (~80-120 KB max) for 2-4 GB RAM devices.
+ * Never persists any queried domains to disk.
  */
-object DnsRamCache {
-    const val MAX_ENTRIES = 180
-    const val DEFAULT_TTL_MS = 120_000L
-    const val REFRESH_BEFORE_EXPIRY_MS = 25_000L
-    const val STALE_GRACE_MS = 60_000L
-
+class DnsRamCache(
+    private val maxEntries: Int = MAX_ENTRIES,
+    private val nowMsProvider: () -> Long = { System.currentTimeMillis() }
+) {
     data class LookupResult(
-        val length: Int,
-        val needsRevalidate: Boolean = false,
-        val isStale: Boolean = false
-    ) {
-        val isHit: Boolean get() = length > 0
-    }
-
-    private class CacheEntry(
-        val responseBytes: ByteArray,
-        val expiresAtMillis: Long,
-        val staleUntilMillis: Long
+        val response: ByteArray,
+        val isStale: Boolean,
+        val needsPrefetch: Boolean
     )
 
-    private val lock = Any()
-    private val map = object : LinkedHashMap<String, CacheEntry>(MAX_ENTRIES + 1, 0.75f, true) {
+    private class CacheEntry(
+        val response: ByteArray,
+        val storedAtMs: Long,
+        val ttlMs: Long,
+        val expiresAtMs: Long,
+        val staleUntilMs: Long
+    )
+
+    private val map = object : LinkedHashMap<String, CacheEntry>(maxEntries + 1, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CacheEntry>?): Boolean {
-            return size > MAX_ENTRIES
+            return size > maxEntries
         }
     }
 
-    fun buildKey(domain: String, queryPayload: ByteArray): String? {
-        val cleanDomain = domain.trim().lowercase().trimEnd('.')
-        if (cleanDomain.isEmpty()) return null
-        val qtype = extractQueryType(queryPayload)
-        return "$cleanDomain:$qtype"
-    }
-
-    fun getInto(
-        key: String,
-        queryPayload: ByteArray,
-        outBuffer: ByteArray,
-        nowMillis: Long = System.currentTimeMillis()
-    ): Int = getWithStatusInto(key, queryPayload, outBuffer, nowMillis).length
-
-    fun getWithStatusInto(
-        key: String,
-        queryPayload: ByteArray,
-        outBuffer: ByteArray,
-        nowMillis: Long = System.currentTimeMillis()
-    ): LookupResult {
-        if (queryPayload.size < 2) return LookupResult(-1)
-        val cachedBytes: ByteArray
-        val isStale: Boolean
-        val needsRevalidate: Boolean
-        synchronized(lock) {
-            val entry = map[key] ?: return LookupResult(-1)
-            if (nowMillis > entry.staleUntilMillis) {
-                map.remove(key)
-                return LookupResult(-1)
-            }
-            if (entry.responseBytes.size > outBuffer.size || entry.responseBytes.size < 12) {
-                return LookupResult(-1)
-            }
-            cachedBytes = entry.responseBytes
-            isStale = nowMillis > entry.expiresAtMillis
-            needsRevalidate = isStale || nowMillis >= (entry.expiresAtMillis - REFRESH_BEFORE_EXPIRY_MS)
+    @Synchronized
+    fun get(domain: String, qType: Int, txId: Int): LookupResult? {
+        if (domain.isBlank() || qType <= 0) return null
+        val key = buildKey(domain, qType)
+        val entry = map[key] ?: return null
+        val now = nowMsProvider()
+        if (now > entry.staleUntilMs) {
+            map.remove(key)
+            return null
         }
-        System.arraycopy(cachedBytes, 0, outBuffer, 0, cachedBytes.size)
-        // Patch the 2-byte DNS transaction ID to match the current query
-        outBuffer[0] = queryPayload[0]
-        outBuffer[1] = queryPayload[1]
+        val copy = entry.response.copyOf()
+        if (copy.size >= 2) {
+            copy[0] = ((txId ushr 8) and 0xFF).toByte()
+            copy[1] = (txId and 0xFF).toByte()
+        }
+        val isStale = now > entry.expiresAtMs
+        val elapsedMs = (now - entry.storedAtMs).coerceAtLeast(0L)
+        val needsPrefetch = isStale || (entry.ttlMs > 0L && elapsedMs >= (entry.ttlMs * PREFETCH_RATIO))
         return LookupResult(
-            length = cachedBytes.size,
-            needsRevalidate = needsRevalidate,
-            isStale = isStale
+            response = copy,
+            isStale = isStale,
+            needsPrefetch = needsPrefetch
         )
     }
 
-    fun put(
-        key: String,
-        responseBuffer: ByteArray,
-        responseLength: Int,
-        ttlMillis: Long = DEFAULT_TTL_MS,
-        nowMillis: Long = System.currentTimeMillis()
-    ) {
-        if (key.isBlank() || responseLength < 12 || responseLength > responseBuffer.size) return
-        // Do not cache SERVFAIL / truncated replies (TC bit set in byte 2 or rcode == 2)
-        val rcode = responseBuffer[3].toInt() and 0x0F
-        val truncated = (responseBuffer[2].toInt() and 0x02) != 0
-        if (truncated || rcode == 2) return
+    @Synchronized
+    fun put(domain: String, qType: Int, response: ByteArray) {
+        if (domain.isBlank() || qType <= 0 || response.size < 12) return
+        // Do not cache truncated (TC), SERVFAIL, or error responses other than NOERROR/NXDOMAIN
+        val flags = ((response[2].toInt() and 0xFF) shl 8) or (response[3].toInt() and 0xFF)
+        val isResponse = (flags and 0x8000) != 0
+        val isTruncated = (flags and 0x0200) != 0
+        val rcode = flags and 0x000F
+        if (!isResponse || isTruncated || (rcode != 0 && rcode != 3)) return
 
-        val effectiveTtl = ttlMillis.coerceIn(5_000L, 600_000L)
-        val copy = responseBuffer.copyOf(responseLength)
-        synchronized(lock) {
-            map[key] = CacheEntry(
-                responseBytes = copy,
-                expiresAtMillis = nowMillis + effectiveTtl,
-                staleUntilMillis = nowMillis + effectiveTtl + STALE_GRACE_MS
-            )
-        }
-    }
-
-    fun size(): Int = synchronized(lock) { map.size }
-
-    fun clear() {
-        synchronized(lock) {
-            map.clear()
-        }
-    }
-
-    internal fun extractQueryType(queryPayload: ByteArray): Int {
-        if (queryPayload.size < 17) return 1
-        var idx = 12
-        while (idx < queryPayload.size) {
-            val len = queryPayload[idx].toInt() and 0xFF
-            if (len == 0) {
-                idx++
-                break
-            }
-            if ((len and 0xC0) == 0xC0) {
-                idx += 2
-                break
-            }
-            idx += 1 + len
-        }
-        return if (idx + 2 <= queryPayload.size) {
-            ((queryPayload[idx].toInt() and 0xFF) shl 8) or (queryPayload[idx + 1].toInt() and 0xFF)
+        val ttlSeconds = if (rcode == 3) {
+            NEGATIVE_CACHE_TTL_SEC
         } else {
-            1
+            extractMinTtlSeconds(response)
         }
+        val ttlMs = ttlSeconds.coerceIn(MIN_TTL_SEC, MAX_TTL_SEC) * 1000L
+        val now = nowMsProvider()
+        val staleWindowMs = if (rcode == 3) 0L else STALE_WINDOW_MS
+        map[buildKey(domain, qType)] = CacheEntry(
+            response = response.copyOf(),
+            storedAtMs = now,
+            ttlMs = ttlMs,
+            expiresAtMs = now + ttlMs,
+            staleUntilMs = now + ttlMs + staleWindowMs
+        )
+    }
+
+    @Synchronized
+    fun clear() {
+        map.clear()
+    }
+
+    @Synchronized
+    fun size(): Int = map.size
+
+    private fun buildKey(domain: String, qType: Int): String = "${domain.lowercase()}|$qType"
+
+    companion object {
+        const val MAX_ENTRIES = 200
+        private const val MIN_TTL_SEC = 15L
+        private const val MAX_TTL_SEC = 600L
+        private const val NEGATIVE_CACHE_TTL_SEC = 30L
+        private const val STALE_WINDOW_MS = 45_000L
+        private const val PREFETCH_RATIO = 0.78
+
+        internal fun extractMinTtlSeconds(dnsPacket: ByteArray): Long {
+            if (dnsPacket.size < 12) return 60L
+            val qdCount = readU16(dnsPacket, 4)
+            val anCount = readU16(dnsPacket, 6)
+            if (anCount == 0) return 60L
+
+            var offset = 12
+            repeat(qdCount) {
+                offset = skipDnsName(dnsPacket, offset)
+                if (offset < 0 || offset + 4 > dnsPacket.size) return 60L
+                offset += 4
+            }
+
+            var minTtl = Long.MAX_VALUE
+            repeat(anCount) {
+                offset = skipDnsName(dnsPacket, offset)
+                if (offset < 0 || offset + 10 > dnsPacket.size) {
+                    return if (minTtl == Long.MAX_VALUE) 60L else minTtl
+                }
+                val ttl = readU32(dnsPacket, offset + 4)
+                val rdLen = readU16(dnsPacket, offset + 8)
+                if (ttl in 1 until minTtl) {
+                    minTtl = ttl
+                }
+                offset += 10 + rdLen
+                if (offset > dnsPacket.size) {
+                    return if (minTtl == Long.MAX_VALUE) 60L else minTtl
+                }
+            }
+            return if (minTtl == Long.MAX_VALUE) 60L else minTtl
+        }
+
+        private fun skipDnsName(data: ByteArray, startOffset: Int): Int {
+            var offset = startOffset
+            var jumps = 0
+            while (offset < data.size && jumps < 128) {
+                val len = data[offset].toInt() and 0xFF
+                if (len == 0) return offset + 1
+                if ((len and 0xC0) == 0xC0) {
+                    return if (offset + 2 <= data.size) offset + 2 else -1
+                }
+                offset += len + 1
+                jumps++
+            }
+            return -1
+        }
+
+        private fun readU16(data: ByteArray, offset: Int): Int =
+            ((data[offset].toInt() and 0xFF) shl 8) or (data[offset + 1].toInt() and 0xFF)
+
+        private fun readU32(data: ByteArray, offset: Int): Long =
+            ((data[offset].toLong() and 0xFF) shl 24) or
+                ((data[offset + 1].toLong() and 0xFF) shl 16) or
+                ((data[offset + 2].toLong() and 0xFF) shl 8) or
+                (data[offset + 3].toLong() and 0xFF)
     }
 }

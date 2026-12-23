@@ -17,17 +17,17 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
           cache: gradle
 
       - name: Cache fallback debug keystore
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .keystore-cache/debug.keystore
           key: aegisguard-debug-keystore-v2
@@ -125,20 +125,43 @@ jobs:
           echo "FINAL_APK=$FINAL_APK" >> "$GITHUB_ENV"
 
       - name: Upload signed APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: LDP-VPN-v${{ env.APP_VERSION_NAME }}-b${{ env.APP_VERSION_CODE }}-signed
           path: ${{ env.FINAL_APK }}
           if-no-files-found: error
 
       - name: Create GitHub Release with signed APK
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ env.APP_VERSION_NAME }}-b${{ env.APP_VERSION_CODE }}
-          name: LDP VPN v${{ env.APP_VERSION_NAME }} (Build ${{ env.APP_VERSION_CODE }})
-          draft: false
-          prerelease: false
-          make_latest: true
-          generate_release_notes: true
-          fail_on_unmatched_files: true
-          files: ${{ env.FINAL_APK }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ env.APP_VERSION_NAME }}-b${{ env.APP_VERSION_CODE }}
+          TITLE: LDP VPN v${{ env.APP_VERSION_NAME }} (Build ${{ env.APP_VERSION_CODE }})
+          APK_FILE: ${{ env.FINAL_APK }}
+        run: |
+          set -euo pipefail
+          if [ -z "${APK_FILE}" ]; then
+            echo "::error::FINAL_APK path is empty."
+            exit 1
+          fi
+          if [ -s "$APK_FILE" ]; then
+            TARGET_APK="$APK_FILE"
+          else
+            mapfile -t MATCHED_APKS < <(compgen -G "$APK_FILE" || true)
+            if [ "${#MATCHED_APKS[@]}" -eq 0 ] || [ ! -s "${MATCHED_APKS[0]}" ]; then
+              echo "::error::Signed APK not found or empty: ${APK_FILE}"
+              exit 1
+            fi
+            TARGET_APK="${MATCHED_APKS[0]}"
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; uploading APK and marking latest."
+            gh release upload "$TAG" "$TARGET_APK" --clobber
+            gh release edit "$TAG" --title "$TITLE" --latest
+          else
+            echo "Creating release $TAG with $TARGET_APK."
+            gh release create "$TAG" "$TARGET_APK" \
+              --title "$TITLE" \
+              --generate-notes \
+              --latest
+          fi

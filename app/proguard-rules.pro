@@ -1,4 +1,3 @@
-# Add project specific ProGuard rules here.
 # Preserve line number information for readable crash stack traces
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
@@ -6,14 +5,10 @@
 # Keep BuildConfig fields
 -keep class com.example.BuildConfig { *; }
 
-# Keep Parcelables and Room entities/databases
+# Keep Parcelables
 -keepclassmembers class * implements android.os.Parcelable {
     public static final ** CREATOR;
 }
--keep class * extends androidx.room.RoomDatabase { *; }
--keep class androidx.room.RoomMasterTable { *; }
--keep @androidx.room.Entity class * { *; }
--keep @androidx.room.Dao interface * { *; }
 
 # Kotlin Coroutines
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
@@ -23,10 +18,8 @@
 }
 -dontwarn kotlinx.coroutines.debug.**
 
-# WireGuard & OpenVPN native/JNI bindings
+# WireGuard native/JNI bindings
 -keep class com.wireguard.** { *; }
--keep class com.tim.** { *; }
--keep class de.blinkt.openvpn.** { *; }
 -dontwarn com.wireguard.**
 
 # OkHttp / Okio
@@ -35,8 +28,3 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
-
-# CameraX & ML Kit Barcode Scanning
--keep class com.google.mlkit.** { *; }
--keep class androidx.camera.** { *; }
--dontwarn com.google.mlkit.**

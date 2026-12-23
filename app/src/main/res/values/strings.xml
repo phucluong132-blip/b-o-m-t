@@ -1,5 +1,4 @@
 <resources>
     <string name="app_name">LDP VPN</string>
     <string name="quick_tile_label">LDP VPN</string>
-    <string name="quick_hud_tile_label">Game HUD</string>
 </resources>

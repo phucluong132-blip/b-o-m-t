@@ -2,215 +2,268 @@ package com.example.vpn
 
 import com.example.data.preferences.DnsProvider
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.ExecutorService
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.abs
 
-data class DnsProbeResult(
-    val provider: DnsProvider,
-    val latencyMs: Int
-)
+enum class NetworkKind(val labelVi: String) {
+    WIFI("Wi-Fi"),
+    CELLULAR("4G/5G"),
+    OTHER("Mạng khác")
+}
 
 /**
- * Lightweight concurrent DNS latency probe & live UDP/53 DNS Race engine across
- * Cloudflare (1.1.1.1), Google (8.8.8.8), and AdGuard (94.140.14.14).
+ * Lightweight DNS Race + real network quality prober.
+ * Remembers the fastest DNS server per [NetworkKind] (Wi-Fi vs Cellular) so subsequent
+ * queries route immediately without spamming sockets on weak mobile links.
  */
 object FastDnsProbe {
-    val RACE_PROVIDERS = listOf(
-        DnsProvider.CLOUDFLARE,
-        DnsProvider.GOOGLE,
-        DnsProvider.ADGUARD
-    )
-    private val RACE_IPS = arrayOf("1.1.1.1", "8.8.8.8", "94.140.14.14")
 
-    // Minimal valid DNS A query for "example.com" (used only for active UDP probe benchmarking)
-    private val BENCHMARK_QUERY = byteArrayOf(
-        0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x07, 'e'.code.toByte(), 'x'.code.toByte(), 'a'.code.toByte(), 'm'.code.toByte(),
-        'p'.code.toByte(), 'l'.code.toByte(), 'e'.code.toByte(),
-        0x03, 'c'.code.toByte(), 'o'.code.toByte(), 'm'.code.toByte(),
-        0x00, 0x00, 0x01, 0x00, 0x01
-    )
+    private const val DNS_PORT = 53
+    private const val MAX_RACE_TIMEOUT_MS = 1400
+    private const val MAX_PROBE_TIMEOUT_MS = 1200
 
-    // Bounded daemon pool for DNS race fan-out (tiny footprint for 2-4GB RAM devices)
-    private val raceExecutor: ExecutorService = Executors.newFixedThreadPool(6) { r ->
+    private val preferredIpByNetwork = ConcurrentHashMap<NetworkKind, String>()
+    private val raceExecutor = Executors.newCachedThreadPool { r ->
         Thread(r, "ldp-dns-race").apply { isDaemon = true }
     }
+    private val txSeq = AtomicInteger(1000)
 
-    @Volatile
-    var lastFastestIp: String = "1.1.1.1"
-        private set
-
-    @Volatile
-    var lastFastestLatencyMs: Int = -1
-        private set
-
-    fun recordWinner(ip: String, latencyMs: Int) {
+    fun rememberFastest(networkKind: NetworkKind, ip: String) {
         if (ip.isNotBlank()) {
-            lastFastestIp = ip
-        }
-        if (latencyMs > 0) {
-            lastFastestLatencyMs = latencyMs
+            preferredIpByNetwork[networkKind] = ip
         }
     }
 
-    /**
-     * Benchmarks 1.1.1.1, 8.8.8.8, and 94.140.14.14 concurrently using real UDP/53 probes
-     * (falling back to TCP/443 or TCP/53) and returns the fastest responsive server.
-     */
-    suspend fun probeFastest(timeoutMs: Int = 1000): DnsProbeResult? = withContext(Dispatchers.IO) {
-        val results = coroutineScope {
-            RACE_PROVIDERS.map { provider ->
-                async {
-                    val ms = measureUdpDnsLatencyMs(provider.ipAddress, timeoutMs)
-                        .takeIf { it > 0 }
-                        ?: measureTcpLatencyMs(provider.ipAddress, 443, timeoutMs)
-                        .takeIf { it > 0 }
-                        ?: measureTcpLatencyMs(provider.ipAddress, 53, timeoutMs)
-                    if (ms > 0) DnsProbeResult(provider, ms) else null
-                }
-            }.awaitAll()
+    fun getRememberedFastest(networkKind: NetworkKind): String? = preferredIpByNetwork[networkKind]
+
+    fun clearRememberedFor(networkKind: NetworkKind? = null) {
+        if (networkKind == null) preferredIpByNetwork.clear()
+        else preferredIpByNetwork.remove(networkKind)
+    }
+
+    fun orderedCandidateIps(
+        primaryProvider: DnsProvider,
+        networkKind: NetworkKind,
+        raceEnabled: Boolean
+    ): List<String> {
+        val list = LinkedHashSet<String>()
+        val winner = preferredIpByNetwork[networkKind]
+        if (raceEnabled && !winner.isNullOrBlank()) {
+            list.add(winner)
         }
-        results.filterNotNull().minByOrNull { it.latencyMs }?.also { winner ->
-            recordWinner(winner.provider.ipAddress, winner.latencyMs)
+        list.add(primaryProvider.primaryIp)
+        if (raceEnabled) {
+            for (p in DnsProvider.entries) {
+                list.add(p.primaryIp)
+            }
+        } else {
+            list.add(primaryProvider.secondaryIp)
         }
+        return list.toList()
     }
 
     /**
-     * Fires simultaneous protected UDP/53 queries to [primaryIp] (if distinct) plus
-     * `1.1.1.1`, `8.8.8.8`, and `94.140.14.14`, returning the very first valid DNS reply
-     * directly into [outBuffer]. Losing sockets are closed immediately to save battery & CPU.
+     * Resolves a raw DNS UDP query using the remembered fastest server first, falling back
+     * to a tiny bounded parallel race across remaining candidates if needed.
      */
-    fun raceUdpDnsInto(
-        primaryIp: String?,
-        queryPayload: ByteArray,
-        outBuffer: ByteArray,
-        timeoutMs: Int = 1100,
-        protectSocket: ((DatagramSocket) -> Boolean)? = null
-    ): Int {
-        val targets = LinkedHashSet<String>(4)
-        if (!primaryIp.isNullOrBlank()) targets.add(primaryIp.trim())
-        if (lastFastestIp.isNotBlank()) targets.add(lastFastestIp)
-        for (ip in RACE_IPS) targets.add(ip)
+    fun resolveUdpWithRace(
+        dnsPayload: ByteArray,
+        expectedTxId: Int,
+        candidates: List<String>,
+        networkKind: NetworkKind,
+        protectSocket: (DatagramSocket) -> Boolean,
+        timeoutMs: Int = MAX_RACE_TIMEOUT_MS
+    ): Pair<String, ByteArray>? {
+        if (candidates.isEmpty()) return null
+        val boundedTimeout = timeoutMs.coerceIn(400, MAX_RACE_TIMEOUT_MS)
 
-        val winnerFound = AtomicBoolean(false)
-        val winnerLen = AtomicInteger(-1)
-        val winnerBytes = AtomicReference<ByteArray?>(null)
-        val winnerIpRef = AtomicReference<String?>(null)
-        val winnerMsRef = AtomicInteger(-1)
-        val latch = CountDownLatch(1)
-        val sockets = ArrayList<DatagramSocket>(targets.size)
-        val remaining = AtomicInteger(targets.size)
-        val startNs = System.nanoTime()
+        // Fast path: try remembered winner (or primary) alone with a short hedge timeout
+        val firstIp = candidates.first()
+        val hedgeTimeout = if (candidates.size > 1) 450 else boundedTimeout
+        sendSingleUdp(
+            serverIp = firstIp,
+            dnsPayload = dnsPayload,
+            expectedTxId = expectedTxId,
+            protectSocket = protectSocket,
+            timeoutMs = hedgeTimeout
+        )?.let { reply ->
+            rememberFastest(networkKind, firstIp)
+            return firstIp to reply
+        }
 
-        for (ip in targets) {
-            val socket = runCatching { DatagramSocket() }.getOrNull()
-            if (socket == null) {
-                if (remaining.decrementAndGet() == 0) latch.countDown()
-                continue
-            }
-            if (protectSocket != null) {
-                runCatching { protectSocket(socket) }
-            }
-            runCatching { socket.soTimeout = timeoutMs }
-            synchronized(sockets) { sockets.add(socket) }
+        if (candidates.size == 1) return null
 
-            runCatching {
-                raceExecutor.execute {
-                    val localBuf = ByteArray(minOf(outBuffer.size, 4096))
-                    try {
-                        val addr = InetAddress.getByName(ip)
-                        socket.send(DatagramPacket(queryPayload, queryPayload.size, addr, 53))
-                        val replyPacket = DatagramPacket(localBuf, localBuf.size)
-                        socket.receive(replyPacket)
-                        val len = replyPacket.length
-                        if (isValidDnsReply(localBuf, len) && winnerFound.compareAndSet(false, true)) {
-                            val elapsed = ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
-                            winnerBytes.set(localBuf.copyOf(len))
-                            winnerLen.set(len)
-                            winnerIpRef.set(ip)
-                            winnerMsRef.set(elapsed)
-                            latch.countDown()
-                        }
-                    } catch (_: Exception) {
-                        // Timed out or cancelled by faster server
-                    } finally {
-                        runCatching { socket.close() }
-                        if (remaining.decrementAndGet() == 0) {
-                            latch.countDown()
-                        }
+        // Bounded parallel race across up to 3 remaining servers
+        val remaining = candidates.drop(1).take(3)
+        val winnerRef = AtomicReference<Pair<String, ByteArray>?>(null)
+        val done = AtomicBoolean(false)
+        val latch = java.util.concurrent.CountDownLatch(remaining.size)
+
+        for (ip in remaining) {
+            raceExecutor.execute {
+                try {
+                    if (done.get()) return@execute
+                    val res = sendSingleUdp(
+                        serverIp = ip,
+                        dnsPayload = dnsPayload,
+                        expectedTxId = expectedTxId,
+                        protectSocket = protectSocket,
+                        timeoutMs = boundedTimeout
+                    )
+                    if (res != null && done.compareAndSet(false, true)) {
+                        winnerRef.set(ip to res)
+                        rememberFastest(networkKind, ip)
                     }
-                }
-            }.onFailure {
-                runCatching { socket.close() }
-                if (remaining.decrementAndGet() == 0) latch.countDown()
-            }
-        }
-
-        runCatching { latch.await((timeoutMs + 150).toLong(), TimeUnit.MILLISECONDS) }
-        synchronized(sockets) {
-            for (s in sockets) {
-                runCatching { s.close() }
-            }
-        }
-
-        val len = winnerLen.get()
-        val data = winnerBytes.get()
-        if (len > 0 && data != null && len <= outBuffer.size) {
-            System.arraycopy(data, 0, outBuffer, 0, len)
-            winnerIpRef.get()?.let { ip -> recordWinner(ip, winnerMsRef.get()) }
-            return len
-        }
-        return -1
-    }
-
-    private fun isValidDnsReply(buf: ByteArray, length: Int): Boolean {
-        if (length < 12) return false
-        val isResponse = (buf[2].toInt() and 0x80) != 0
-        val rcode = buf[3].toInt() and 0x0F
-        return isResponse && rcode != 2 && rcode != 5 // ignore SERVFAIL / REFUSED
-    }
-
-    private fun measureUdpDnsLatencyMs(host: String, timeoutMs: Int): Int {
-        val start = System.nanoTime()
-        return runCatching {
-            DatagramSocket().use { socket ->
-                socket.soTimeout = timeoutMs
-                val addr = InetAddress.getByName(host)
-                socket.send(DatagramPacket(BENCHMARK_QUERY, BENCHMARK_QUERY.size, addr, 53))
-                val buf = ByteArray(512)
-                val pkt = DatagramPacket(buf, buf.size)
-                socket.receive(pkt)
-                if (pkt.length >= 12) {
-                    ((System.nanoTime() - start) / 1_000_000L).toInt().coerceAtLeast(1)
-                } else {
-                    -1
+                } finally {
+                    latch.countDown()
                 }
             }
-        }.getOrDefault(-1)
+        }
+
+        val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(boundedTimeout.toLong())
+        while (!done.get() && latch.count > 0) {
+            val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime())
+            if (remainingMs <= 0L) break
+            try {
+                latch.await(remainingMs.coerceAtMost(50L), TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                break
+            }
+        }
+        return winnerRef.get()
     }
 
-    private fun measureTcpLatencyMs(host: String, port: Int, timeoutMs: Int): Int {
-        val start = System.nanoTime()
-        return runCatching {
-            Socket().use { socket ->
-                socket.connect(InetSocketAddress(host, port), timeoutMs)
-                val elapsedMs = ((System.nanoTime() - start) / 1_000_000L).toInt()
-                elapsedMs.coerceAtLeast(1)
+    private fun sendSingleUdp(
+        serverIp: String,
+        dnsPayload: ByteArray,
+        expectedTxId: Int,
+        protectSocket: (DatagramSocket) -> Boolean,
+        timeoutMs: Int
+    ): ByteArray? {
+        var socket: DatagramSocket? = null
+        return try {
+            socket = DatagramSocket()
+            if (!protectSocket(socket)) return null
+            socket.soTimeout = timeoutMs
+            val addr = InetAddress.getByName(serverIp)
+            val sendPacket = DatagramPacket(dnsPayload, dnsPayload.size, addr, DNS_PORT)
+            socket.send(sendPacket)
+
+            val recvBuf = ByteArray(2048)
+            val recvPacket = DatagramPacket(recvBuf, recvBuf.size)
+            socket.receive(recvPacket)
+
+            if (!DnsPacketProcessor.isValidUdpSource(recvPacket.address, recvPacket.port, serverIp, DNS_PORT)) {
+                return null
             }
-        }.getOrDefault(-1)
+            val len = recvPacket.length
+            if (!DnsPacketProcessor.isValidDnsResponse(recvBuf, expectedTxId, len)) {
+                return null
+            }
+            recvBuf.copyOf(len)
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { socket?.close() }
+        }
+    }
+
+    /**
+     * Runs a short burst of real UDP DNS queries (default 4 probes, <= 1.2s each)
+     * and computes true avg latency (ms), jitter (ms), and packet loss (%).
+     */
+    suspend fun measureNetworkQuality(
+        targetDnsIp: String,
+        probeCount: Int = 4,
+        timeoutMs: Int = MAX_PROBE_TIMEOUT_MS,
+        protectSocket: (DatagramSocket) -> Boolean = { true }
+    ): NetworkQualityResult = withContext(Dispatchers.IO) {
+        val count = probeCount.coerceIn(2, 6)
+        val samples = ArrayList<Int>(count)
+        for (i in 0 until count) {
+            val txId = (txSeq.incrementAndGet() and 0xFFFF)
+            val query = buildProbeQueryPacket(txId, "one.one.one.one")
+            val startNs = System.nanoTime()
+            val reply = sendSingleUdp(
+                serverIp = targetDnsIp,
+                dnsPayload = query,
+                expectedTxId = txId,
+                protectSocket = protectSocket,
+                timeoutMs = timeoutMs.coerceIn(300, 1500)
+            )
+            if (reply != null) {
+                val rttMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs).toInt().coerceAtLeast(1)
+                samples.add(rttMs)
+            }
+        }
+        computeQualityStats(targetDnsIp, count, samples)
+    }
+
+    fun computeQualityStats(
+        targetDnsIp: String,
+        totalSent: Int,
+        rttSamplesMs: List<Int>
+    ): NetworkQualityResult {
+        val sent = totalSent.coerceAtLeast(1)
+        val received = rttSamplesMs.size
+        val lossPct = (((sent - received) * 100.0) / sent).toInt().coerceIn(0, 100)
+        if (received == 0) {
+            return NetworkQualityResult(
+                targetDns = targetDnsIp,
+                avgLatencyMs = null,
+                jitterMs = null,
+                packetLossPercent = 100,
+                responded = false
+            )
+        }
+        val avg = (rttSamplesMs.sum().toDouble() / received).toInt()
+        val jitter = if (received >= 2) {
+            var diffSum = 0
+            for (i in 1 until received) {
+                diffSum += abs(rttSamplesMs[i] - rttSamplesMs[i - 1])
+            }
+            (diffSum.toDouble() / (received - 1)).toInt()
+        } else {
+            0
+        }
+        return NetworkQualityResult(
+            targetDns = targetDnsIp,
+            avgLatencyMs = avg,
+            jitterMs = jitter,
+            packetLossPercent = lossPct,
+            responded = true
+        )
+    }
+
+    fun buildProbeQueryPacket(txId: Int, domain: String): ByteArray {
+        val labels = domain.split('.').filter { it.isNotBlank() }
+        val totalLen = 12 + labels.sumOf { it.length + 1 } + 1 + 4
+        val buf = ByteArray(totalLen)
+        buf[0] = ((txId ushr 8) and 0xFF).toByte()
+        buf[1] = (txId and 0xFF).toByte()
+        buf[2] = 0x01 // RD = 1
+        buf[3] = 0x00
+        buf[4] = 0x00
+        buf[5] = 0x01 // QDCOUNT = 1
+        var offset = 12
+        for (label in labels) {
+            buf[offset++] = label.length.toByte()
+            for (ch in label) {
+                buf[offset++] = ch.code.toByte()
+            }
+        }
+        buf[offset++] = 0x00 // root
+        buf[offset++] = 0x00; buf[offset++] = 0x01 // QTYPE = A
+        buf[offset++] = 0x00; buf[offset] = 0x01 // QCLASS = IN
+        return buf
     }
 }
