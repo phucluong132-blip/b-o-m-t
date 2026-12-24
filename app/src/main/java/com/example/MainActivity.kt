@@ -80,6 +80,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            splashScreen.setOnExitAnimationListener { splashView -> splashView.remove() }
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -89,6 +92,11 @@ class MainActivity : ComponentActivity() {
                 LdpMainShell()
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        (application as? AegisApplication)?.refreshSystemVpnState()
     }
 }
 
@@ -155,6 +163,10 @@ private fun LdpMainShell(vm: AegisViewModel = viewModel()) {
         }
     }
 
+    LaunchedEffect(Unit) {
+        vm.refreshSystemVpnState()
+    }
+
     LaunchedEffect(state.messageBanner) {
         val msg = state.messageBanner ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
@@ -163,6 +175,7 @@ private fun LdpMainShell(vm: AegisViewModel = viewModel()) {
 
     LaunchedEffect(selectedTab) {
         if (selectedTab == 2) vm.refreshSystemChecks()
+        else if (selectedTab == 0) vm.refreshSystemVpnState()
     }
 
     fun onTogglePowerClick() {
@@ -253,9 +266,12 @@ private fun LdpMainShell(vm: AegisViewModel = viewModel()) {
                     0 -> VpnHomeTab(
                         state = state,
                         onTogglePower = ::onTogglePowerClick,
+                        onEmergencyStop = vm::emergencyStopVpn,
+                        onOpenSystemVpnSettings = vm::openSystemVpnSettings,
                         onSelectMode = vm::selectMode,
                         onSelectDnsProvider = vm::selectDnsProvider,
                         onToggleDnsRace = vm::setDnsRaceEnabled,
+                        onRaceDnsNow = vm::raceDnsNow,
                         onTogglePreferDoh = vm::setPreferDoh,
                         onMeasureNetwork = vm::measureNetworkNow,
                         onImportWgFile = { wgFilePicker.launch(arrayOf("*/*")) },
@@ -263,6 +279,7 @@ private fun LdpMainShell(vm: AegisViewModel = viewModel()) {
                         onClearWgConfig = vm::clearWireGuardConfig,
                         onToggleWgFilterDns = vm::setWgForceFilterDns,
                         onSelectWgFilterDns = vm::setWgFilterDnsProvider,
+                        onToggleWgKeepAlive = vm::setWgKeepAlive25s,
                         onSelectWgMtu = vm::setWgMtuMode
                     )
                     1 -> GameAndFiltersTab(
@@ -281,10 +298,7 @@ private fun LdpMainShell(vm: AegisViewModel = viewModel()) {
                         state = state,
                         onOpenPrivateDnsSettings = vm::openPrivateDnsSettings,
                         onOpenBatteryOptimization = vm::openBatteryOptimization,
-                        onOpenOemAutoStart = vm::openOemAutoStart,
-                        onCheckUpdates = vm::checkUpdates,
-                        onDownloadRelease = vm::downloadRelease,
-                        onOpenReleasesPage = vm::openReleasesPage
+                        onOpenOemAutoStart = vm::openOemAutoStart
                     )
                 }
             }

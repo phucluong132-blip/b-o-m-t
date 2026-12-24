@@ -88,8 +88,8 @@ data class AppPreferences(
     val wireGuardProfileName: String = "",
     val wgForceFilterDns: Boolean = false,
     val wgFilterDnsProvider: DnsProvider = DnsProvider.ADGUARD,
+    val wgKeepAlive25s: Boolean = true,
     val wgMtuMode: WgMtuMode = WgMtuMode.KEEP_CONF,
-    val desiredActive: Boolean = false,
     val themeMode: AppThemeMode = AppThemeMode.DARK
 )
 
@@ -111,8 +111,8 @@ class UserPreferencesRepository(private val context: Context) {
         val WG_PROFILE_NAME = stringPreferencesKey("wg_profile_name")
         val WG_FORCE_FILTER_DNS = booleanPreferencesKey("wg_force_filter_dns")
         val WG_FILTER_DNS_PROVIDER = stringPreferencesKey("wg_filter_dns_provider")
+        val WG_KEEP_ALIVE_25S = booleanPreferencesKey("wg_keep_alive_25s")
         val WG_MTU_MODE = stringPreferencesKey("wg_mtu_mode")
-        val DESIRED_ACTIVE = booleanPreferencesKey("desired_active")
         val THEME_MODE = stringPreferencesKey("theme_mode")
     }
 
@@ -161,8 +161,8 @@ class UserPreferencesRepository(private val context: Context) {
             wireGuardProfileName = p[Keys.WG_PROFILE_NAME].orEmpty(),
             wgForceFilterDns = p[Keys.WG_FORCE_FILTER_DNS] ?: false,
             wgFilterDnsProvider = wgDns,
+            wgKeepAlive25s = p[Keys.WG_KEEP_ALIVE_25S] ?: true,
             wgMtuMode = wgMtu,
-            desiredActive = p[Keys.DESIRED_ACTIVE] ?: false,
             themeMode = theme
         )
     }
@@ -242,12 +242,12 @@ class UserPreferencesRepository(private val context: Context) {
         context.ldpDataStore.edit { it[Keys.WG_FILTER_DNS_PROVIDER] = safe.name }
     }
 
-    suspend fun setWgMtuMode(mode: WgMtuMode) {
-        context.ldpDataStore.edit { it[Keys.WG_MTU_MODE] = mode.name }
+    suspend fun setWgKeepAlive25s(enabled: Boolean) {
+        context.ldpDataStore.edit { it[Keys.WG_KEEP_ALIVE_25S] = enabled }
     }
 
-    suspend fun setDesiredActive(active: Boolean) {
-        context.ldpDataStore.edit { it[Keys.DESIRED_ACTIVE] = active }
+    suspend fun setWgMtuMode(mode: WgMtuMode) {
+        context.ldpDataStore.edit { it[Keys.WG_MTU_MODE] = mode.name }
     }
 
     suspend fun setThemeMode(mode: AppThemeMode) {

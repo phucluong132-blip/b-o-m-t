@@ -104,13 +104,15 @@ object WireGuardConfigParser {
         excludedPackages: List<String>,
         appPackageName: String,
         overrideDns: String? = null,
-        overrideMtu: Int? = null
+        overrideMtu: Int? = null,
+        ensureKeepAlive25s: Boolean = false
     ): String {
         val out = mutableListOf<String>()
         var currentSection = ""
         var wroteDns = false
         var wroteMtu = false
         var hasAllowedIps = false
+        var hasKeepAlive = false
         val cleanOverrideDns = overrideDns?.trim()?.takeIf { it.isNotBlank() }
         val cleanMtu = overrideMtu?.coerceIn(1280, 1500)
         val filteredExcluded = excludedPackages
@@ -132,15 +134,27 @@ object WireGuardConfigParser {
             }
         }
 
+        fun flushPeerAdditions() {
+            if (!hasAllowedIps) {
+                out.add("AllowedIPs = 0.0.0.0/0, ::/0")
+                hasAllowedIps = true
+            }
+            if (ensureKeepAlive25s && !hasKeepAlive) {
+                out.add("PersistentKeepalive = 25")
+                hasKeepAlive = true
+            }
+        }
+
         for (rawLine in rawConfig.lines()) {
             val trimmed = rawLine.trim()
             if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
                 if (currentSection == "interface") flushInterfaceAdditions()
-                if (currentSection == "peer" && !hasAllowedIps) {
-                    out.add("AllowedIPs = 0.0.0.0/0, ::/0")
-                }
+                if (currentSection == "peer") flushPeerAdditions()
                 currentSection = trimmed.substring(1, trimmed.length - 1).trim().lowercase()
-                if (currentSection == "peer") hasAllowedIps = false
+                if (currentSection == "peer") {
+                    hasAllowedIps = false
+                    hasKeepAlive = false
+                }
                 out.add(rawLine)
                 continue
             }
@@ -162,16 +176,15 @@ object WireGuardConfigParser {
                     }
                     continue
                 }
-            } else if (currentSection == "peer" && key == "allowedips") {
-                hasAllowedIps = true
+            } else if (currentSection == "peer") {
+                if (key == "allowedips") hasAllowedIps = true
+                if (key == "persistentkeepalive") hasKeepAlive = true
             }
             out.add(rawLine)
         }
 
         if (currentSection == "interface") flushInterfaceAdditions()
-        if (currentSection == "peer" && !hasAllowedIps) {
-            out.add("AllowedIPs = 0.0.0.0/0, ::/0")
-        }
+        if (currentSection == "peer") flushPeerAdditions()
         return out.joinToString("\n")
     }
 

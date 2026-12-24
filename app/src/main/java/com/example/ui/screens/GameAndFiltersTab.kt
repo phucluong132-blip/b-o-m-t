@@ -240,6 +240,22 @@ fun GameAndFiltersTab(
                         color = TextSecondary
                     )
 
+                    if (showGameFocusList && state.prefs.gameFocusBlockedApps.isEmpty()) {
+                        Surface(
+                            color = Color(0xFF2B2009),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth().testTag("game_focus_empty_warning")
+                        ) {
+                            Text(
+                                text = "An toàn: Bạn chưa chọn ứng dụng nền nào. LDP VPN sẽ từ chối bật Tập trung Game nếu danh sách trống để tránh chặn nhầm toàn bộ internet.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFFCD34D),
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },

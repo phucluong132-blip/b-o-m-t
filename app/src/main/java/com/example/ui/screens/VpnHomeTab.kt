@@ -27,7 +27,9 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.SportsEsports
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.VpnKey
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -81,9 +83,12 @@ import java.util.Locale
 fun VpnHomeTab(
     state: MainUiState,
     onTogglePower: () -> Unit,
+    onEmergencyStop: () -> Unit,
+    onOpenSystemVpnSettings: () -> Unit,
     onSelectMode: (VpnMode) -> Unit,
     onSelectDnsProvider: (DnsProvider) -> Unit,
     onToggleDnsRace: (Boolean) -> Unit,
+    onRaceDnsNow: () -> Unit,
     onTogglePreferDoh: (Boolean) -> Unit,
     onMeasureNetwork: () -> Unit,
     onImportWgFile: () -> Unit,
@@ -91,6 +96,7 @@ fun VpnHomeTab(
     onClearWgConfig: () -> Unit,
     onToggleWgFilterDns: (Boolean) -> Unit,
     onSelectWgFilterDns: (DnsProvider) -> Unit,
+    onToggleWgKeepAlive: (Boolean) -> Unit,
     onSelectWgMtu: (WgMtuMode) -> Unit
 ) {
     var showPasteWgDialog by remember { mutableStateOf(false) }
@@ -142,6 +148,74 @@ fun VpnHomeTab(
                 )
             }
 
+            if (state.runtime.isSystemVpnStuck && !state.runtime.isActive) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF2B2009)),
+                        border = BorderStroke(1.dp, CyberAmber.copy(alpha = 0.65f)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("stuck_vpn_warning_banner")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Outlined.WarningAmber,
+                                    contentDescription = "Cảnh báo VPN kẹt",
+                                    tint = CyberAmber,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Phát hiện giao diện VPN hệ thống đang kẹt",
+                                    color = CyberAmber,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Text(
+                                text = "Ứng dụng đang tắt nhưng Android vẫn giữ kết nối VPN (có thể gây mất mạng hoặc kẹt đường truyền).",
+                                color = TextSecondary,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = onEmergencyStop,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = AlertCrimson.copy(alpha = 0.22f),
+                                        contentColor = Color(0xFFFCA5A5)
+                                    ),
+                                    border = BorderStroke(1.dp, AlertCrimson.copy(alpha = 0.65f)),
+                                    contentPadding = PaddingValues(horizontal = 10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("emergency_stop_vpn_button")
+                                ) {
+                                    Text("Ngắt khẩn cấp VPN", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                OutlinedButton(
+                                    onClick = onOpenSystemVpnSettings,
+                                    border = BorderStroke(1.dp, CyberAmber.copy(alpha = 0.65f)),
+                                    contentPadding = PaddingValues(horizontal = 10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("open_system_vpn_settings_button")
+                                ) {
+                                    Text("Cài đặt VPN", color = CyberAmber, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             if (!state.runtime.errorMessage.isNullOrBlank()) {
                 item {
                     Card(
@@ -172,9 +246,12 @@ fun VpnHomeTab(
                     VpnMode.DNS_FILTER -> DnsQuickControlsCard(
                         selectedProvider = state.prefs.dnsProvider,
                         dnsRaceEnabled = state.prefs.dnsRaceEnabled,
+                        isRacingDns = state.runtime.isRacingDns,
+                        lastDnsRaceSummary = state.runtime.lastDnsRaceSummary,
                         preferDoh = state.prefs.preferDoh,
                         onSelectDns = onSelectDnsProvider,
                         onToggleRace = onToggleDnsRace,
+                        onRaceDnsNow = onRaceDnsNow,
                         onToggleDoh = onTogglePreferDoh
                     )
                     VpnMode.GAME_FOCUS -> GameFocusSummaryCard(
@@ -185,12 +262,14 @@ fun VpnHomeTab(
                         hasConfig = state.prefs.wireGuardConfigText.isNotBlank(),
                         forceFilterDns = state.prefs.wgForceFilterDns,
                         filterDnsProvider = state.prefs.wgFilterDnsProvider,
+                        keepAlive25s = state.prefs.wgKeepAlive25s,
                         mtuMode = state.prefs.wgMtuMode,
                         onImportFile = onImportWgFile,
                         onOpenPaste = { showPasteWgDialog = true },
                         onClear = onClearWgConfig,
                         onToggleFilterDns = onToggleWgFilterDns,
                         onSelectFilterDns = onSelectWgFilterDns,
+                        onToggleKeepAlive = onToggleWgKeepAlive,
                         onSelectMtu = onSelectWgMtu
                     )
                 }
@@ -478,9 +557,12 @@ private fun LiveStatusCard(
 private fun DnsQuickControlsCard(
     selectedProvider: DnsProvider,
     dnsRaceEnabled: Boolean,
+    isRacingDns: Boolean,
+    lastDnsRaceSummary: String?,
     preferDoh: Boolean,
     onSelectDns: (DnsProvider) -> Unit,
     onToggleRace: (Boolean) -> Unit,
+    onRaceDnsNow: () -> Unit,
     onToggleDoh: (Boolean) -> Unit
 ) {
     Card(
@@ -490,12 +572,54 @@ private fun DnsQuickControlsCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = "Máy chủ DNS nhanh",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = TextPrimary
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Máy chủ DNS nhanh",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary
+                )
+                OutlinedButton(
+                    onClick = onRaceDnsNow,
+                    enabled = !isRacingDns,
+                    border = BorderStroke(1.dp, CyberEmerald.copy(alpha = 0.6f)),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.height(48.dp).testTag("race_dns_button")
+                ) {
+                    if (isRacingDns) {
+                        CircularProgressIndicator(
+                            color = CyberEmerald,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.Speed,
+                            contentDescription = "Đua DNS",
+                            tint = CyberEmerald,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (isRacingDns) "Đang đo..." else "Đua DNS",
+                        color = CyberEmerald,
+                        fontSize = 12.sp,
+                        maxLines = 1
+                    )
+                }
+            }
+            if (!lastDnsRaceSummary.isNullOrBlank()) {
+                Text(
+                    text = lastDnsRaceSummary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CyberEmerald
+                )
+            }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 DnsProvider.entries.chunked(2).forEach { pair ->
                     Row(
@@ -599,12 +723,14 @@ private fun WireGuardControlsCard(
     hasConfig: Boolean,
     forceFilterDns: Boolean,
     filterDnsProvider: DnsProvider,
+    keepAlive25s: Boolean,
     mtuMode: WgMtuMode,
     onImportFile: () -> Unit,
     onOpenPaste: () -> Unit,
     onClear: () -> Unit,
     onToggleFilterDns: (Boolean) -> Unit,
     onSelectFilterDns: (DnsProvider) -> Unit,
+    onToggleKeepAlive: (Boolean) -> Unit,
     onSelectMtu: (WgMtuMode) -> Unit
 ) {
     Card(
@@ -706,6 +832,14 @@ private fun WireGuardControlsCard(
                     }
                 }
             }
+
+            ToggleSettingRow(
+                title = "Giữ kết nối NAT (PersistentKeepalive 25s)",
+                subtitle = "Chống rớt mạng WireGuard khi đổi Wi-Fi ↔ 4G/5G hoặc màn hình tắt",
+                checked = keepAlive25s,
+                testTag = "toggle_wg_keepalive_25s",
+                onCheckedChange = onToggleKeepAlive
+            )
 
             Text(
                 text = "MTU WireGuard",

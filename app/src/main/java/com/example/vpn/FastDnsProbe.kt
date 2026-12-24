@@ -177,6 +177,64 @@ object FastDnsProbe {
         }
     }
 
+    data class DnsRaceOutcome(
+        val winner: DnsProvider?,
+        val latencyByProviderMs: Map<DnsProvider, Int?>,
+        val networkKind: NetworkKind
+    )
+
+    /**
+     * Benchmarks all 4 real DNS providers concurrently (timeout <= 1.4s) and remembers
+     * the fastest server for [networkKind]. Returns null winner if all fail.
+     */
+    suspend fun raceAllProviders(
+        networkKind: NetworkKind,
+        timeoutMs: Int = MAX_PROBE_TIMEOUT_MS,
+        protectSocket: (DatagramSocket) -> Boolean = { true }
+    ): DnsRaceOutcome = withContext(Dispatchers.IO) {
+        val bounded = timeoutMs.coerceIn(400, MAX_RACE_TIMEOUT_MS)
+        val results = ConcurrentHashMap<DnsProvider, Int>()
+        val latch = java.util.concurrent.CountDownLatch(DnsProvider.entries.size)
+
+        for (provider in DnsProvider.entries) {
+            raceExecutor.execute {
+                try {
+                    val txId = txSeq.incrementAndGet() and 0xFFFF
+                    val query = buildProbeQueryPacket(txId, "one.one.one.one")
+                    val startNs = System.nanoTime()
+                    val reply = sendSingleUdp(
+                        serverIp = provider.primaryIp,
+                        dnsPayload = query,
+                        expectedTxId = txId,
+                        protectSocket = protectSocket,
+                        timeoutMs = bounded
+                    )
+                    if (reply != null) {
+                        val ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs).toInt().coerceAtLeast(1)
+                        results[provider] = ms
+                    }
+                } finally {
+                    latch.countDown()
+                }
+            }
+        }
+
+        runCatching { latch.await(bounded + 200L, TimeUnit.MILLISECONDS) }
+        val latencyMap = LinkedHashMap<DnsProvider, Int?>()
+        for (provider in DnsProvider.entries) {
+            latencyMap[provider] = results[provider]
+        }
+        val winner = results.entries.minByOrNull { it.value }?.key
+        if (winner != null) {
+            rememberFastest(networkKind, winner.primaryIp)
+        }
+        DnsRaceOutcome(
+            winner = winner,
+            latencyByProviderMs = latencyMap,
+            networkKind = networkKind
+        )
+    }
+
     /**
      * Runs a short burst of real UDP DNS queries (default 4 probes, <= 1.2s each)
      * and computes true avg latency (ms), jitter (ms), and packet loss (%).

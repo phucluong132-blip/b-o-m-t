@@ -1,12 +1,17 @@
 package com.example
 
 import com.example.data.preferences.DnsProvider
+import com.example.data.preferences.VpnMode
+import com.example.vpn.AegisVpnService
 import com.example.vpn.BlockCategory
 import com.example.vpn.DnsPacketProcessor
 import com.example.vpn.DnsRamCache
+import com.example.vpn.DnsTransport
 import com.example.vpn.DomainFilterEngine
 import com.example.vpn.FastDnsProbe
 import com.example.vpn.NetworkKind
+import com.example.vpn.VpnStateHolder
+import com.example.vpn.VpnStatus
 import com.example.vpn.WireGuardConfigParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -189,6 +194,98 @@ class VpnEngineUnitTest {
         assertTrue(routed.contains("MTU = 1280"))
         assertTrue(routed.contains("ExcludedApplications = com.game.app"))
         assertFalse(routed.contains("ExcludedApplications = com.example"))
+    }
+
+    @Test
+    fun gameFocus_emptyOrUninstalledOrSelfOnly_returnsEmptyAndBlocksTunnel() {
+        val ownPkg = "com.aistudio.aegisguard.vxkptm"
+        assertTrue(
+            AegisVpnService.resolveGameFocusAllowedPackages(emptySet(), ownPkg) { true }.isEmpty()
+        )
+        assertTrue(
+            AegisVpnService.resolveGameFocusAllowedPackages(setOf(ownPkg, "   "), ownPkg) { true }.isEmpty()
+        )
+        assertTrue(
+            AegisVpnService.resolveGameFocusAllowedPackages(setOf("com.gone.app"), ownPkg) { false }.isEmpty()
+        )
+        val filtered = AegisVpnService.resolveGameFocusAllowedPackages(
+            selectedPackages = setOf(ownPkg, "com.social.bg", "com.gone.app", "com.social.bg"),
+            ownPackageName = ownPkg,
+            isInstalled = { it == "com.social.bg" }
+        )
+        assertEquals(listOf("com.social.bg"), filtered)
+    }
+
+    @Test
+    fun wireGuardParser_keepAlive25s_addedOnlyWhenAbsent() {
+        val withoutKeepAlive = """
+            [Interface]
+            PrivateKey = SECRET_KEY=
+            Address = 10.66.66.2/32
+            DNS = 1.1.1.1
+
+            [Peer]
+            PublicKey = PEER_KEY=
+            Endpoint = vpn.example.com:51820
+            AllowedIPs = 0.0.0.0/0
+        """.trimIndent()
+
+        val injected = WireGuardConfigParser.buildRoutedConfig(
+            rawConfig = withoutKeepAlive,
+            excludedPackages = emptyList(),
+            appPackageName = "com.example",
+            overrideDns = null,
+            overrideMtu = null,
+            ensureKeepAlive25s = true
+        )
+        assertTrue(injected.contains("PersistentKeepalive = 25"))
+
+        val withExisting = """
+            [Interface]
+            PrivateKey = SECRET_KEY=
+            Address = 10.66.66.2/32
+
+            [Peer]
+            PublicKey = PEER_KEY=
+            Endpoint = vpn.example.com:51820
+            AllowedIPs = 0.0.0.0/0
+            PersistentKeepalive = 15
+        """.trimIndent()
+        val preserved = WireGuardConfigParser.buildRoutedConfig(
+            rawConfig = withExisting,
+            excludedPackages = emptyList(),
+            appPackageName = "com.example",
+            overrideDns = null,
+            overrideMtu = null,
+            ensureKeepAlive25s = true
+        )
+        assertTrue(preserved.contains("PersistentKeepalive = 15"))
+        assertFalse(preserved.contains("PersistentKeepalive = 25"))
+    }
+
+    @Test
+    fun vpnStateHolder_startSwitchStop_resetsCleanly() {
+        val holder = VpnStateHolder()
+        assertFalse(holder.state.value.isActive)
+        assertEquals(VpnStatus.DISCONNECTED, holder.state.value.status)
+
+        holder.setWireGuardConnected("1.2.3.4:51820", "1.1.1.1")
+        assertTrue(holder.state.value.isActive)
+        assertEquals(VpnMode.WIREGUARD, holder.state.value.activeMode)
+
+        // Switching to DNS resets WireGuard endpoint & bytes
+        holder.setDnsFilterConnected("94.140.14.14", "AdGuard DNS", DnsTransport.DOH)
+        assertEquals(VpnMode.DNS_FILTER, holder.state.value.activeMode)
+        assertEquals("", holder.state.value.wgEndpoint)
+        assertEquals(DnsTransport.DOH, holder.state.value.activeTransport)
+
+        // Stopping clears active state completely
+        holder.setDisconnected()
+        assertFalse(holder.state.value.isActive)
+        assertEquals(VpnStatus.DISCONNECTED, holder.state.value.status)
+        assertNull(holder.state.value.activeMode)
+        assertEquals(DnsTransport.NONE, holder.state.value.activeTransport)
+        assertEquals("", holder.state.value.wgEndpoint)
     }
 
     private fun buildFakeAResponse(

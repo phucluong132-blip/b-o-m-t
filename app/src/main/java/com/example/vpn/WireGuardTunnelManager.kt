@@ -54,7 +54,8 @@ class WireGuardTunnelManager(
         excludedPackages: Set<String>,
         forceFilterDns: Boolean,
         filterDnsProvider: DnsProvider,
-        mtuMode: WgMtuMode
+        mtuMode: WgMtuMode,
+        ensureKeepAlive25s: Boolean = true
     ): Result<Unit> = withContext(Dispatchers.IO) {
         mutex.withLock {
             try {
@@ -88,7 +89,8 @@ class WireGuardTunnelManager(
                     excludedPackages = installedExcluded,
                     appPackageName = context.packageName,
                     overrideDns = overrideDns,
-                    overrideMtu = mtuMode.mtuValue
+                    overrideMtu = mtuMode.mtuValue,
+                    ensureKeepAlive25s = ensureKeepAlive25s
                 )
 
                 val wgConfig = Config.parse(

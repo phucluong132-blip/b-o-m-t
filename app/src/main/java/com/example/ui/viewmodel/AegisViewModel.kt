@@ -1,14 +1,12 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
-import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.AegisApplication
-import com.example.BuildConfig
 import com.example.data.preferences.AppPreferences
 import com.example.data.preferences.DnsProvider
 import com.example.data.preferences.VpnMode
@@ -16,11 +14,10 @@ import com.example.data.preferences.WgMtuMode
 import com.example.system.OemBatteryHelper
 import com.example.system.PrivateDnsAuditHelper
 import com.example.system.PrivateDnsStatusSnapshot
-import com.example.update.AppReleaseInfo
-import com.example.update.InstallLaunchResult
-import com.example.update.ReleaseCheckResult
 import com.example.vpn.DomainFilterEngine
 import com.example.vpn.FastDnsProbe
+import com.example.vpn.SystemVpnStateHelper
+import com.example.vpn.VpnNetworkMonitor
 import com.example.vpn.VpnRuntimeState
 import com.example.vpn.WireGuardConfigParser
 import kotlinx.coroutines.Dispatchers
@@ -31,7 +28,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 data class InstalledAppItem(
     val packageName: String,
@@ -45,14 +41,6 @@ data class FilterListCounts(
     val phishingCount: Int = 0
 )
 
-sealed interface UpdateUiState {
-    data object Idle : UpdateUiState
-    data object Checking : UpdateUiState
-    data class UpToDate(val label: String) : UpdateUiState
-    data class Available(val release: AppReleaseInfo) : UpdateUiState
-    data class Info(val message: String, val fallbackUrl: String? = null) : UpdateUiState
-}
-
 data class MainUiState(
     val prefs: AppPreferences = AppPreferences(),
     val runtime: VpnRuntimeState = VpnRuntimeState(),
@@ -61,7 +49,6 @@ data class MainUiState(
     val isLoadingApps: Boolean = false,
     val privateDns: PrivateDnsStatusSnapshot = PrivateDnsStatusSnapshot(),
     val isIgnoringBattery: Boolean = true,
-    val updateState: UpdateUiState = UpdateUiState.Idle,
     val messageBanner: String? = null
 )
 
@@ -105,9 +92,14 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun refreshSystemVpnState() {
+        app.refreshSystemVpnState()
+    }
+
     fun refreshSystemChecks() {
         val pdns = PrivateDnsAuditHelper.evaluateStatus(app)
         val ignoringBattery = OemBatteryHelper.isIgnoringBatteryOptimizations(app)
+        app.refreshSystemVpnState()
         _uiState.update {
             it.copy(
                 privateDns = pdns,
@@ -163,6 +155,24 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                 app.startPreferredVpnMode()
             }
         }
+    }
+
+    fun emergencyStopVpn() {
+        viewModelScope.launch {
+            app.emergencyStopVpn()
+            val stillStuck = SystemVpnStateHelper.isSystemVpnActive(app)
+            setBanner(
+                if (stillStuck) {
+                    "Vẫn phát hiện VPN hệ thống khác đang bật. Hãy mở Cài đặt VPN hệ thống để ngắt."
+                } else {
+                    "Đã ngắt khẩn cấp VPN và dọn sạch kết nối."
+                }
+            )
+        }
+    }
+
+    fun openSystemVpnSettings() {
+        SystemVpnStateHelper.openSystemVpnSettings(app)
     }
 
     fun selectMode(mode: VpnMode) {
@@ -276,8 +286,38 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prefsRepo.setWgFilterDnsProvider(provider) }
     }
 
+    fun setWgKeepAlive25s(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setWgKeepAlive25s(enabled) }
+    }
+
     fun setWgMtuMode(mode: WgMtuMode) {
         viewModelScope.launch { prefsRepo.setWgMtuMode(mode) }
+    }
+
+    fun raceDnsNow() {
+        if (_uiState.value.runtime.isRacingDns) return
+        app.vpnStateHolder.setRacingDns(true)
+        viewModelScope.launch {
+            val networkKind = withContext(Dispatchers.IO) {
+                VpnNetworkMonitor(app) {}.detectCurrentKind()
+            }
+            val outcome = FastDnsProbe.raceAllProviders(networkKind = networkKind)
+            val detail = outcome.latencyByProviderMs.entries.joinToString(" • ") { (provider, ms) ->
+                val shortName = provider.label.substringBefore(' ')
+                if (ms != null) "$shortName ${ms}ms" else "$shortName lỗi"
+            }
+            val winner = outcome.winner
+            if (winner != null) {
+                prefsRepo.setDnsProvider(winner)
+                app.vpnStateHolder.setDnsRaceResult(
+                    "Nhanh nhất (${networkKind.labelVi}): ${winner.label} — $detail"
+                )
+                setBanner("Đã chọn DNS nhanh nhất: ${winner.label} (${outcome.latencyByProviderMs[winner]} ms).")
+            } else {
+                app.vpnStateHolder.setDnsRaceResult("Không máy chủ DNS nào phản hồi (${networkKind.labelVi}).")
+                setBanner("Không thể đua DNS — kiểm tra kết nối mạng.")
+            }
+        }
     }
 
     fun measureNetworkNow() {
@@ -290,58 +330,6 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             val result = FastDnsProbe.measureNetworkQuality(targetDnsIp = targetIp)
             app.vpnStateHolder.setNetworkQuality(result)
         }
-    }
-
-    fun checkUpdates() {
-        _uiState.update { it.copy(updateState = UpdateUiState.Checking) }
-        viewModelScope.launch {
-            val res = app.appUpdateManager.checkLatestRelease(
-                currentVersionCode = BuildConfig.VERSION_CODE,
-                currentVersionName = BuildConfig.VERSION_NAME
-            )
-            _uiState.update {
-                it.copy(
-                    updateState = when (res) {
-                        is ReleaseCheckResult.Available -> UpdateUiState.Available(res.release)
-                        is ReleaseCheckResult.UpToDate -> UpdateUiState.UpToDate(res.currentLabel)
-                        is ReleaseCheckResult.Failure -> UpdateUiState.Info(res.reason, res.fallbackUrl)
-                    }
-                )
-            }
-        }
-    }
-
-    fun downloadRelease(release: AppReleaseInfo) {
-        val result = app.appUpdateManager.enqueueApkDownload(release)
-        result.fold(
-            onSuccess = { (_, fileName) ->
-                val msg = "Đang tải $fileName qua DownloadManager. Sau khi tải xong, bấm vào thông báo để cài đặt."
-                _uiState.update { it.copy(updateState = UpdateUiState.Info(msg, release.htmlUrl)) }
-            },
-            onFailure = { err ->
-                _uiState.update {
-                    it.copy(
-                        updateState = UpdateUiState.Info(
-                            err.message ?: "Không tải được trực tiếp. Hãy mở GitHub Releases.",
-                            release.htmlUrl
-                        )
-                    )
-                }
-            }
-        )
-    }
-
-    fun tryInstallDownloadedApk(apkFile: File) {
-        when (val res = app.appUpdateManager.launchApkInstaller(apkFile)) {
-            InstallLaunchResult.LaunchedInstaller -> setBanner("Đang mở trình cài đặt hệ thống...")
-            InstallLaunchResult.OpenedUnknownSourcesSettings ->
-                setBanner("Hãy bật 'Cho phép từ nguồn này' rồi thử cài lại.")
-            is InstallLaunchResult.Error -> setBanner(res.message)
-        }
-    }
-
-    fun openReleasesPage(url: String? = null) {
-        app.appUpdateManager.openReleasesPage(url ?: com.example.update.AppUpdateManager.RELEASES_URL)
     }
 
     fun openPrivateDnsSettings() {

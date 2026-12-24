@@ -14,7 +14,7 @@ android {
 
   defaultConfig {
     applicationId = "com.aistudio.aegisguard.vxkptm"
-    minSdk = 24
+    minSdk = 21
     targetSdk = 36
     val propVersionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 4
     val propVersionName = (project.findProperty("versionName") as? String)?.takeIf { it.isNotBlank() } ?: "3.0.v3.1"
@@ -51,11 +51,19 @@ android {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("release")
+      ndk {
+        abiFilters += listOf("armeabi-v7a", "arm64-v8a")
+      }
     }
     debug {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
+    }
+  }
+  packaging {
+    jniLibs {
+      useLegacyPackaging = false
     }
   }
   compileOptions {

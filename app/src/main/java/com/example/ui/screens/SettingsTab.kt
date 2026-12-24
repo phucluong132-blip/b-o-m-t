@@ -20,13 +20,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BatteryAlert
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.OpenInBrowser
-import androidx.compose.material.icons.outlined.SystemUpdate
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -43,24 +39,18 @@ import com.example.BuildConfig
 import com.example.system.OemBatteryHelper
 import com.example.ui.theme.CyberAmber
 import com.example.ui.theme.CyberEmerald
-import com.example.ui.theme.CyberEmeraldDim
 import com.example.ui.theme.DeepSlateSurface
 import com.example.ui.theme.SubtleBorderNavy
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.MainUiState
-import com.example.ui.viewmodel.UpdateUiState
-import com.example.update.AppReleaseInfo
 
 @Composable
 fun SettingsTab(
     state: MainUiState,
     onOpenPrivateDnsSettings: () -> Unit,
     onOpenBatteryOptimization: () -> Unit,
-    onOpenOemAutoStart: () -> Unit,
-    onCheckUpdates: () -> Unit,
-    onDownloadRelease: (AppReleaseInfo) -> Unit,
-    onOpenReleasesPage: (String?) -> Unit
+    onOpenOemAutoStart: () -> Unit
 ) {
     val oemGuide = remember { OemBatteryHelper.getGuide(isVi = true) }
 
@@ -179,93 +169,27 @@ fun SettingsTab(
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.SystemUpdate, contentDescription = "Cập nhật", tint = CyberEmerald, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Outlined.Verified, contentDescription = "Phiên bản ứng dụng", tint = CyberEmerald, modifier = Modifier.size(20.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Phiên bản & Cập nhật",
+                                text = "Phiên bản",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
                         Text(
-                            text = "Hiện tại: v${BuildConfig.VERSION_NAME} (b${BuildConfig.VERSION_CODE})",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
+                            text = "Phiên bản: v${BuildConfig.VERSION_NAME} (b${BuildConfig.VERSION_CODE})",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.testTag("app_version_text")
                         )
-
-                        when (val u = state.updateState) {
-                            UpdateUiState.Idle -> Unit
-                            UpdateUiState.Checking -> Row(verticalAlignment = Alignment.CenterVertically) {
-                                CircularProgressIndicator(color = CyberEmerald, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Đang kiểm tra GitHub Releases...", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
-                            }
-                            is UpdateUiState.UpToDate -> Text(
-                                text = "Đang dùng bản mới nhất (${u.label}).",
-                                color = CyberEmerald,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            is UpdateUiState.Available -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    text = "Có bản mới: ${u.release.tagName} (${u.release.apkName})",
-                                    color = CyberEmerald,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Button(
-                                    onClick = { onDownloadRelease(u.release) },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = CyberEmeraldDim,
-                                        contentColor = CyberEmerald
-                                    ),
-                                    border = BorderStroke(1.dp, CyberEmerald.copy(alpha = 0.6f)),
-                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("download_update_button")
-                                ) {
-                                    Text("Tải APK qua DownloadManager")
-                                }
-                            }
-                            is UpdateUiState.Info -> Text(
-                                text = u.message,
-                                color = TextSecondary,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = onCheckUpdates,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = CyberEmeraldDim,
-                                    contentColor = CyberEmerald
-                                ),
-                                border = BorderStroke(1.dp, CyberEmerald.copy(alpha = 0.55f)),
-                                modifier = Modifier.weight(1f).height(48.dp).testTag("check_update_button")
-                            ) {
-                                Text("Kiểm tra", maxLines = 1)
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    val customUrl = (state.updateState as? UpdateUiState.Info)?.fallbackUrl
-                                        ?: (state.updateState as? UpdateUiState.Available)?.release?.htmlUrl
-                                    onOpenReleasesPage(customUrl)
-                                },
-                                border = BorderStroke(1.dp, SubtleBorderNavy),
-                                modifier = Modifier.weight(1f).height(48.dp).testTag("open_github_releases_button")
-                            ) {
-                                Icon(Icons.Outlined.OpenInBrowser, contentDescription = "Mở GitHub", tint = TextPrimary, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("GitHub", color = TextPrimary, maxLines = 1)
-                            }
-                        }
                         Text(
-                            text = "Ứng dụng không dùng quyền REQUEST_INSTALL_PACKAGES; bạn luôn có thể tải thủ công trực tiếp trên GitHub Releases.",
-                            style = MaterialTheme.typography.labelSmall,
+                            text = "Phát hành độc lập qua cửa hàng riêng. Ứng dụng không tự kiểm tra hay cài đặt bản cập nhật từ bên ngoài.",
+                            style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
                     }
@@ -303,6 +227,11 @@ fun SettingsTab(
                         )
                         Text(
                             text = "• WireGuard: mã hóa toàn bộ lưu lượng qua máy chủ .conf của bạn (GoBackend chính thức).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                        Text(
+                            text = "• An toàn kết nối: không tự bật VPN khi khởi động máy; chỉ tạo hầm VPN khi bạn chủ động bấm Bật.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )

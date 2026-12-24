@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.system.OsConstants
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import com.example.AegisApplication
 import com.example.MainActivity
 import com.example.R
@@ -25,6 +26,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.ConnectionPool
 import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
@@ -38,37 +41,40 @@ import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import javax.net.SocketFactory
 
 /**
- * Single lightweight VPN core for LDP VPN.
- * Supports:
- * - Mode A [VpnMode.DNS_FILTER]: DNS-only TUN (10.88.0.1/32, fd00:88::1/128) with DoH + UDP/53 fallback,
- *   200-entry LRU SWR cache, strict reply validation, NXDOMAIN blocking, and bypass apps.
- * - Mode B [VpnMode.GAME_FOCUS]: Blackhole sink TUN applying only to user-selected background apps
- *   via addAllowedApplication(). Games and all other apps bypass completely.
- *
- * Mode C ([VpnMode.WIREGUARD]) is handled exclusively by WireGuardTunnelManager (GoBackend),
- * and callers must tear down one before starting the other.
+ * Single safe VPN core for LDP VPN (DNS_FILTER + GAME_FOCUS).
+ * Key safety invariants:
+ * - Always returns START_NOT_STICKY (never silently restarts with null intent).
+ * - Immediately cleans up FD, foreground notification, and calls stopSelf() on null/invalid intent.
+ * - Serializes start/stop/switch via [lifecycleMutex] + [sessionGeneration] to prevent orphaned tun0.
+ * - GAME_FOCUS refuses to establish a 0.0.0.0/0 blackhole tunnel if 0 installed packages were added.
+ * - Uses ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) (safe API 21-36).
  */
 class AegisVpnService : VpnService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lifecycleMutex = Mutex()
+    private val sessionGeneration = AtomicLong(0L)
     private var vpnInterface: ParcelFileDescriptor? = null
     private var loopJob: Job? = null
-    private var writeLock = Any()
+    private val writeLock = Any()
     private val running = AtomicBoolean(false)
     private val dnsCache = DnsRamCache()
     private val inflightPrefetches = ConcurrentHashMap.newKeySet<String>()
     private var networkMonitor: VpnNetworkMonitor? = null
 
-    @Volatile private var currentPrefs: AppPreferences = AppPreferences()
     @Volatile private var activeMode: VpnMode = VpnMode.DNS_FILTER
     @Volatile private var activeNetworkKind: NetworkKind = NetworkKind.OTHER
     @Volatile private var dohTemporarilyDisabledUntilMs: Long = 0L
 
-    private val dohClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+    private var dohClientInstance: OkHttpClient? = null
+    private val dohLock = Any()
+
+    private fun getOrCreateDohClient(): OkHttpClient = synchronized(dohLock) {
+        dohClientInstance ?: OkHttpClient.Builder()
             .connectionPool(ConnectionPool(4, 30, TimeUnit.SECONDS))
             .connectTimeout(1200, TimeUnit.MILLISECONDS)
             .readTimeout(1500, TimeUnit.MILLISECONDS)
@@ -108,6 +114,14 @@ class AegisVpnService : VpnService() {
                 ): Socket = delegate.createSocket(address, port, localAddress, localPort).also { protect(it) }
             })
             .build()
+            .also { dohClientInstance = it }
+    }
+
+    private fun closeDohClient() = synchronized(dohLock) {
+        val client = dohClientInstance ?: return
+        runCatching { client.dispatcher.cancelAll() }
+        runCatching { client.connectionPool.evictAll() }
+        dohClientInstance = null
     }
 
     override fun onCreate() {
@@ -125,75 +139,117 @@ class AegisVpnService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val action = intent?.action ?: ACTION_START_DNS_FILTER
-        if (action == ACTION_STOP) {
-            stopVpnInternal(notifyDisconnected = true)
-            stopSelf()
+        val action = intent?.action
+        if (action == null || action == ACTION_STOP ||
+            (action != ACTION_START_DNS_FILTER && action != ACTION_START_GAME_FOCUS)
+        ) {
+            // Never allow sticky null/invalid restarts to leave or rebuild a VPN interface
+            val gen = sessionGeneration.incrementAndGet()
+            stopTunnelLoopOnly()
+            closeDohClient()
+            dnsCache.clear()
+            if (action == ACTION_STOP || !running.get()) {
+                appOrNull()?.let { app ->
+                    app.vpnStateHolder.setDisconnected()
+                    if (action == ACTION_STOP) {
+                        app.appScope.launch { app.refreshSystemVpnState() }
+                    }
+                }
+            }
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            if (gen == sessionGeneration.get()) {
+                stopSelf()
+            }
             return START_NOT_STICKY
         }
 
-        val requestedMode = when (action) {
-            ACTION_START_GAME_FOCUS -> VpnMode.GAME_FOCUS
-            else -> VpnMode.DNS_FILTER
-        }
+        val requestedMode = if (action == ACTION_START_GAME_FOCUS) VpnMode.GAME_FOCUS else VpnMode.DNS_FILTER
+        val gen = sessionGeneration.incrementAndGet()
 
         startForegroundCompat(
             buildNotification(
                 title = "LDP VPN • ${requestedMode.labelVi}",
                 text = if (requestedMode == VpnMode.GAME_FOCUS) {
-                    "Đang chặn nền ứng dụng đã chọn"
+                    "Đang chuẩn bị chế độ Tập trung Game"
                 } else {
-                    "Đang lọc DNS cục bộ"
+                    "Đang khởi động bộ lọc DNS cục bộ"
                 }
             )
         )
 
         serviceScope.launch {
-            val app = appOrNull() ?: run {
-                stopSelf()
-                return@launch
-            }
-            app.domainFilterEngine.loadAssetsIfNeeded(this@AegisVpnService)
-            val prefs = app.preferencesRepository.getSnapshot()
-            currentPrefs = prefs
-            app.domainFilterEngine.updateRules(
-                blockAds = prefs.blockAdsTrackers,
-                blockGambling = prefs.blockGambling,
-                blockPhishing = prefs.blockPhishingMalware,
-                whitelist = prefs.customWhitelist,
-                blacklist = prefs.customBlacklist
-            )
+            lifecycleMutex.withLock {
+                if (gen != sessionGeneration.get()) return@withLock
+                val app = appOrNull() ?: run {
+                    rollbackAndStopSelf(notifyDisconnected = false)
+                    return@withLock
+                }
+                app.domainFilterEngine.loadAssetsIfNeeded(this@AegisVpnService)
+                val prefs = app.preferencesRepository.getSnapshot()
+                app.domainFilterEngine.updateRules(
+                    blockAds = prefs.blockAdsTrackers,
+                    blockGambling = prefs.blockGambling,
+                    blockPhishing = prefs.blockPhishingMalware,
+                    whitelist = prefs.customWhitelist,
+                    blacklist = prefs.customBlacklist
+                )
 
-            stopTunnelLoopOnly()
-            activeMode = requestedMode
-            when (requestedMode) {
-                VpnMode.DNS_FILTER -> startDnsFilterTunnel(app, prefs)
-                VpnMode.GAME_FOCUS -> startGameFocusTunnel(app, prefs)
-                VpnMode.WIREGUARD -> {
-                    stopVpnInternal(notifyDisconnected = false)
-                    stopSelf()
+                stopTunnelLoopOnly()
+                if (gen != sessionGeneration.get()) return@withLock
+                activeMode = requestedMode
+
+                val started = when (requestedMode) {
+                    VpnMode.DNS_FILTER -> startDnsFilterTunnel(app, prefs, gen)
+                    VpnMode.GAME_FOCUS -> startGameFocusTunnel(app, prefs, gen)
+                    VpnMode.WIREGUARD -> false
+                }
+                if (!started) {
+                    rollbackAndStopSelf(notifyDisconnected = false)
+                } else {
+                    app.refreshSystemVpnState()
                 }
             }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onRevoke() {
-        stopVpnInternal(notifyDisconnected = true)
+        sessionGeneration.incrementAndGet()
+        stopTunnelLoopOnly()
+        closeDohClient()
+        dnsCache.clear()
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        appOrNull()?.vpnStateHolder?.setDisconnected()
         appOrNull()?.onUnexpectedTunnelDrop()
         stopSelf()
         super.onRevoke()
     }
 
     override fun onDestroy() {
+        sessionGeneration.incrementAndGet()
         networkMonitor?.stop()
         networkMonitor = null
-        stopVpnInternal(notifyDisconnected = false)
+        stopTunnelLoopOnly()
+        closeDohClient()
+        dnsCache.clear()
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         serviceScope.cancel()
         super.onDestroy()
     }
 
-    private fun startDnsFilterTunnel(app: AegisApplication, prefs: AppPreferences) {
+    private fun rollbackAndStopSelf(notifyDisconnected: Boolean) {
+        stopTunnelLoopOnly()
+        closeDohClient()
+        dnsCache.clear()
+        if (notifyDisconnected) {
+            appOrNull()?.vpnStateHolder?.setDisconnected()
+        }
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun startDnsFilterTunnel(app: AegisApplication, prefs: AppPreferences, gen: Long): Boolean {
+        if (gen != sessionGeneration.get()) return false
         app.vpnStateHolder.setConnecting(VpnMode.DNS_FILTER, prefs.dnsProvider.label)
         val pfd = try {
             val builder = Builder()
@@ -209,10 +265,8 @@ class AegisVpnService : VpnService() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 builder.setMetered(false)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                builder.allowFamily(OsConstants.AF_INET)
-                builder.allowFamily(OsConstants.AF_INET6)
-            }
+            builder.allowFamily(OsConstants.AF_INET)
+            builder.allowFamily(OsConstants.AF_INET6)
             // Only addDisallowedApplication() in DNS_FILTER mode
             runCatching { builder.addDisallowedApplication(packageName) }
             for (pkg in filterInstalled(prefs.vpnBypassApps)) {
@@ -220,15 +274,16 @@ class AegisVpnService : VpnService() {
             }
             builder.establish()
         } catch (t: Throwable) {
-            app.vpnStateHolder.setError(t.message ?: "Không thể tạo giao diện VPN DNS")
-            stopSelf()
-            return
+            app.vpnStateHolder.setError(t.message ?: "Không thể tạo giao diện VPN DNS.")
+            return false
         }
 
-        if (pfd == null) {
-            app.vpnStateHolder.setError("Quyền VPN chưa sẵn sàng.")
-            stopSelf()
-            return
+        if (pfd == null || gen != sessionGeneration.get()) {
+            runCatching { pfd?.close() }
+            if (pfd == null) {
+                app.vpnStateHolder.setError("Quyền VPN chưa sẵn sàng.")
+            }
+            return false
         }
 
         vpnInterface = pfd
@@ -251,14 +306,20 @@ class AegisVpnService : VpnService() {
         loopJob = serviceScope.launch {
             runDnsLoop(app, pfd)
         }
+        return true
     }
 
-    private fun startGameFocusTunnel(app: AegisApplication, prefs: AppPreferences) {
-        val blockedInstalled = filterInstalled(prefs.gameFocusBlockedApps)
+    private fun startGameFocusTunnel(app: AegisApplication, prefs: AppPreferences, gen: Long): Boolean {
+        if (gen != sessionGeneration.get()) return false
+        val blockedInstalled = resolveGameFocusAllowedPackages(
+            selectedPackages = prefs.gameFocusBlockedApps,
+            ownPackageName = packageName,
+            isInstalled = ::isPackageInstalled
+        )
         if (blockedInstalled.isEmpty()) {
-            app.vpnStateHolder.setError("Chọn ít nhất 1 ứng dụng nền cần chặn ở tab Game & Bộ lọc.")
-            stopSelf()
-            return
+            app.vpnStateHolder.setDisconnected()
+            app.vpnStateHolder.setError(GAME_FOCUS_EMPTY_ERROR)
+            return false
         }
 
         app.vpnStateHolder.setConnecting(VpnMode.GAME_FOCUS, "Chặn ${blockedInstalled.size} app")
@@ -271,21 +332,32 @@ class AegisVpnService : VpnService() {
                 .addAddress("fd00:99::1", 128)
                 .addRoute("::", 0)
 
-            // Only addAllowedApplication() in GAME_FOCUS mode — unselected games bypass 100%
+            // CRITICAL SAFETY LOCK: count packages actually accepted by Builder before establish()
+            var addedCount = 0
             for (pkg in blockedInstalled) {
-                runCatching { builder.addAllowedApplication(pkg) }
+                if (runCatching { builder.addAllowedApplication(pkg) }.isSuccess) {
+                    addedCount++
+                }
+            }
+            if (addedCount == 0) {
+                app.vpnStateHolder.setDisconnected()
+                app.vpnStateHolder.setError(GAME_FOCUS_EMPTY_ERROR)
+                return false
             }
             builder.establish()
         } catch (t: Throwable) {
-            app.vpnStateHolder.setError(t.message ?: "Không thể bật chế độ Tập trung Game")
-            stopSelf()
-            return
+            app.vpnStateHolder.setDisconnected()
+            app.vpnStateHolder.setError(t.message ?: "Không thể bật chế độ Tập trung Game.")
+            return false
         }
 
-        if (pfd == null) {
-            app.vpnStateHolder.setError("Quyền VPN chưa sẵn sàng.")
-            stopSelf()
-            return
+        if (pfd == null || gen != sessionGeneration.get()) {
+            runCatching { pfd?.close() }
+            if (pfd == null) {
+                app.vpnStateHolder.setDisconnected()
+                app.vpnStateHolder.setError("Quyền VPN chưa sẵn sàng.")
+            }
+            return false
         }
 
         vpnInterface = pfd
@@ -293,10 +365,9 @@ class AegisVpnService : VpnService() {
         app.vpnStateHolder.setGameFocusConnected(blockedInstalled.size)
         updateNotification(
             "LDP VPN • Tập trung Game",
-            "Đang chặn mạng nền ${blockedInstalled.size} ứng dụng (game chạy trực tiếp)"
+            "Đang chặn mạng nền ${blockedInstalled.size} app (game chạy trực tiếp)"
         )
 
-        // Pure blackhole sink loop: zero parsing, near-zero CPU/RAM
         loopJob = serviceScope.launch {
             val input = FileInputStream(pfd.fileDescriptor)
             val buffer = ByteArray(2048)
@@ -309,6 +380,7 @@ class AegisVpnService : VpnService() {
                 // Closed normally on stop
             }
         }
+        return true
     }
 
     private fun runDnsLoop(app: AegisApplication, pfd: ParcelFileDescriptor) {
@@ -321,7 +393,6 @@ class AegisVpnService : VpnService() {
                 val len = input.read(readBuf)
                 if (len <= 0) continue
 
-                // Instant TCP RST for TCP/53 probes so apps fall back to UDP/53 smoothly
                 val rst = DnsPacketProcessor.buildTcpDnsResetPacket(readBuf, len)
                 if (rst != null) {
                     writePacket(output, rst)
@@ -340,10 +411,7 @@ class AegisVpnService : VpnService() {
 
     private fun handleDnsQuery(app: AegisApplication, output: FileOutputStream, query: ParsedDnsQuery) {
         if (!running.get()) return
-
-        // Refresh latest prefs snapshot cheaply from Application memory
         val prefs = app.latestPreferences
-        currentPrefs = prefs
 
         val blockCategory = app.domainFilterEngine.evaluate(query.domain)
         if (blockCategory != BlockCategory.NONE) {
@@ -377,7 +445,9 @@ class AegisVpnService : VpnService() {
         if (!inflightPrefetches.add(key)) return
         serviceScope.launch {
             try {
-                val refreshed = resolveUpstream(appOrNull() ?: return@launch, prefs, query)
+                val app = appOrNull() ?: return@launch
+                if (!running.get()) return@launch
+                val refreshed = resolveUpstream(app, prefs, query)
                 if (refreshed != null) {
                     dnsCache.put(query.domain, query.qType, refreshed)
                 }
@@ -404,7 +474,6 @@ class AegisVpnService : VpnService() {
                 )
                 return dohReply
             } else {
-                // Cool down DoH briefly on TLS/captive-portal errors (helps Android 5-7 smoothness)
                 dohTemporarilyDisabledUntilMs = now + 20_000L
             }
         }
@@ -442,7 +511,7 @@ class AegisVpnService : VpnService() {
                 .header("Accept", "application/dns-message")
                 .post(dnsPayload.toRequestBody(DOH_MEDIA_TYPE))
                 .build()
-            dohClient.newCall(req).execute().use { resp ->
+            getOrCreateDohClient().newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return null
                 val bytes = resp.body?.bytes() ?: return null
                 if (!DnsPacketProcessor.isValidDnsResponse(bytes, expectedTxId, bytes.size)) {
@@ -466,36 +535,28 @@ class AegisVpnService : VpnService() {
         running.set(false)
         loopJob?.cancel()
         loopJob = null
-        runCatching { vpnInterface?.close() }
+        val pfd = vpnInterface
         vpnInterface = null
+        runCatching { pfd?.close() }
     }
 
-    private fun stopVpnInternal(notifyDisconnected: Boolean) {
-        stopTunnelLoopOnly()
-        dnsCache.clear()
-        if (notifyDisconnected) {
-            appOrNull()?.vpnStateHolder?.setDisconnected()
+    private fun isPackageInstalled(pkg: String): Boolean = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(pkg, 0)
         }
-    }
+        true
+    }.getOrDefault(false)
 
     private fun filterInstalled(packages: Set<String>): List<String> {
         if (packages.isEmpty()) return emptyList()
-        val pm = packageManager
         return packages.asSequence()
             .map { it.trim() }
             .filter { it.isNotBlank() && it != packageName }
             .distinct()
-            .filter { pkg ->
-                runCatching {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0L))
-                    } else {
-                        @Suppress("DEPRECATION")
-                        pm.getPackageInfo(pkg, 0)
-                    }
-                    true
-                }.getOrDefault(false)
-            }
+            .filter(::isPackageInstalled)
             .toList()
     }
 
@@ -561,9 +622,28 @@ class AegisVpnService : VpnService() {
         const val ACTION_START_DNS_FILTER = "com.example.vpn.ACTION_START_DNS_FILTER"
         const val ACTION_START_GAME_FOCUS = "com.example.vpn.ACTION_START_GAME_FOCUS"
         const val ACTION_STOP = "com.example.vpn.ACTION_STOP"
+        const val GAME_FOCUS_EMPTY_ERROR =
+            "Chưa có ứng dụng nền hợp lệ để chặn. Hãy chọn ít nhất 1 ứng dụng ở tab Game & Bộ lọc."
         private const val CHANNEL_ID = "ldp_vpn_status"
         private const val NOTIFICATION_ID = 1001
         private val DOH_MEDIA_TYPE = "application/dns-message".toMediaType()
+
+        /**
+         * Pure safety helper: strips blank entries, self package, duplicates, and uninstalled apps.
+         * Never allow Game Focus 0.0.0.0/0 blackhole establishment when this returns empty.
+         */
+        internal fun resolveGameFocusAllowedPackages(
+            selectedPackages: Set<String>,
+            ownPackageName: String,
+            isInstalled: (String) -> Boolean
+        ): List<String> {
+            return selectedPackages.asSequence()
+                .map { it.trim() }
+                .filter { it.isNotBlank() && it != ownPackageName }
+                .distinct()
+                .filter(isInstalled)
+                .toList()
+        }
 
         fun startMode(context: Context, mode: VpnMode) {
             val intent = Intent(context, AegisVpnService::class.java).apply {

@@ -48,6 +48,9 @@ data class VpnRuntimeState(
     val cacheHits: Long = 0L,
     val networkQuality: NetworkQualityResult? = null,
     val isMeasuringNetwork: Boolean = false,
+    val isRacingDns: Boolean = false,
+    val lastDnsRaceSummary: String? = null,
+    val isSystemVpnStuck: Boolean = false,
     val networkTransportLabel: String = "",
     val connectedSinceMs: Long = 0L,
     val errorMessage: String? = null
@@ -202,6 +205,18 @@ class VpnStateHolder {
 
     fun setNetworkQuality(result: NetworkQualityResult?) {
         _state.update { it.copy(networkQuality = result, isMeasuringNetwork = false) }
+    }
+
+    fun setRacingDns(racing: Boolean) {
+        _state.update { it.copy(isRacingDns = racing) }
+    }
+
+    fun setDnsRaceResult(summary: String?) {
+        _state.update { it.copy(lastDnsRaceSummary = summary, isRacingDns = false) }
+    }
+
+    fun setSystemVpnStuck(stuck: Boolean) {
+        _state.update { it.copy(isSystemVpnStuck = stuck) }
     }
 
     fun setDisconnected() {

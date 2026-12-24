@@ -4,9 +4,9 @@ import android.app.Application
 import com.example.data.preferences.AppPreferences
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.preferences.VpnMode
-import com.example.update.AppUpdateManager
 import com.example.vpn.AegisVpnService
 import com.example.vpn.DomainFilterEngine
+import com.example.vpn.SystemVpnStateHelper
 import com.example.vpn.VpnStateHolder
 import com.example.vpn.WireGuardTunnelManager
 import kotlinx.coroutines.CoroutineScope
@@ -30,8 +30,6 @@ class AegisApplication : Application() {
         private set
     lateinit var wireGuardTunnelManager: WireGuardTunnelManager
         private set
-    lateinit var appUpdateManager: AppUpdateManager
-        private set
 
     @Volatile
     var latestPreferences: AppPreferences = AppPreferences()
@@ -49,7 +47,6 @@ class AegisApplication : Application() {
             stateHolder = vpnStateHolder,
             onUnexpectedDrop = { onUnexpectedTunnelDrop() }
         )
-        appUpdateManager = AppUpdateManager(this)
 
         // Non-blocking background sync of preferences & asset lists (never blocks Frame 1)
         appScope.launch {
@@ -67,6 +64,13 @@ class AegisApplication : Application() {
         appScope.launch {
             domainFilterEngine.loadAssetsIfNeeded(this@AegisApplication)
         }
+        refreshSystemVpnState()
+    }
+
+    fun refreshSystemVpnState() {
+        val sysActive = SystemVpnStateHelper.isSystemVpnActive(this)
+        val appActive = vpnStateHolder.state.value.isActive
+        vpnStateHolder.setSystemVpnStuck(sysActive && !appActive)
     }
 
     suspend fun startPreferredVpnMode(overrideMode: VpnMode? = null) {
@@ -76,7 +80,6 @@ class AegisApplication : Application() {
             if (overrideMode != null && overrideMode != prefs.vpnMode) {
                 preferencesRepository.setVpnMode(targetMode)
             }
-            preferencesRepository.setDesiredActive(true)
 
             // Guarantee strictly 1 active VPN service/tunnel at any time
             if (targetMode == VpnMode.WIREGUARD) {
@@ -84,27 +87,27 @@ class AegisApplication : Application() {
                 delay(220L)
                 if (prefs.wireGuardConfigText.isBlank()) {
                     vpnStateHolder.setError("Chưa có cấu hình WireGuard (.conf). Hãy nhập hoặc dán cấu hình.")
-                    preferencesRepository.setDesiredActive(false)
+                    refreshSystemVpnState()
                     return
                 }
-                val result = wireGuardTunnelManager.connect(
+                wireGuardTunnelManager.connect(
                     rawConfig = prefs.wireGuardConfigText,
                     profileName = prefs.wireGuardProfileName.ifBlank { "WireGuard.conf" },
                     excludedPackages = prefs.vpnBypassApps,
                     forceFilterDns = prefs.wgForceFilterDns,
                     filterDnsProvider = prefs.wgFilterDnsProvider,
-                    mtuMode = prefs.wgMtuMode
+                    mtuMode = prefs.wgMtuMode,
+                    ensureKeepAlive25s = prefs.wgKeepAlive25s
                 )
-                if (result.isFailure) {
-                    preferencesRepository.setDesiredActive(false)
-                }
+                refreshSystemVpnState()
             } else {
                 if (wireGuardTunnelManager.isTunnelRunning) {
                     wireGuardTunnelManager.disconnect()
                 }
                 if (targetMode == VpnMode.GAME_FOCUS && prefs.gameFocusBlockedApps.isEmpty()) {
-                    vpnStateHolder.setError("Chọn ít nhất 1 ứng dụng nền cần chặn trong tab Game & Bộ lọc.")
-                    preferencesRepository.setDesiredActive(false)
+                    vpnStateHolder.setDisconnected()
+                    vpnStateHolder.setError(AegisVpnService.GAME_FOCUS_EMPTY_ERROR)
+                    refreshSystemVpnState()
                     return
                 }
                 AegisVpnService.startMode(this, targetMode)
@@ -114,18 +117,27 @@ class AegisApplication : Application() {
 
     suspend fun stopAllVpn() {
         modeSwitchMutex.withLock {
-            preferencesRepository.setDesiredActive(false)
             if (wireGuardTunnelManager.isTunnelRunning) {
                 wireGuardTunnelManager.disconnect()
             }
             AegisVpnService.stop(this)
             vpnStateHolder.setDisconnected()
+            delay(250L)
+            refreshSystemVpnState()
+        }
+    }
+
+    suspend fun emergencyStopVpn() {
+        modeSwitchMutex.withLock {
+            runCatching { wireGuardTunnelManager.disconnect() }
+            runCatching { AegisVpnService.stop(this) }
+            vpnStateHolder.setDisconnected()
+            delay(350L)
+            refreshSystemVpnState()
         }
     }
 
     fun onUnexpectedTunnelDrop() {
-        appScope.launch {
-            preferencesRepository.setDesiredActive(false)
-        }
+        refreshSystemVpnState()
     }
 }
