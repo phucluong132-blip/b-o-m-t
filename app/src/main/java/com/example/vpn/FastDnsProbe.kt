@@ -28,8 +28,8 @@ enum class NetworkKind(val labelVi: String) {
 object FastDnsProbe {
 
     private const val DNS_PORT = 53
-    private const val MAX_RACE_TIMEOUT_MS = 1400
-    private const val MAX_PROBE_TIMEOUT_MS = 1200
+    private const val MAX_RACE_TIMEOUT_MS = 1500
+    private const val MAX_PROBE_TIMEOUT_MS = 1500
 
     private val preferredIpByNetwork = ConcurrentHashMap<NetworkKind, String>()
     private val raceExecutor = Executors.newCachedThreadPool { r ->
@@ -236,16 +236,16 @@ object FastDnsProbe {
     }
 
     /**
-     * Runs a short burst of real UDP DNS queries (default 4 probes, <= 1.2s each)
-     * and computes true avg latency (ms), jitter (ms), and packet loss (%).
+     * Runs a short burst of real UDP DNS queries (default 6 probes, <= 1.5s each)
+     * and computes true avg latency (ms), jitter (ms), packet loss (%), and verdict.
      */
     suspend fun measureNetworkQuality(
         targetDnsIp: String,
-        probeCount: Int = 4,
+        probeCount: Int = 6,
         timeoutMs: Int = MAX_PROBE_TIMEOUT_MS,
         protectSocket: (DatagramSocket) -> Boolean = { true }
     ): NetworkQualityResult = withContext(Dispatchers.IO) {
-        val count = probeCount.coerceIn(2, 6)
+        val count = probeCount.coerceIn(2, 8)
         val samples = ArrayList<Int>(count)
         for (i in 0 until count) {
             val txId = (txSeq.incrementAndGet() and 0xFFFF)
@@ -280,7 +280,8 @@ object FastDnsProbe {
                 avgLatencyMs = null,
                 jitterMs = null,
                 packetLossPercent = 100,
-                responded = false
+                responded = false,
+                verdictVi = classifyQuality(null, null, 100, false)
             )
         }
         val avg = (rttSamplesMs.sum().toDouble() / received).toInt()
@@ -298,8 +299,21 @@ object FastDnsProbe {
             avgLatencyMs = avg,
             jitterMs = jitter,
             packetLossPercent = lossPct,
-            responded = true
+            responded = true,
+            verdictVi = classifyQuality(avg, jitter, lossPct, true)
         )
+    }
+
+    fun classifyQuality(
+        avgLatencyMs: Int?,
+        jitterMs: Int?,
+        packetLossPercent: Int,
+        responded: Boolean
+    ): String {
+        if (!responded || avgLatencyMs == null) return "Không phản hồi"
+        if (packetLossPercent >= 20) return "Rớt gói, nên đổi 4G ↔ Wi-Fi"
+        if ((jitterMs ?: 0) >= 35) return "Jitter cao, dễ giật ping"
+        return "Ổn định để chơi"
     }
 
     fun buildProbeQueryPacket(txId: Int, domain: String): ByteArray {

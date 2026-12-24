@@ -194,6 +194,24 @@ object DnsPacketProcessor {
         return out
     }
 
+    /**
+     * Builds an immediate NOERROR empty response (NODATA) useful when suppressing AAAA/IPv6
+     * DNS lookups to avoid long browser timeouts or IPv6 DNS leaks.
+     */
+    fun buildNoDataResponse(query: ParsedDnsQuery): ByteArray {
+        val qEnd = query.questionEndOffset.coerceIn(12, query.dnsPayload.size)
+        val out = ByteArray(qEnd)
+        System.arraycopy(query.dnsPayload, 0, out, 0, qEnd)
+        val reqRd = query.dnsPayload[2].toInt() and 0x01
+        out[2] = (0x80 or reqRd).toByte()
+        out[3] = 0x80.toByte() // RA = 1, RCODE = 0 (NOERROR)
+        out[4] = 0x00; out[5] = 0x01
+        out[6] = 0x00; out[7] = 0x00
+        out[8] = 0x00; out[9] = 0x00
+        out[10] = 0x00; out[11] = 0x00
+        return out
+    }
+
     fun buildUdpResponsePacket(query: ParsedDnsQuery, dnsResponse: ByteArray): ByteArray {
         return if (query.isIpv6) {
             buildIpv6UdpPacket(
@@ -220,6 +238,9 @@ object DnsPacketProcessor {
     fun buildTcpDnsResetPacket(packet: ByteArray, length: Int): ByteArray? {
         if (length < 40) return null
         val version = (packet[0].toInt() ushr 4) and 0x0F
+        if (version == 6) {
+            return buildTcpDnsResetPacketV6(packet, length)
+        }
         if (version != 4) return null
         val ihl = (packet[0].toInt() and 0x0F) * 4
         if (ihl < 20 || length < ihl + 20) return null
@@ -252,6 +273,36 @@ object DnsPacketProcessor {
         return out
     }
 
+    private fun buildTcpDnsResetPacketV6(packet: ByteArray, length: Int): ByteArray? {
+        if (length < 60) return null
+        if ((packet[6].toInt() and 0xFF) != PROTO_TCP) return null
+        val dstPort = readU16(packet, 42)
+        if (dstPort != DNS_PORT) return null
+        val flags = packet[53].toInt() and 0xFF
+        val isSyn = (flags and 0x02) != 0
+        val isRst = (flags and 0x04) != 0
+        if (!isSyn || isRst) return null
+
+        val srcPort = readU16(packet, 40)
+        val seqNum = readU32(packet, 44)
+        val out = ByteArray(60)
+        out[0] = 0x60.toByte()
+        writeU16(out, 4, 20)
+        out[6] = PROTO_TCP.toByte()
+        out[7] = 64.toByte()
+        System.arraycopy(packet, 24, out, 8, 16)
+        System.arraycopy(packet, 8, out, 24, 16)
+
+        writeU16(out, 40, dstPort)
+        writeU16(out, 42, srcPort)
+        writeU32(out, 44, 0L)
+        writeU32(out, 48, (seqNum + 1L) and 0xFFFFFFFFL)
+        out[52] = 0x50.toByte()
+        out[53] = 0x14.toByte() // RST + ACK
+        writeU16(out, 56, computeL4ChecksumV6(out, 40, 20, PROTO_TCP))
+        return out
+    }
+
     private fun buildIpv4UdpPacket(
         srcIp: ByteArray,
         dstIp: ByteArray,
@@ -274,8 +325,10 @@ object DnsPacketProcessor {
         writeU16(out, 20, srcPort)
         writeU16(out, 22, dstPort)
         writeU16(out, 24, udpLen)
-        writeU16(out, 26, 0) // UDP checksum optional on IPv4
+        writeU16(out, 26, 0)
         System.arraycopy(payload, 0, out, 28, payload.size)
+        val udpCsum = computeUdpChecksumV4(out, 20, udpLen)
+        writeU16(out, 26, if (udpCsum == 0) 0xFFFF else udpCsum)
         return out
     }
 
@@ -333,15 +386,34 @@ object DnsPacketProcessor {
         return sum.inv() and 0xFFFF
     }
 
-    private fun computeUdpChecksumV6(buf: ByteArray, udpOffset: Int, udpLen: Int): Int {
+    private fun computeUdpChecksumV4(buf: ByteArray, udpOffset: Int, udpLen: Int): Int {
         var sum = 0
-        for (i in 8 until 40 step 2) sum += readU16(buf, i)
-        sum += udpLen
+        for (i in 12 until 20 step 2) sum += readU16(buf, i)
         sum += PROTO_UDP
+        sum += udpLen
         var i = udpOffset
         while (i < udpOffset + udpLen) {
             val hi = buf[i].toInt() and 0xFF
             val lo = if (i + 1 < udpOffset + udpLen) buf[i + 1].toInt() and 0xFF else 0
+            sum += (hi shl 8) or lo
+            i += 2
+        }
+        while ((sum ushr 16) != 0) sum = (sum and 0xFFFF) + (sum ushr 16)
+        return sum.inv() and 0xFFFF
+    }
+
+    private fun computeUdpChecksumV6(buf: ByteArray, udpOffset: Int, udpLen: Int): Int =
+        computeL4ChecksumV6(buf, udpOffset, udpLen, PROTO_UDP)
+
+    private fun computeL4ChecksumV6(buf: ByteArray, l4Offset: Int, l4Len: Int, proto: Int): Int {
+        var sum = 0
+        for (i in 8 until 40 step 2) sum += readU16(buf, i)
+        sum += l4Len
+        sum += proto
+        var i = l4Offset
+        while (i < l4Offset + l4Len) {
+            val hi = buf[i].toInt() and 0xFF
+            val lo = if (i + 1 < l4Offset + l4Len) buf[i + 1].toInt() and 0xFF else 0
             sum += (hi shl 8) or lo
             i += 2
         }

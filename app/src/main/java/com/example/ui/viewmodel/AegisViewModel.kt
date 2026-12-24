@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
@@ -9,11 +10,15 @@ import androidx.lifecycle.viewModelScope
 import com.example.AegisApplication
 import com.example.data.preferences.AppPreferences
 import com.example.data.preferences.DnsProvider
+import com.example.data.preferences.GameFocusDuration
+import com.example.data.preferences.GameLaunchMode
+import com.example.data.preferences.GameProfile
 import com.example.data.preferences.VpnMode
 import com.example.data.preferences.WgMtuMode
 import com.example.system.OemBatteryHelper
 import com.example.system.PrivateDnsAuditHelper
 import com.example.system.PrivateDnsStatusSnapshot
+import com.example.vpn.AegisVpnService
 import com.example.vpn.DomainFilterEngine
 import com.example.vpn.FastDnsProbe
 import com.example.vpn.SystemVpnStateHelper
@@ -32,12 +37,15 @@ import kotlinx.coroutines.withContext
 data class InstalledAppItem(
     val packageName: String,
     val label: String,
-    val isSystemApp: Boolean
+    val isSystemApp: Boolean,
+    val isProtectedSystem: Boolean = false
 )
 
 data class FilterListCounts(
     val adsCount: Int = 0,
     val gamblingCount: Int = 0,
+    val adultCount: Int = 0,
+    val piracyCount: Int = 0,
     val phishingCount: Int = 0
 )
 
@@ -46,7 +54,9 @@ data class MainUiState(
     val runtime: VpnRuntimeState = VpnRuntimeState(),
     val filterCounts: FilterListCounts = FilterListCounts(),
     val installedApps: List<InstalledAppItem> = emptyList(),
+    val protectedPackages: Set<String> = emptySet(),
     val isLoadingApps: Boolean = false,
+    val showSystemApps: Boolean = false,
     val privateDns: PrivateDnsStatusSnapshot = PrivateDnsStatusSnapshot(),
     val isIgnoringBattery: Boolean = true,
     val messageBanner: String? = null
@@ -79,6 +89,8 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                     filterCounts = FilterListCounts(
                         adsCount = app.domainFilterEngine.adsCount,
                         gamblingCount = app.domainFilterEngine.gamblingCount,
+                        adultCount = app.domainFilterEngine.adultCount,
+                        piracyCount = app.domainFilterEngine.piracyCount,
                         phishingCount = app.domainFilterEngine.phishingCount
                     )
                 )
@@ -99,20 +111,27 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshSystemChecks() {
         val pdns = PrivateDnsAuditHelper.evaluateStatus(app)
         val ignoringBattery = OemBatteryHelper.isIgnoringBatteryOptimizations(app)
+        val protectedPkgs = AegisVpnService.collectProtectedSystemPackages(app)
         app.refreshSystemVpnState()
         _uiState.update {
             it.copy(
                 privateDns = pdns,
-                isIgnoringBattery = ignoringBattery
+                isIgnoringBattery = ignoringBattery,
+                protectedPackages = protectedPkgs
             )
         }
+    }
+
+    fun toggleShowSystemApps() {
+        _uiState.update { it.copy(showSystemApps = !it.showSystemApps) }
     }
 
     fun loadInstalledApps() {
         if (_uiState.value.isLoadingApps) return
         _uiState.update { it.copy(isLoadingApps = true) }
         viewModelScope.launch {
-            val apps = withContext(Dispatchers.IO) {
+            val (protectedPkgs, apps) = withContext(Dispatchers.IO) {
+                val protected = AegisVpnService.collectProtectedSystemPackages(app)
                 val pm = app.packageManager
                 val list = runCatching {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -123,27 +142,31 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }.getOrDefault(emptyList())
 
-                list.asSequence()
+                val items = list.asSequence()
                     .filter { it.packageName != app.packageName }
-                    .filter { info ->
-                        val isSys = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-                        val hasLauncher = pm.getLaunchIntentForPackage(info.packageName) != null
-                        !isSys || hasLauncher
-                    }
                     .map { info ->
                         val label = runCatching { pm.getApplicationLabel(info).toString() }
                             .getOrDefault(info.packageName)
-                        val isSys = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                        val isSys = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
+                            pm.getLaunchIntentForPackage(info.packageName) == null
                         InstalledAppItem(
                             packageName = info.packageName,
                             label = label,
-                            isSystemApp = isSys
+                            isSystemApp = isSys,
+                            isProtectedSystem = protected.contains(info.packageName)
                         )
                     }
                     .sortedBy { it.label.lowercase() }
                     .toList()
+                protected to items
             }
-            _uiState.update { it.copy(installedApps = apps, isLoadingApps = false) }
+            _uiState.update {
+                it.copy(
+                    protectedPackages = protectedPkgs,
+                    installedApps = apps,
+                    isLoadingApps = false
+                )
+            }
         }
     }
 
@@ -171,8 +194,26 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun reconnectWireGuard() {
+        viewModelScope.launch {
+            app.reconnectWireGuard()
+            setBanner("Đang kết nối lại WireGuard...")
+        }
+    }
+
+    fun applyHighSecurityPreset() {
+        viewModelScope.launch {
+            app.applyHighSecurityPreset()
+            setBanner("Đã bật Bảo mật cao: AdGuard Family + DoH + đủ 5 nhóm lọc + chống rò DNS IPv6.")
+        }
+    }
+
     fun openSystemVpnSettings() {
         SystemVpnStateHelper.openSystemVpnSettings(app)
+    }
+
+    fun openDndSettings() {
+        SystemVpnStateHelper.openDndSettings(app)
     }
 
     fun selectMode(mode: VpnMode) {
@@ -185,21 +226,19 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectDnsProvider(provider: DnsProvider) {
-        viewModelScope.launch {
-            prefsRepo.setDnsProvider(provider)
-        }
+        viewModelScope.launch { prefsRepo.setDnsProvider(provider) }
     }
 
     fun setDnsRaceEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            prefsRepo.setDnsRaceEnabled(enabled)
-        }
+        viewModelScope.launch { prefsRepo.setDnsRaceEnabled(enabled) }
     }
 
     fun setPreferDoh(enabled: Boolean) {
-        viewModelScope.launch {
-            prefsRepo.setPreferDoh(enabled)
-        }
+        viewModelScope.launch { prefsRepo.setPreferDoh(enabled) }
+    }
+
+    fun setBlockIpv6DnsLeak(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setBlockIpv6DnsLeak(enabled) }
     }
 
     fun setBlockAds(enabled: Boolean) {
@@ -208,6 +247,14 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setBlockGambling(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setBlockGambling(enabled) }
+    }
+
+    fun setBlockAdult(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setBlockAdultNsfw(enabled) }
+    }
+
+    fun setBlockPiracy(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setBlockPiracySpam(enabled) }
     }
 
     fun setBlockPhishing(enabled: Boolean) {
@@ -244,12 +291,54 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun toggleGameFocusBlockedApp(pkg: String) {
-        viewModelScope.launch { prefsRepo.toggleGameFocusBlockedApp(pkg) }
+    fun setGameFocusDuration(duration: GameFocusDuration) {
+        viewModelScope.launch { prefsRepo.setGameFocusDuration(duration) }
     }
 
     fun toggleVpnBypassApp(pkg: String) {
         viewModelScope.launch { prefsRepo.toggleVpnBypassApp(pkg) }
+    }
+
+    fun clearVpnBypassApps() {
+        viewModelScope.launch {
+            prefsRepo.clearVpnBypassApps()
+            setBanner("Đã bỏ chọn toàn bộ ứng dụng được bỏ qua.")
+        }
+    }
+
+    fun upsertGameProfile(item: InstalledAppItem, launchMode: GameLaunchMode) {
+        viewModelScope.launch {
+            prefsRepo.upsertGameProfile(
+                GameProfile(packageName = item.packageName, label = item.label, launchMode = launchMode)
+            )
+            setBanner("Đã lưu hồ sơ ${item.label} (${launchMode.shortLabel}).")
+        }
+    }
+
+    fun removeGameProfile(packageName: String) {
+        viewModelScope.launch {
+            prefsRepo.removeGameProfile(packageName)
+        }
+    }
+
+    fun launchGameWithProfile(profile: GameProfile) {
+        viewModelScope.launch {
+            val error = app.prepareAndLaunchGame(profile)
+            if (error != null) {
+                setBanner(error)
+                return@launch
+            }
+            val launchIntent = runCatching {
+                app.packageManager.getLaunchIntentForPackage(profile.packageName)?.apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }.getOrNull()
+            if (launchIntent != null && runCatching { app.startActivity(launchIntent) }.isSuccess) {
+                setBanner("Đang mở ${profile.label} (${profile.launchMode.shortLabel})...")
+            } else {
+                setBanner("Không thể mở ${profile.label} trên thiết bị.")
+            }
+        }
     }
 
     fun saveWireGuardConfig(profileName: String, rawConfig: String): Boolean {
@@ -261,7 +350,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             prefsRepo.saveWireGuardConfig(
                 profileName = profileName.ifBlank { parsed.getOrThrow().endpoint },
-                rawConfig = rawConfig
+                rawConfig = parsed.getOrThrow().rawConfig
             )
             setBanner("Đã lưu cấu hình WireGuard (${parsed.getOrThrow().endpoint}).")
         }
@@ -327,7 +416,11 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             ?: _uiState.value.prefs.dnsProvider.primaryIp
         app.vpnStateHolder.setMeasuringNetwork(true)
         viewModelScope.launch {
-            val result = FastDnsProbe.measureNetworkQuality(targetDnsIp = targetIp)
+            val result = FastDnsProbe.measureNetworkQuality(
+                targetDnsIp = targetIp,
+                probeCount = 6,
+                timeoutMs = 1500
+            )
             app.vpnStateHolder.setNetworkQuality(result)
         }
     }
@@ -347,11 +440,30 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         OemBatteryHelper.openOemAutoStartSettings(app)
     }
 
+    fun notifyMessage(msg: String) {
+        setBanner(msg)
+    }
+
     fun clearBanner() {
         _uiState.update { it.copy(messageBanner = null) }
     }
 
     private fun setBanner(msg: String) {
         _uiState.update { it.copy(messageBanner = msg) }
+    }
+
+    companion object {
+        private val KNOWN_GAME_HINTS = listOf(
+            "free fire", "freefire", "fc mobile", "fifa", "liên quân", "lien quan",
+            "arena of valor", "pubg", "bgmi", "call of duty", "roblox", "genshin",
+            "honkai", "mobile legends", "mlbb", "wild rift", "valorant", "clash",
+            "minecraft", "efootball", "pes", "garena", "com.dts.freefire",
+            "com.ea.gp.fifamobile", "com.garena.game.kgvn", "com.tencent.ig"
+        )
+
+        fun isLikelyGame(item: InstalledAppItem): Boolean {
+            val haystack = "${item.label} ${item.packageName}".lowercase()
+            return KNOWN_GAME_HINTS.any { haystack.contains(it) }
+        }
     }
 }

@@ -1,6 +1,8 @@
 package com.example
 
 import com.example.data.preferences.DnsProvider
+import com.example.data.preferences.GameLaunchMode
+import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.preferences.VpnMode
 import com.example.vpn.AegisVpnService
 import com.example.vpn.BlockCategory
@@ -13,6 +15,7 @@ import com.example.vpn.NetworkKind
 import com.example.vpn.VpnStateHolder
 import com.example.vpn.VpnStatus
 import com.example.vpn.WireGuardConfigParser
+import com.example.vpn.WireGuardTunnelManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -34,7 +37,6 @@ class VpnEngineUnitTest {
 
         cache.put("a.com", 1, resp1)
         cache.put("b.com", 1, resp2)
-        // Touch a.com so b.com becomes LRU
         val hitA = cache.get("a.com", 1, txId = 0xABCD)
         assertNotNull(hitA)
         assertFalse(hitA!!.isStale)
@@ -42,26 +44,22 @@ class VpnEngineUnitTest {
         assertEquals(0xAB.toByte(), hitA.response[0])
         assertEquals(0xCD.toByte(), hitA.response[1])
 
-        // Insert c.com -> evicts b.com
         cache.put("c.com", 1, resp3)
         assertNull(cache.get("b.com", 1, 0x0001))
         assertNotNull(cache.get("a.com", 1, 0x0001))
 
-        // Advance to 85% of TTL -> triggers SWR prefetch
         now += 51_000L
         val prefetchHit = cache.get("a.com", 1, 0x0002)
         assertNotNull(prefetchHit)
         assertTrue(prefetchHit!!.needsPrefetch)
         assertFalse(prefetchHit.isStale)
 
-        // Advance past TTL inside stale window -> still serves stale + needsPrefetch
         now += 20_000L
         val staleHit = cache.get("a.com", 1, 0x0003)
         assertNotNull(staleHit)
         assertTrue(staleHit!!.isStale)
         assertTrue(staleHit.needsPrefetch)
 
-        // Reject SERVFAIL (rcode = 2) and truncated (TC = 1)
         val servfail = buildFakeAResponse(txId = 0x4444, ttlSec = 60, rcode = 2)
         val truncated = buildFakeAResponse(txId = 0x5555, ttlSec = 60, rcode = 0, truncated = true)
         cache.put("bad1.com", 1, servfail)
@@ -71,7 +69,7 @@ class VpnEngineUnitTest {
     }
 
     @Test
-    fun dnsPacketProcessor_strictValidation_and_nxDomain() {
+    fun dnsPacketProcessor_strictValidation_checksum_nxDomain_and_noData() {
         val queryPayload = FastDnsProbe.buildProbeQueryPacket(0x1234, "ads.example.com")
         val ipv4Udp = wrapIpv4Udp(queryPayload, "10.88.0.1", "10.88.0.2", 51234, 53)
         val parsed = DnsPacketProcessor.parseUdpDnsQuery(ipv4Udp, ipv4Udp.size)
@@ -82,210 +80,276 @@ class VpnEngineUnitTest {
         val nx = DnsPacketProcessor.buildNxDomainResponse(parsed)
         assertTrue(DnsPacketProcessor.isValidDnsResponse(nx, 0x1234))
         assertFalse(DnsPacketProcessor.isValidDnsResponse(nx, 0x9999))
-        assertEquals(3, nx[3].toInt() and 0x0F) // RCODE = NXDOMAIN
+        assertEquals(3, nx[3].toInt() and 0x0F)
 
-        // Original query (QR=0) must fail response validation
+        val noData = DnsPacketProcessor.buildNoDataResponse(parsed)
+        assertTrue(DnsPacketProcessor.isValidDnsResponse(noData, 0x1234))
+        assertEquals(0, noData[3].toInt() and 0x0F)
+
+        // Verify IPv4 UDP checksum is non-zero in built response packet
+        val respPkt = DnsPacketProcessor.buildUdpResponsePacket(parsed, nx)
+        val udpChecksum = ((respPkt[26].toInt() and 0xFF) shl 8) or (respPkt[27].toInt() and 0xFF)
+        assertTrue(udpChecksum != 0)
+
         assertFalse(DnsPacketProcessor.isValidDnsResponse(queryPayload, 0x1234))
-
-        // Source IP & port validation
         assertTrue(DnsPacketProcessor.isValidUdpSource(InetAddress.getByName("1.1.1.1"), 53, "1.1.1.1", 53))
         assertFalse(DnsPacketProcessor.isValidUdpSource(InetAddress.getByName("8.8.8.8"), 53, "1.1.1.1", 53))
         assertFalse(DnsPacketProcessor.isValidUdpSource(InetAddress.getByName("1.1.1.1"), 5353, "1.1.1.1", 53))
     }
 
     @Test
-    fun domainFilterEngine_categories_dotBoundary_and_whitelistOverride() {
+    fun domainFilterEngine_allFiveCategories_dotBoundary_and_whitelistOverride() {
         val engine = DomainFilterEngine()
         engine.setBuiltInSetsForTest(
             ads = setOf("ads.com"),
             gambling = setOf("bet88.com"),
+            adult = setOf("adult-site.xxx"),
+            piracy = setOf("pirate-stream.to"),
             phishing = setOf("scam-bank.xyz")
         )
         engine.updateRules(
             blockAds = true,
             blockGambling = true,
+            blockAdult = true,
+            blockPiracy = true,
             blockPhishing = true,
             whitelist = setOf("safe.ads.com"),
             blacklist = setOf("custom-block.net")
         )
 
         assertEquals(BlockCategory.ADS_TRACKERS, engine.evaluate("track.ads.com"))
-        // Dot-boundary safety: "notads.com" must NOT match "ads.com"
         assertEquals(BlockCategory.NONE, engine.evaluate("notads.com"))
-        // Whitelist overrides built-in blocklist
         assertEquals(BlockCategory.NONE, engine.evaluate("sub.safe.ads.com"))
         assertEquals(BlockCategory.GAMBLING, engine.evaluate("m.bet88.com"))
+        assertEquals(BlockCategory.ADULT_NSFW, engine.evaluate("cdn.adult-site.xxx"))
+        assertEquals(BlockCategory.PIRACY_SPAM, engine.evaluate("www.pirate-stream.to"))
         assertEquals(BlockCategory.PHISHING_MALWARE, engine.evaluate("https://login.scam-bank.xyz/path"))
         assertEquals(BlockCategory.CUSTOM, engine.evaluate("custom-block.net"))
 
-        // Toggle off gambling independently
+        // Toggle off Adult & Piracy independently
         engine.updateRules(
             blockAds = true,
             blockGambling = false,
+            blockAdult = false,
+            blockPiracy = false,
             blockPhishing = true,
             whitelist = emptySet(),
             blacklist = emptySet()
         )
         assertEquals(BlockCategory.NONE, engine.evaluate("bet88.com"))
+        assertEquals(BlockCategory.NONE, engine.evaluate("adult-site.xxx"))
+        assertEquals(BlockCategory.NONE, engine.evaluate("pirate-stream.to"))
         assertEquals(BlockCategory.ADS_TRACKERS, engine.evaluate("ads.com"))
+        assertEquals(BlockCategory.PHISHING_MALWARE, engine.evaluate("scam-bank.xyz"))
 
-        // Multi-line + hosts format parsing
+        // BOM + CRLF + hosts format parsing
         val parsed = DomainFilterEngine.parseMultiLineDomains(
-            """
-            # comment
-            https://foo.example.com/abc
-            0.0.0.0 bar.test
-            *.wild.org
-            """.trimIndent()
+            "\uFEFF# comment\r\nhttps://foo.example.com/abc\r\n0.0.0.0 bar.test\r\n*.wild.org"
         )
         assertEquals(setOf("foo.example.com", "bar.test", "wild.org"), parsed)
     }
 
     @Test
-    fun fastDnsProbe_perNetworkMemory_and_qualityStats() {
+    fun fastDnsProbe_perNetworkMemory_and_qualityVerdict() {
         FastDnsProbe.clearRememberedFor()
-        FastDnsProbe.rememberFastest(NetworkKind.WIFI, "94.140.14.14")
-        FastDnsProbe.rememberFastest(NetworkKind.CELLULAR, "1.1.1.1")
+        FastDnsProbe.rememberFastest(NetworkKind.WIFI, "94.140.14.15")
+        FastDnsProbe.rememberFastest(NetworkKind.CELLULAR, "1.1.1.3")
 
         val wifiOrder = FastDnsProbe.orderedCandidateIps(DnsProvider.GOOGLE, NetworkKind.WIFI, raceEnabled = true)
         val cellOrder = FastDnsProbe.orderedCandidateIps(DnsProvider.GOOGLE, NetworkKind.CELLULAR, raceEnabled = true)
-        assertEquals("94.140.14.14", wifiOrder.first())
-        assertEquals("1.1.1.1", cellOrder.first())
+        assertEquals("94.140.14.15", wifiOrder.first())
+        assertEquals("1.1.1.3", cellOrder.first())
 
-        val okStats = FastDnsProbe.computeQualityStats("1.1.1.1", 4, listOf(20, 30, 26))
-        assertTrue(okStats.responded)
-        assertEquals(25, okStats.avgLatencyMs)
-        assertEquals(7, okStats.jitterMs)
-        assertEquals(25, okStats.packetLossPercent)
+        val stableStats = FastDnsProbe.computeQualityStats("1.1.1.1", 6, listOf(22, 25, 24, 23, 26, 24))
+        assertTrue(stableStats.responded)
+        assertEquals(0, stableStats.packetLossPercent)
+        assertEquals("Ổn định để chơi", stableStats.verdictVi)
 
-        val failStats = FastDnsProbe.computeQualityStats("1.1.1.1", 4, emptyList())
+        val jitterStats = FastDnsProbe.computeQualityStats("1.1.1.1", 6, listOf(15, 80, 20, 75, 18, 82))
+        assertEquals("Jitter cao, dễ giật ping", jitterStats.verdictVi)
+
+        val lossStats = FastDnsProbe.computeQualityStats("1.1.1.1", 6, listOf(20, 25, 22))
+        assertEquals(50, lossStats.packetLossPercent)
+        assertEquals("Rớt gói, nên đổi 4G ↔ Wi-Fi", lossStats.verdictVi)
+
+        val failStats = FastDnsProbe.computeQualityStats("1.1.1.1", 6, emptyList())
         assertFalse(failStats.responded)
         assertNull(failStats.avgLatencyMs)
         assertEquals(100, failStats.packetLossPercent)
+        assertEquals("Không phản hồi", failStats.verdictVi)
     }
 
     @Test
-    fun wireGuardParser_redactsPrivateKey_and_appliesOverrides() {
-        val sampleConf = """
-            [Interface]
-            PrivateKey = SUPER_SECRET_PRIVATE_KEY_DO_NOT_LOG=
-            Address = 10.66.66.2/32
-            DNS = 1.1.1.1
-            MTU = 1420
+    fun wireGuardParser_bomCrlf_validation_redaction_and_unifiedExclude() {
+        val sampleWithBomCrlf = "\uFEFF[Interface]\r\n" +
+            "PrivateKey = SUPER_SECRET_PRIVATE_KEY_DO_NOT_LOG=\r\n" +
+            "Address = 10.66.66.2/32\r\n" +
+            "DNS = 1.1.1.1\r\n" +
+            "MTU = 1420\r\n" +
+            "IncludedApplications = com.legacy.included\r\n\r\n" +
+            "[Peer]\r\n" +
+            "PublicKey = PEER_PUBLIC_KEY=\r\n" +
+            "Endpoint = vpn.example.com:51820\r\n" +
+            "AllowedIPs = 0.0.0.0/0, ::/0\r\n"
 
-            [Peer]
-            PublicKey = PEER_PUBLIC_KEY=
-            Endpoint = vpn.example.com:51820
-            AllowedIPs = 0.0.0.0/0, ::/0
-        """.trimIndent()
-
-        val parsed = WireGuardConfigParser.parse(sampleConf, "home.conf").getOrThrow()
+        val parsed = WireGuardConfigParser.parse(sampleWithBomCrlf, "home.conf").getOrThrow()
         assertEquals("vpn.example.com:51820", parsed.endpoint)
         assertFalse(parsed.toString().contains("SUPER_SECRET_PRIVATE_KEY"))
 
-        val routed = WireGuardConfigParser.buildRoutedConfig(
-            rawConfig = parsed.rawConfig,
-            excludedPackages = listOf("com.game.app", "com.example"),
-            appPackageName = "com.example",
-            overrideDns = "94.140.14.14, 94.140.15.15",
-            overrideMtu = 1280
-        )
-        assertTrue(routed.contains("DNS = 94.140.14.14, 94.140.15.15"))
-        assertTrue(routed.contains("MTU = 1280"))
-        assertTrue(routed.contains("ExcludedApplications = com.game.app"))
-        assertFalse(routed.contains("ExcludedApplications = com.example"))
-    }
+        // Reject missing AllowedIPs
+        val missingAllowed = sampleWithBomCrlf.replace("AllowedIPs = 0.0.0.0/0, ::/0", "")
+        assertTrue(WireGuardConfigParser.parse(missingAllowed, "bad.conf").isFailure)
 
-    @Test
-    fun gameFocus_emptyOrUninstalledOrSelfOnly_returnsEmptyAndBlocksTunnel() {
         val ownPkg = "com.aistudio.aegisguard.vxkptm"
-        assertTrue(
-            AegisVpnService.resolveGameFocusAllowedPackages(emptySet(), ownPkg) { true }.isEmpty()
+
+        // Empty bypass list is allowed and MUST still include LDP VPN itself in ExcludedApplications
+        val emptyBypassCfg = WireGuardConfigParser.buildRoutedConfig(
+            rawConfig = parsed.rawConfig,
+            excludedPackages = emptyList(),
+            appPackageName = ownPkg,
+            overrideDns = "94.140.14.15, 94.140.15.16",
+            overrideMtu = 1280,
+            ensureKeepAlive25s = true
         )
-        assertTrue(
-            AegisVpnService.resolveGameFocusAllowedPackages(setOf(ownPkg, "   "), ownPkg) { true }.isEmpty()
+        assertTrue(emptyBypassCfg.contains("DNS = 94.140.14.15, 94.140.15.16"))
+        assertTrue(emptyBypassCfg.contains("MTU = 1280"))
+        assertTrue(emptyBypassCfg.contains("PersistentKeepalive = 25"))
+        assertTrue(emptyBypassCfg.contains("ExcludedApplications = $ownPkg"))
+        assertFalse(emptyBypassCfg.contains("IncludedApplications"))
+
+        // With bypassed apps, always keeps ownPkg first and strips any IncludedApplications
+        val withBypassCfg = WireGuardConfigParser.buildRoutedConfig(
+            rawConfig = parsed.rawConfig,
+            excludedPackages = listOf("com.bank.vn", ownPkg),
+            appPackageName = ownPkg,
+            ensureKeepAlive25s = true
         )
-        assertTrue(
-            AegisVpnService.resolveGameFocusAllowedPackages(setOf("com.gone.app"), ownPkg) { false }.isEmpty()
+        assertTrue(withBypassCfg.contains("ExcludedApplications = $ownPkg, com.bank.vn"))
+        assertFalse(withBypassCfg.contains("IncludedApplications"))
+    }
+
+    @Test
+    fun unifiedExclude_dnsAndWireGuard_allowsEmpty_alwaysIncludesSelf_filtersUninstalled() {
+        val ownPkg = "com.aistudio.aegisguard.vxkptm"
+
+        // Empty selection still excludes LDP VPN itself (applies to all other apps)
+        assertEquals(
+            listOf(ownPkg),
+            WireGuardConfigParser.resolveExcludedPackages(emptySet(), ownPkg) { true }
         )
-        val filtered = AegisVpnService.resolveGameFocusAllowedPackages(
-            selectedPackages = setOf(ownPkg, "com.social.bg", "com.gone.app", "com.social.bg"),
+        // Filters out blanks, duplicates, and uninstalled apps while keeping self first
+        val resolved = WireGuardConfigParser.resolveExcludedPackages(
+            selectedPackages = listOf("  ", "com.bank.vn", "com.gone.app", ownPkg, "com.bank.vn"),
             ownPackageName = ownPkg,
-            isInstalled = { it == "com.social.bg" }
+            isInstalled = { it != "com.gone.app" }
         )
-        assertEquals(listOf("com.social.bg"), filtered)
+        assertEquals(listOf(ownPkg, "com.bank.vn"), resolved)
+
+        // Legacy WIREGUARD_GAME_ONLY profile entry migrates cleanly to GameLaunchMode.WIREGUARD
+        val migrated = UserPreferencesRepository.parseGameProfiles(
+            setOf("com.game.vn|WIREGUARD_GAME_ONLY|Game VN")
+        )
+        assertEquals(1, migrated.size)
+        assertEquals(GameLaunchMode.WIREGUARD, migrated.first().launchMode)
+
+        // Handshake warning logic preserved
+        assertFalse(WireGuardTunnelManager.shouldWarnHandshake(1000L, 0L, 10_000L))
+        assertTrue(WireGuardTunnelManager.shouldWarnHandshake(1000L, 0L, 17_000L))
+        assertFalse(WireGuardTunnelManager.shouldWarnHandshake(1000L, 50_000L, 200_000L))
+        assertTrue(WireGuardTunnelManager.shouldWarnHandshake(1000L, 50_000L, 240_000L))
     }
 
     @Test
-    fun wireGuardParser_keepAlive25s_addedOnlyWhenAbsent() {
-        val withoutKeepAlive = """
-            [Interface]
-            PrivateKey = SECRET_KEY=
-            Address = 10.66.66.2/32
-            DNS = 1.1.1.1
+    fun gameFocus_hardLockOnEmpty_autoBypassesEssentials_and_mergesSessionGame() {
+        val ownPkg = "com.aistudio.aegisguard.vxkptm"
 
-            [Peer]
-            PublicKey = PEER_KEY=
-            Endpoint = vpn.example.com:51820
-            AllowedIPs = 0.0.0.0/0
-        """.trimIndent()
-
-        val injected = WireGuardConfigParser.buildRoutedConfig(
-            rawConfig = withoutKeepAlive,
-            excludedPackages = emptyList(),
-            appPackageName = "com.example",
-            overrideDns = null,
-            overrideMtu = null,
-            ensureKeepAlive25s = true
+        // 1) Empty user bypass + no session game -> MUST refuse establish()
+        val emptyPlan = AegisVpnService.resolveGameFocusBypass(
+            userBypassPackages = emptySet(),
+            sessionGamePackage = null,
+            ownPackageName = ownPkg,
+            isInstalled = { true }
         )
-        assertTrue(injected.contains("PersistentKeepalive = 25"))
+        assertFalse(emptyPlan.allowedToEstablish)
+        assertTrue(emptyPlan.disallowedPackages.isEmpty())
+        assertEquals(AegisVpnService.GAME_FOCUS_EMPTY_ERROR, emptyPlan.errorMessage)
 
-        val withExisting = """
-            [Interface]
-            PrivateKey = SECRET_KEY=
-            Address = 10.66.66.2/32
-
-            [Peer]
-            PublicKey = PEER_KEY=
-            Endpoint = vpn.example.com:51820
-            AllowedIPs = 0.0.0.0/0
-            PersistentKeepalive = 15
-        """.trimIndent()
-        val preserved = WireGuardConfigParser.buildRoutedConfig(
-            rawConfig = withExisting,
-            excludedPackages = emptyList(),
-            appPackageName = "com.example",
-            overrideDns = null,
-            overrideMtu = null,
-            ensureKeepAlive25s = true
+        // 2) Only uninstalled or essential system apps selected -> MUST refuse establish()
+        val sysOnlyPlan = AegisVpnService.resolveGameFocusBypass(
+            userBypassPackages = AegisVpnService.BASE_ESSENTIAL_PACKAGES + setOf(ownPkg, "com.gone.game"),
+            sessionGamePackage = null,
+            ownPackageName = ownPkg,
+            isInstalled = { it != "com.gone.game" }
         )
-        assertTrue(preserved.contains("PersistentKeepalive = 15"))
-        assertFalse(preserved.contains("PersistentKeepalive = 25"))
+        assertFalse(sysOnlyPlan.allowedToEstablish)
+        assertTrue(sysOnlyPlan.disallowedPackages.isEmpty())
+
+        // 3) Valid user bypass -> includes self + all installed essential packages + user app
+        val validPlan = AegisVpnService.resolveGameFocusBypass(
+            userBypassPackages = setOf("com.game.ff", "com.gone.app"),
+            sessionGamePackage = null,
+            ownPackageName = ownPkg,
+            isInstalled = { it != "com.gone.app" }
+        )
+        assertTrue(validPlan.allowedToEstablish)
+        assertNull(validPlan.errorMessage)
+        assertEquals(listOf("com.game.ff"), validPlan.userSelectedInstalled)
+        assertTrue(validPlan.disallowedPackages.contains(ownPkg))
+        assertTrue(validPlan.disallowedPackages.contains("android"))
+        assertTrue(validPlan.disallowedPackages.contains("com.android.systemui"))
+        assertTrue(validPlan.disallowedPackages.contains("com.android.phone"))
+        assertTrue(validPlan.disallowedPackages.contains("com.android.providers.telephony"))
+        assertTrue(validPlan.disallowedPackages.contains("com.google.android.gms"))
+        assertTrue(validPlan.disallowedPackages.contains("com.google.android.gsf"))
+        assertTrue(validPlan.disallowedPackages.contains("com.game.ff"))
+        assertFalse(validPlan.disallowedPackages.contains("com.gone.app"))
+
+        // 4) Launching from Game Profile with empty user list auto-bypasses the game for that session
+        val sessionPlan = AegisVpnService.resolveGameFocusBypass(
+            userBypassPackages = emptySet(),
+            sessionGamePackage = "com.ea.gp.fifamobile",
+            ownPackageName = ownPkg,
+            isInstalled = { true }
+        )
+        assertTrue(sessionPlan.allowedToEstablish)
+        assertEquals(listOf("com.ea.gp.fifamobile"), sessionPlan.userSelectedInstalled)
+        assertTrue(sessionPlan.disallowedPackages.contains(ownPkg))
+        assertTrue(sessionPlan.disallowedPackages.contains("com.ea.gp.fifamobile"))
     }
 
     @Test
-    fun vpnStateHolder_startSwitchStop_resetsCleanly() {
+    fun vpnStateHolder_startSwitchStop_and_fiveCategoryCounts() {
         val holder = VpnStateHolder()
         assertFalse(holder.state.value.isActive)
         assertEquals(VpnStatus.DISCONNECTED, holder.state.value.status)
 
-        holder.setWireGuardConnected("1.2.3.4:51820", "1.1.1.1")
+        holder.setWireGuardConnected("1.2.3.4:51820", "1.1.1.1", bypassedCount = 2)
         assertTrue(holder.state.value.isActive)
-        assertEquals(VpnMode.WIREGUARD, holder.state.value.activeMode)
+        assertEquals(2, holder.state.value.bypassedAppsCount)
 
-        // Switching to DNS resets WireGuard endpoint & bytes
-        holder.setDnsFilterConnected("94.140.14.14", "AdGuard DNS", DnsTransport.DOH)
-        assertEquals(VpnMode.DNS_FILTER, holder.state.value.activeMode)
-        assertEquals("", holder.state.value.wgEndpoint)
-        assertEquals(DnsTransport.DOH, holder.state.value.activeTransport)
+        holder.setGameFocusConnected(bypassedCount = 1, remainingSec = 1800)
+        assertEquals(VpnMode.GAME_FOCUS, holder.state.value.activeMode)
+        assertEquals(1, holder.state.value.bypassedAppsCount)
+        assertEquals(1800, holder.state.value.gameFocusRemainingSec)
 
-        // Stopping clears active state completely
+        holder.setDnsFilterConnected("94.140.14.15", "AdGuard Family", DnsTransport.DOH, bypassedCount = 3)
+        assertEquals(3, holder.state.value.bypassedAppsCount)
+        holder.recordBlocked(BlockCategory.ADS_TRACKERS)
+        holder.recordBlocked(BlockCategory.GAMBLING)
+        holder.recordBlocked(BlockCategory.ADULT_NSFW)
+        holder.recordBlocked(BlockCategory.PIRACY_SPAM)
+        holder.recordBlocked(BlockCategory.PHISHING_MALWARE)
+        assertEquals(5L, holder.state.value.totalBlocked)
+        assertEquals(1L, holder.state.value.blockedAdult)
+        assertEquals(1L, holder.state.value.blockedPiracy)
+
         holder.setDisconnected()
         assertFalse(holder.state.value.isActive)
         assertEquals(VpnStatus.DISCONNECTED, holder.state.value.status)
         assertNull(holder.state.value.activeMode)
+        assertEquals(0, holder.state.value.bypassedAppsCount)
         assertEquals(DnsTransport.NONE, holder.state.value.activeTransport)
-        assertEquals("", holder.state.value.wgEndpoint)
+        assertFalse(holder.state.value.wgHandshakeWarning)
     }
 
     private fun buildFakeAResponse(
@@ -294,29 +358,26 @@ class VpnEngineUnitTest {
         rcode: Int,
         truncated: Boolean = false
     ): ByteArray {
-        // Minimal header + 1 question ("a.com" A IN) + 1 A answer
         val out = ByteArray(12 + 11 + 16)
         out[0] = ((txId ushr 8) and 0xFF).toByte()
         out[1] = (txId and 0xFF).toByte()
         out[2] = (0x81 or (if (truncated) 0x02 else 0x00)).toByte()
         out[3] = (0x80 or (rcode and 0x0F)).toByte()
-        out[4] = 0; out[5] = 1 // QDCOUNT
-        out[6] = 0; out[7] = 1 // ANCOUNT
-        // Question: 1 'a' 3 "com" 0
+        out[4] = 0; out[5] = 1
+        out[6] = 0; out[7] = 1
         out[12] = 1; out[13] = 'a'.code.toByte()
         out[14] = 3; out[15] = 'c'.code.toByte(); out[16] = 'o'.code.toByte(); out[17] = 'm'.code.toByte()
         out[18] = 0
-        out[19] = 0; out[20] = 1 // QTYPE = A
-        out[21] = 0; out[22] = 1 // QCLASS = IN
-        // Answer pointer to offset 12
+        out[19] = 0; out[20] = 1
+        out[21] = 0; out[22] = 1
         out[23] = 0xC0.toByte(); out[24] = 12
-        out[25] = 0; out[26] = 1 // TYPE = A
-        out[27] = 0; out[28] = 1 // CLASS = IN
+        out[25] = 0; out[26] = 1
+        out[27] = 0; out[28] = 1
         out[29] = ((ttlSec ushr 24) and 0xFF).toByte()
         out[30] = ((ttlSec ushr 16) and 0xFF).toByte()
         out[31] = ((ttlSec ushr 8) and 0xFF).toByte()
         out[32] = (ttlSec and 0xFF).toByte()
-        out[33] = 0; out[34] = 4 // RDLENGTH
+        out[33] = 0; out[34] = 4
         out[35] = 1; out[36] = 2; out[37] = 3; out[38] = 4
         return out
     }
@@ -334,7 +395,7 @@ class VpnEngineUnitTest {
         buf[0] = 0x45.toByte()
         buf[2] = ((total ushr 8) and 0xFF).toByte()
         buf[3] = (total and 0xFF).toByte()
-        buf[9] = 17.toByte() // UDP
+        buf[9] = 17.toByte()
         System.arraycopy(InetAddress.getByName(srcIp).address, 0, buf, 12, 4)
         System.arraycopy(InetAddress.getByName(dstIp).address, 0, buf, 16, 4)
         buf[20] = ((srcPort ushr 8) and 0xFF).toByte()

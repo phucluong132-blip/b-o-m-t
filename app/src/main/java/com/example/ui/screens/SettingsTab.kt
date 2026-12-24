@@ -19,7 +19,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BatteryAlert
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.DoNotDisturbOn
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.SettingsEthernet
 import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -49,6 +51,7 @@ import com.example.ui.viewmodel.MainUiState
 fun SettingsTab(
     state: MainUiState,
     onOpenPrivateDnsSettings: () -> Unit,
+    onOpenDndSettings: () -> Unit,
     onOpenBatteryOptimization: () -> Unit,
     onOpenOemAutoStart: () -> Unit
 ) {
@@ -91,7 +94,7 @@ fun SettingsTab(
                                 )
                             }
                             Text(
-                                text = "Máy chủ: ${state.privateDns.systemPrivateDnsHost.ifBlank { "Tự động" }}. Private DNS của Android có thể bỏ qua bộ lọc quảng cáo/cá cược cục bộ.",
+                                text = "Máy chủ: ${state.privateDns.systemPrivateDnsHost.ifBlank { "Tự động" }}. Private DNS của Android có thể bỏ qua bộ lọc cục bộ.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
@@ -139,10 +142,7 @@ fun SettingsTab(
                         Text(text = oemGuide.autoStartStep, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                         Text(text = oemGuide.recentsLockStep, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                         Spacer(modifier = Modifier.height(4.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = onOpenBatteryOptimization,
                                 border = BorderStroke(1.dp, CyberEmerald.copy(alpha = 0.55f)),
@@ -169,6 +169,44 @@ fun SettingsTab(
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Lối tắt hệ thống",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = onOpenDndSettings,
+                                border = BorderStroke(1.dp, SubtleBorderNavy),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("open_dnd_button")
+                            ) {
+                                Icon(Icons.Outlined.DoNotDisturbOn, contentDescription = "Không làm phiền", tint = TextPrimary, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Không làm phiền", color = TextPrimary, maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = onOpenPrivateDnsSettings,
+                                border = BorderStroke(1.dp, SubtleBorderNavy),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("open_network_shortcut_button")
+                            ) {
+                                Icon(Icons.Outlined.SettingsEthernet, contentDescription = "Cài đặt mạng", tint = TextPrimary, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Mạng / DNS", color = TextPrimary, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = DeepSlateSurface),
+                    border = BorderStroke(1.dp, SubtleBorderNavy),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Outlined.Verified, contentDescription = "Phiên bản ứng dụng", tint = CyberEmerald, modifier = Modifier.size(20.dp))
@@ -181,14 +219,14 @@ fun SettingsTab(
                             )
                         }
                         Text(
-                            text = "Phiên bản: v${BuildConfig.VERSION_NAME} (b${BuildConfig.VERSION_CODE})",
+                            text = "Phiên bản: ${BuildConfig.VERSION_NAME} (b${BuildConfig.VERSION_CODE})",
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextPrimary,
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.testTag("app_version_text")
                         )
                         Text(
-                            text = "Phát hành độc lập qua cửa hàng riêng. Ứng dụng không tự kiểm tra hay cài đặt bản cập nhật từ bên ngoài.",
+                            text = "Phát hành độc lập qua cửa hàng riêng. Ứng dụng không tự kiểm tra hay tải bản cập nhật bên ngoài.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -216,27 +254,22 @@ fun SettingsTab(
                         }
                         HorizontalDivider(color = SubtleBorderNavy)
                         Text(
-                            text = "• DNS & Lọc: chỉ đổi & lọc truy vấn tên miền (cổng 53), không đổi IP thật và giữ tốc độ gốc. Không chặn quảng cáo nhúng trong luồng video (như YouTube/TikTok).",
+                            text = "• DNS cục bộ: chỉ lọc truy vấn tên miền (cổng 53), không đổi IP thật và không tách banner cùng domain. Kết hợp Family DNS + danh sách .txt sẽ hiệu quả hơn.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
                         Text(
-                            text = "• Tập trung Game: chặn mạng nền của app đã tick để giảm nghẽn băng thông khi chơi game, không chạy song song bộ lọc quảng cáo.",
+                            text = "• Tập trung Game: chặn mạng nền của app đã tick, không chạy song song bộ lọc quảng cáo.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
                         Text(
-                            text = "• WireGuard: mã hóa toàn bộ lưu lượng qua máy chủ .conf của bạn (GoBackend chính thức).",
+                            text = "• WireGuard & máy chủ game: chỉ đổi tuyến/giảm ping thật khi bạn nhập file .conf trỏ tới máy chủ có đường truyền tốt (app không đi kèm sẵn VPS trung gian riêng).",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
                         Text(
-                            text = "• An toàn kết nối: không tự bật VPN khi khởi động máy; chỉ tạo hầm VPN khi bạn chủ động bấm Bật.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                        Text(
-                            text = "• Quyền riêng tư: không ghi lịch sử tên miền xuống bộ nhớ máy, không chứa quảng cáo hay SDK theo dõi.",
+                            text = "• Quyền riêng tư: không ghi lịch sử tên miền xuống máy, không tự bật VPN khi mở máy, không quảng cáo/SDK theo dõi.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )

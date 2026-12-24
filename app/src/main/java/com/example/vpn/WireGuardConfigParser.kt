@@ -18,16 +18,30 @@ data class ParsedWireGuardConfig(
 }
 
 /**
- * Parses and transforms WireGuard .conf files safely without ever logging PrivateKey.
+ * Normalizes, validates, and transforms WireGuard .conf files safely without ever logging PrivateKey.
+ * Uses a single unified routing mechanism: ExcludedApplications only (always including LDP VPN itself).
  */
 object WireGuardConfigParser {
 
+    fun normalizeRawConfig(rawText: String): String {
+        return rawText
+            .removePrefix("\uFEFF")
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .trim()
+    }
+
     fun parse(rawText: String, fileName: String = "WireGuard.conf"): Result<ParsedWireGuardConfig> {
+        val cleanRaw = normalizeRawConfig(rawText)
+        if (cleanRaw.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Cấu hình WireGuard trống ($fileName)"))
+        }
+
         var section = ""
         val iface = mutableMapOf<String, String>()
         val peer = mutableMapOf<String, String>()
 
-        for (rawLine in rawText.lines()) {
+        for (rawLine in cleanRaw.lines()) {
             val cleanLine = rawLine.substringBefore('#').substringBefore(';').trim()
             if (cleanLine.isEmpty()) continue
             if (cleanLine.startsWith("[") && cleanLine.endsWith("]")) {
@@ -51,21 +65,25 @@ object WireGuardConfigParser {
 
         val publicKey = peer["publickey"].orEmpty()
         val endpoint = peer["endpoint"].orEmpty()
-        val allowedIps = peer["allowedips"].orEmpty().ifBlank { "0.0.0.0/0, ::/0" }
+        val allowedIps = peer["allowedips"].orEmpty()
 
-        if (privateKey.isBlank() || publicKey.isBlank() || endpoint.isBlank()) {
-            return Result.failure(
-                IllegalArgumentException("Thiếu PrivateKey, PublicKey hoặc Endpoint trong $fileName")
-            )
+        if (privateKey.isBlank()) {
+            return Result.failure(IllegalArgumentException("Thiếu PrivateKey trong $fileName"))
         }
-        if (rawAddress.isBlank()) {
-            return Result.failure(
-                IllegalArgumentException("Thiếu [Interface] Address trong $fileName")
-            )
+        if (rawAddress.isBlank() || !isValidAddressList(rawAddress)) {
+            return Result.failure(IllegalArgumentException("Address không hợp lệ trong $fileName (vd: 10.66.66.2/32)"))
         }
-
+        if (publicKey.isBlank()) {
+            return Result.failure(IllegalArgumentException("Thiếu PublicKey trong [Peer] ($fileName)"))
+        }
+        if (endpoint.isBlank()) {
+            return Result.failure(IllegalArgumentException("Thiếu Endpoint trong [Peer] ($fileName)"))
+        }
         val (host, port) = parseEndpoint(endpoint)
-            ?: return Result.failure(IllegalArgumentException("Endpoint WireGuard không hợp lệ: $endpoint"))
+            ?: return Result.failure(IllegalArgumentException("Endpoint WireGuard không hợp lệ: $endpoint (cần host:port)"))
+        if (allowedIps.isBlank() || !isValidAddressList(allowedIps)) {
+            return Result.failure(IllegalArgumentException("Thiếu hoặc sai AllowedIPs trong [Peer] (vd: 0.0.0.0/0, ::/0)"))
+        }
 
         val firstAddressCidr = rawAddress
             .split(',')
@@ -90,23 +108,50 @@ object WireGuardConfigParser {
                 port = port,
                 allowedIps = allowedIps,
                 endpoint = "$host:$port",
-                rawConfig = rawText.trim()
+                rawConfig = cleanRaw
             )
         )
     }
 
     /**
-     * Builds the runtime WireGuard config applying excluded apps, optional filter DNS override,
-     * and optional safe MTU override.
+     * Resolves the unified ExcludedApplications list for DNS & WireGuard modes:
+     * - Always includes [ownPackageName] first to prevent packet loops.
+     * - Strips blank entries, duplicates, and packages that are no longer installed.
+     * - Empty [selectedPackages] is valid (applies VPN to all apps, excludes only [ownPackageName]).
+     */
+    fun resolveExcludedPackages(
+        selectedPackages: Collection<String>,
+        ownPackageName: String,
+        isInstalled: (String) -> Boolean
+    ): List<String> {
+        val result = LinkedHashSet<String>()
+        if (ownPackageName.isNotBlank()) {
+            result.add(ownPackageName.trim())
+        }
+        for (raw in selectedPackages) {
+            val pkg = raw.trim()
+            if (pkg.isBlank() || pkg == ownPackageName.trim()) continue
+            if (isInstalled(pkg)) {
+                result.add(pkg)
+            }
+        }
+        return result.toList()
+    }
+
+    /**
+     * Builds the runtime WireGuard config using ExcludedApplications ONLY.
+     * Always strips any pre-existing IncludedApplications or ExcludedApplications lines from raw .conf
+     * and always includes [appPackageName] inside ExcludedApplications to avoid routing loops.
      */
     fun buildRoutedConfig(
         rawConfig: String,
-        excludedPackages: List<String>,
+        excludedPackages: List<String> = emptyList(),
         appPackageName: String,
         overrideDns: String? = null,
         overrideMtu: Int? = null,
         ensureKeepAlive25s: Boolean = false
     ): String {
+        val cleanRaw = normalizeRawConfig(rawConfig)
         val out = mutableListOf<String>()
         var currentSection = ""
         var wroteDns = false
@@ -115,10 +160,15 @@ object WireGuardConfigParser {
         var hasKeepAlive = false
         val cleanOverrideDns = overrideDns?.trim()?.takeIf { it.isNotBlank() }
         val cleanMtu = overrideMtu?.coerceIn(1280, 1500)
-        val filteredExcluded = excludedPackages
-            .map { it.trim() }
-            .filter { it.isNotBlank() && it != appPackageName }
-            .distinct()
+
+        val finalExcluded = LinkedHashSet<String>()
+        if (appPackageName.isNotBlank()) {
+            finalExcluded.add(appPackageName.trim())
+        }
+        for (raw in excludedPackages) {
+            val pkg = raw.trim()
+            if (pkg.isNotBlank()) finalExcluded.add(pkg)
+        }
 
         fun flushInterfaceAdditions() {
             if (cleanOverrideDns != null && !wroteDns) {
@@ -129,8 +179,8 @@ object WireGuardConfigParser {
                 out.add("MTU = $cleanMtu")
                 wroteMtu = true
             }
-            if (filteredExcluded.isNotEmpty()) {
-                out.add("ExcludedApplications = ${filteredExcluded.joinToString(", ")}")
+            if (finalExcluded.isNotEmpty()) {
+                out.add("ExcludedApplications = ${finalExcluded.joinToString(", ")}")
             }
         }
 
@@ -145,7 +195,7 @@ object WireGuardConfigParser {
             }
         }
 
-        for (rawLine in rawConfig.lines()) {
+        for (rawLine in cleanRaw.lines()) {
             val trimmed = rawLine.trim()
             if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
                 if (currentSection == "interface") flushInterfaceAdditions()
@@ -155,7 +205,7 @@ object WireGuardConfigParser {
                     hasAllowedIps = false
                     hasKeepAlive = false
                 }
-                out.add(rawLine)
+                out.add(trimmed)
                 continue
             }
 
@@ -180,12 +230,32 @@ object WireGuardConfigParser {
                 if (key == "allowedips") hasAllowedIps = true
                 if (key == "persistentkeepalive") hasKeepAlive = true
             }
-            out.add(rawLine)
+            out.add(trimmed)
         }
 
         if (currentSection == "interface") flushInterfaceAdditions()
         if (currentSection == "peer") flushPeerAdditions()
         return out.joinToString("\n")
+    }
+
+    private fun isValidAddressList(raw: String): Boolean {
+        val parts = raw.split(',').map { it.trim() }.filter { it.isNotBlank() }
+        if (parts.isEmpty()) return false
+        return parts.all { cidr ->
+            val ip = cidr.substringBefore('/').trim()
+            val prefix = if (cidr.contains('/')) cidr.substringAfter('/').trim().toIntOrNull() else null
+            val isV4 = ip.contains('.') && ip.split('.').let { octs ->
+                octs.size == 4 && octs.all { it.toIntOrNull() in 0..255 }
+            }
+            val isV6 = ip.contains(':')
+            val prefixOk = when {
+                prefix == null -> !cidr.contains('/')
+                isV4 -> prefix in 0..32
+                isV6 -> prefix in 0..128
+                else -> false
+            }
+            (isV4 || isV6) && prefixOk
+        }
     }
 
     private fun parseEndpoint(endpoint: String): Pair<String, Int>? {

@@ -11,18 +11,22 @@ enum class BlockCategory {
     NONE,
     ADS_TRACKERS,
     GAMBLING,
+    ADULT_NSFW,
+    PIRACY_SPAM,
     PHISHING_MALWARE,
     CUSTOM
 }
 
 /**
  * Lightweight HashSet-based DNS filter engine with O(1) dot-boundary subdomain matching.
- * Supports 3 independent built-in asset categories plus user Whitelist & Blacklist.
+ * Supports 5 independent built-in asset categories plus user Whitelist & Blacklist.
  */
 class DomainFilterEngine {
 
     @Volatile private var adsSet: Set<String> = emptySet()
     @Volatile private var gamblingSet: Set<String> = emptySet()
+    @Volatile private var adultSet: Set<String> = emptySet()
+    @Volatile private var piracySet: Set<String> = emptySet()
     @Volatile private var phishingSet: Set<String> = emptySet()
 
     @Volatile private var customWhitelist: Set<String> = emptySet()
@@ -30,12 +34,16 @@ class DomainFilterEngine {
 
     @Volatile var blockAdsEnabled: Boolean = true
     @Volatile var blockGamblingEnabled: Boolean = true
+    @Volatile var blockAdultEnabled: Boolean = true
+    @Volatile var blockPiracyEnabled: Boolean = true
     @Volatile var blockPhishingEnabled: Boolean = true
 
     @Volatile private var assetsLoaded: Boolean = false
 
     val adsCount: Int get() = adsSet.size
     val gamblingCount: Int get() = gamblingSet.size
+    val adultCount: Int get() = adultSet.size
+    val piracyCount: Int get() = piracySet.size
     val phishingCount: Int get() = phishingSet.size
 
     suspend fun loadAssetsIfNeeded(context: Context) = withContext(Dispatchers.IO) {
@@ -43,6 +51,8 @@ class DomainFilterEngine {
         val am = context.applicationContext.assets
         adsSet = readAssetDomainSet(am, ASSET_ADS)
         gamblingSet = readAssetDomainSet(am, ASSET_GAMBLING)
+        adultSet = readAssetDomainSet(am, ASSET_ADULT)
+        piracySet = readAssetDomainSet(am, ASSET_PIRACY)
         phishingSet = readAssetDomainSet(am, ASSET_PHISHING)
         assetsLoaded = true
     }
@@ -50,10 +60,14 @@ class DomainFilterEngine {
     internal fun setBuiltInSetsForTest(
         ads: Set<String> = emptySet(),
         gambling: Set<String> = emptySet(),
+        adult: Set<String> = emptySet(),
+        piracy: Set<String> = emptySet(),
         phishing: Set<String> = emptySet()
     ) {
         adsSet = ads.mapNotNull(::normalizeDomain).toHashSet()
         gamblingSet = gambling.mapNotNull(::normalizeDomain).toHashSet()
+        adultSet = adult.mapNotNull(::normalizeDomain).toHashSet()
+        piracySet = piracy.mapNotNull(::normalizeDomain).toHashSet()
         phishingSet = phishing.mapNotNull(::normalizeDomain).toHashSet()
         assetsLoaded = true
     }
@@ -61,12 +75,16 @@ class DomainFilterEngine {
     fun updateRules(
         blockAds: Boolean,
         blockGambling: Boolean,
+        blockAdult: Boolean,
+        blockPiracy: Boolean,
         blockPhishing: Boolean,
         whitelist: Set<String>,
         blacklist: Set<String>
     ) {
         blockAdsEnabled = blockAds
         blockGamblingEnabled = blockGambling
+        blockAdultEnabled = blockAdult
+        blockPiracyEnabled = blockPiracy
         blockPhishingEnabled = blockPhishing
         customWhitelist = whitelist.mapNotNull(::normalizeDomain).toHashSet()
         customBlacklist = blacklist.mapNotNull(::normalizeDomain).toHashSet()
@@ -74,7 +92,7 @@ class DomainFilterEngine {
 
     /**
      * Checks domain against rules using strict dot-boundary parent walking:
-     * Priority: Whitelist > Custom Blacklist > Phishing/Malware > Gambling > Ads/Trackers.
+     * Priority: Whitelist > Custom Blacklist > Phishing/Malware > Adult/NSFW > Gambling > Piracy/Spam > Ads/Trackers.
      */
     fun evaluate(rawDomain: String): BlockCategory {
         val domain = normalizeDomain(rawDomain) ?: return BlockCategory.NONE
@@ -83,8 +101,14 @@ class DomainFilterEngine {
         if (blockPhishingEnabled && matchesSetWithSubdomains(domain, phishingSet)) {
             return BlockCategory.PHISHING_MALWARE
         }
+        if (blockAdultEnabled && matchesSetWithSubdomains(domain, adultSet)) {
+            return BlockCategory.ADULT_NSFW
+        }
         if (blockGamblingEnabled && matchesSetWithSubdomains(domain, gamblingSet)) {
             return BlockCategory.GAMBLING
+        }
+        if (blockPiracyEnabled && matchesSetWithSubdomains(domain, piracySet)) {
+            return BlockCategory.PIRACY_SPAM
         }
         if (blockAdsEnabled && matchesSetWithSubdomains(domain, adsSet)) {
             return BlockCategory.ADS_TRACKERS
@@ -122,10 +146,12 @@ class DomainFilterEngine {
     companion object {
         const val ASSET_ADS = "ads_trackers.txt"
         const val ASSET_GAMBLING = "gambling.txt"
+        const val ASSET_ADULT = "adult_nsfw.txt"
+        const val ASSET_PIRACY = "piracy_spam.txt"
         const val ASSET_PHISHING = "phishing_malware.txt"
 
         fun normalizeDomain(raw: String): String? {
-            var s = raw.trim().lowercase()
+            var s = raw.removePrefix("\uFEFF").trim().lowercase()
             if (s.isEmpty() || s.startsWith('#') || s.startsWith('!')) return null
             // Strip inline comments
             val hashIdx = s.indexOf('#')
@@ -149,7 +175,8 @@ class DomainFilterEngine {
 
         fun parseMultiLineDomains(rawText: String, maxCount: Int = 500): Set<String> {
             val out = LinkedHashSet<String>()
-            for (line in rawText.lineSequence()) {
+            val normalized = rawText.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n')
+            for (line in normalized.lineSequence()) {
                 for (token in line.split(',', ';')) {
                     val clean = normalizeDomain(token)
                     if (clean != null) {

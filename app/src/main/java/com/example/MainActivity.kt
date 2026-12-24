@@ -71,7 +71,7 @@ private data class NavTabItem(
 )
 
 private val MAIN_TABS = listOf(
-    NavTabItem("Trang chủ", Icons.Outlined.Home, "nav_tab_home"),
+    NavTabItem("VPN & Tốc độ", Icons.Outlined.Home, "nav_tab_home"),
     NavTabItem("Game & Lọc", Icons.Outlined.Shield, "nav_tab_filters"),
     NavTabItem("Cài đặt", Icons.Outlined.Settings, "nav_tab_settings")
 )
@@ -112,6 +112,8 @@ private fun LdpMainShell(vm: AegisViewModel = viewModel()) {
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             vm.toggleVpn()
+        } else {
+            vm.notifyMessage("Đã hủy cấp quyền VPN — giữ nguyên mạng gốc.")
         }
     }
 
@@ -268,15 +270,19 @@ private fun LdpMainShell(vm: AegisViewModel = viewModel()) {
                         onTogglePower = ::onTogglePowerClick,
                         onEmergencyStop = vm::emergencyStopVpn,
                         onOpenSystemVpnSettings = vm::openSystemVpnSettings,
+                        onApplyHighSecurity = vm::applyHighSecurityPreset,
                         onSelectMode = vm::selectMode,
                         onSelectDnsProvider = vm::selectDnsProvider,
                         onToggleDnsRace = vm::setDnsRaceEnabled,
                         onRaceDnsNow = vm::raceDnsNow,
                         onTogglePreferDoh = vm::setPreferDoh,
+                        onToggleBlockIpv6Leak = vm::setBlockIpv6DnsLeak,
                         onMeasureNetwork = vm::measureNetworkNow,
+                        onSelectGameFocusDuration = vm::setGameFocusDuration,
                         onImportWgFile = { wgFilePicker.launch(arrayOf("*/*")) },
                         onSaveWgPaste = vm::saveWireGuardConfig,
                         onClearWgConfig = vm::clearWireGuardConfig,
+                        onReconnectWg = vm::reconnectWireGuard,
                         onToggleWgFilterDns = vm::setWgForceFilterDns,
                         onSelectWgFilterDns = vm::setWgFilterDnsProvider,
                         onToggleWgKeepAlive = vm::setWgKeepAlive25s,
@@ -286,17 +292,24 @@ private fun LdpMainShell(vm: AegisViewModel = viewModel()) {
                         state = state,
                         onToggleAds = vm::setBlockAds,
                         onToggleGambling = vm::setBlockGambling,
+                        onToggleAdult = vm::setBlockAdult,
+                        onTogglePiracy = vm::setBlockPiracy,
                         onTogglePhishing = vm::setBlockPhishing,
                         onSaveWhitelist = vm::saveWhitelistText,
                         onSaveBlacklist = vm::saveBlacklistText,
                         onImportWhitelistTxt = { whitelistPicker.launch(arrayOf("text/plain", "*/*")) },
                         onImportBlacklistTxt = { blacklistPicker.launch(arrayOf("text/plain", "*/*")) },
-                        onToggleGameFocusApp = vm::toggleGameFocusBlockedApp,
-                        onToggleBypassApp = vm::toggleVpnBypassApp
+                        onToggleBypassApp = vm::toggleVpnBypassApp,
+                        onClearBypassApps = vm::clearVpnBypassApps,
+                        onToggleShowSystemApps = vm::toggleShowSystemApps,
+                        onUpsertGameProfile = vm::upsertGameProfile,
+                        onRemoveGameProfile = vm::removeGameProfile,
+                        onLaunchGame = vm::launchGameWithProfile
                     )
                     else -> SettingsTab(
                         state = state,
                         onOpenPrivateDnsSettings = vm::openPrivateDnsSettings,
+                        onOpenDndSettings = vm::openDndSettings,
                         onOpenBatteryOptimization = vm::openBatteryOptimization,
                         onOpenOemAutoStart = vm::openOemAutoStart
                     )

@@ -26,6 +26,7 @@ data class NetworkQualityResult(
     val jitterMs: Int?,
     val packetLossPercent: Int,
     val responded: Boolean,
+    val verdictVi: String = "",
     val measuredAtMs: Long = System.currentTimeMillis()
 )
 
@@ -39,9 +40,13 @@ data class VpnRuntimeState(
     val wgLatestHandshakeMs: Long = 0L,
     val wgRxBytes: Long = 0L,
     val wgTxBytes: Long = 0L,
-    val gameFocusBlockedCount: Int = 0,
+    val wgHandshakeWarning: Boolean = false,
+    val bypassedAppsCount: Int = 0,
+    val gameFocusRemainingSec: Int? = null,
     val blockedAds: Long = 0L,
     val blockedGambling: Long = 0L,
+    val blockedAdult: Long = 0L,
+    val blockedPiracy: Long = 0L,
     val blockedPhishing: Long = 0L,
     val blockedCustom: Long = 0L,
     val totalQueries: Long = 0L,
@@ -56,7 +61,7 @@ data class VpnRuntimeState(
     val errorMessage: String? = null
 ) {
     val totalBlocked: Long
-        get() = blockedAds + blockedGambling + blockedPhishing + blockedCustom
+        get() = blockedAds + blockedGambling + blockedAdult + blockedPiracy + blockedPhishing + blockedCustom
 
     val isActive: Boolean
         get() = status == VpnStatus.CONNECTED || status == VpnStatus.CONNECTING
@@ -68,6 +73,8 @@ class VpnStateHolder {
 
     private val adsCounter = AtomicLong(0L)
     private val gamblingCounter = AtomicLong(0L)
+    private val adultCounter = AtomicLong(0L)
+    private val piracyCounter = AtomicLong(0L)
     private val phishingCounter = AtomicLong(0L)
     private val customCounter = AtomicLong(0L)
     private val queryCounter = AtomicLong(0L)
@@ -79,12 +86,18 @@ class VpnStateHolder {
                 status = VpnStatus.CONNECTING,
                 activeMode = mode,
                 activeDnsLabel = label,
+                wgHandshakeWarning = false,
                 errorMessage = null
             )
         }
     }
 
-    fun setDnsFilterConnected(dnsIp: String, dnsLabel: String, transport: DnsTransport) {
+    fun setDnsFilterConnected(
+        dnsIp: String,
+        dnsLabel: String,
+        transport: DnsTransport,
+        bypassedCount: Int = 0
+    ) {
         resetSessionCounters()
         _state.update {
             it.copy(
@@ -97,13 +110,16 @@ class VpnStateHolder {
                 wgLatestHandshakeMs = 0L,
                 wgRxBytes = 0L,
                 wgTxBytes = 0L,
+                wgHandshakeWarning = false,
+                bypassedAppsCount = bypassedCount,
+                gameFocusRemainingSec = null,
                 connectedSinceMs = System.currentTimeMillis(),
                 errorMessage = null
             )
         }
     }
 
-    fun setGameFocusConnected(blockedCount: Int) {
+    fun setGameFocusConnected(bypassedCount: Int, remainingSec: Int? = null) {
         resetSessionCounters()
         _state.update {
             it.copy(
@@ -116,14 +132,24 @@ class VpnStateHolder {
                 wgLatestHandshakeMs = 0L,
                 wgRxBytes = 0L,
                 wgTxBytes = 0L,
-                gameFocusBlockedCount = blockedCount,
+                wgHandshakeWarning = false,
+                bypassedAppsCount = bypassedCount,
+                gameFocusRemainingSec = remainingSec,
                 connectedSinceMs = System.currentTimeMillis(),
                 errorMessage = null
             )
         }
     }
 
-    fun setWireGuardConnected(endpoint: String, dnsDisplay: String) {
+    fun setGameFocusRemainingSec(remainingSec: Int?) {
+        _state.update { it.copy(gameFocusRemainingSec = remainingSec) }
+    }
+
+    fun setWireGuardConnected(
+        endpoint: String,
+        dnsDisplay: String,
+        bypassedCount: Int = 0
+    ) {
         resetSessionCounters()
         _state.update {
             it.copy(
@@ -136,6 +162,9 @@ class VpnStateHolder {
                 wgLatestHandshakeMs = 0L,
                 wgRxBytes = 0L,
                 wgTxBytes = 0L,
+                wgHandshakeWarning = false,
+                bypassedAppsCount = bypassedCount,
+                gameFocusRemainingSec = null,
                 connectedSinceMs = System.currentTimeMillis(),
                 errorMessage = null
             )
@@ -152,12 +181,18 @@ class VpnStateHolder {
         }
     }
 
-    fun updateWireGuardStats(latestHandshakeMs: Long, rxBytes: Long, txBytes: Long) {
+    fun updateWireGuardStats(
+        latestHandshakeMs: Long,
+        rxBytes: Long,
+        txBytes: Long,
+        handshakeWarning: Boolean
+    ) {
         _state.update {
             it.copy(
                 wgLatestHandshakeMs = latestHandshakeMs,
                 wgRxBytes = rxBytes,
-                wgTxBytes = txBytes
+                wgTxBytes = txBytes,
+                wgHandshakeWarning = handshakeWarning
             )
         }
     }
@@ -165,7 +200,6 @@ class VpnStateHolder {
     fun recordQuery(cacheHit: Boolean = false) {
         val total = queryCounter.incrementAndGet()
         val hits = if (cacheHit) cacheHitCounter.incrementAndGet() else cacheHitCounter.get()
-        // Batch state updates to keep CPU/RAM ultra-light on 2-4GB devices
         if (total == 1L || total % 5L == 0L) {
             _state.update { it.copy(totalQueries = total, cacheHits = hits) }
         }
@@ -175,6 +209,8 @@ class VpnStateHolder {
         when (category) {
             BlockCategory.ADS_TRACKERS -> adsCounter.incrementAndGet()
             BlockCategory.GAMBLING -> gamblingCounter.incrementAndGet()
+            BlockCategory.ADULT_NSFW -> adultCounter.incrementAndGet()
+            BlockCategory.PIRACY_SPAM -> piracyCounter.incrementAndGet()
             BlockCategory.PHISHING_MALWARE -> phishingCounter.incrementAndGet()
             BlockCategory.CUSTOM -> customCounter.incrementAndGet()
             BlockCategory.NONE -> return
@@ -187,6 +223,8 @@ class VpnStateHolder {
             it.copy(
                 blockedAds = adsCounter.get(),
                 blockedGambling = gamblingCounter.get(),
+                blockedAdult = adultCounter.get(),
+                blockedPiracy = piracyCounter.get(),
                 blockedPhishing = phishingCounter.get(),
                 blockedCustom = customCounter.get(),
                 totalQueries = queryCounter.get(),
@@ -229,6 +267,9 @@ class VpnStateHolder {
                 wgLatestHandshakeMs = 0L,
                 wgRxBytes = 0L,
                 wgTxBytes = 0L,
+                wgHandshakeWarning = false,
+                bypassedAppsCount = 0,
+                gameFocusRemainingSec = null,
                 connectedSinceMs = 0L,
                 errorMessage = null
             )
@@ -239,6 +280,8 @@ class VpnStateHolder {
         _state.update {
             it.copy(
                 status = VpnStatus.ERROR,
+                wgHandshakeWarning = false,
+                gameFocusRemainingSec = null,
                 errorMessage = message,
                 connectedSinceMs = 0L
             )
@@ -248,6 +291,8 @@ class VpnStateHolder {
     private fun resetSessionCounters() {
         adsCounter.set(0L)
         gamblingCounter.set(0L)
+        adultCounter.set(0L)
+        piracyCounter.set(0L)
         phishingCounter.set(0L)
         customCounter.set(0L)
         queryCounter.set(0L)
@@ -256,6 +301,8 @@ class VpnStateHolder {
             it.copy(
                 blockedAds = 0L,
                 blockedGambling = 0L,
+                blockedAdult = 0L,
+                blockedPiracy = 0L,
                 blockedPhishing = 0L,
                 blockedCustom = 0L,
                 totalQueries = 0L,

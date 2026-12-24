@@ -25,6 +25,7 @@ class VeloQuickSettingsTileService : TileService() {
     override fun onStartListening() {
         super.onStartListening()
         val app = application as? AegisApplication ?: return
+        app.refreshSystemVpnState()
         val s = scope ?: CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { scope = it }
         observeJob?.cancel()
         observeJob = s.launch {

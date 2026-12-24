@@ -9,7 +9,7 @@ import android.provider.Settings
 
 /**
  * Checks the REAL Android system network stack for an active VPN interface (TRANSPORT_VPN),
- * compatible with Android 5.0 (API 21) through Android 16 (API 36).
+ * compatible with Android 5.0 (API 21) through Android 16 (API 36), plus safe settings shortcuts.
  */
 object SystemVpnStateHelper {
 
@@ -32,13 +32,29 @@ object SystemVpnStateHelper {
     }
 
     fun openSystemVpnSettings(context: Context): Boolean {
-        val primary = Intent(Settings.ACTION_VPN_SETTINGS).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return launchWithFallback(
+            context,
+            Intent(Settings.ACTION_VPN_SETTINGS),
+            Intent(Settings.ACTION_WIRELESS_SETTINGS),
+            Intent(Settings.ACTION_SETTINGS)
+        )
+    }
+
+    fun openDndSettings(context: Context): Boolean {
+        val intents = mutableListOf<Intent>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            intents.add(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
         }
-        if (runCatching { context.startActivity(primary) }.isSuccess) return true
-        val fallback = Intent(Settings.ACTION_SETTINGS).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        intents.add(Intent(Settings.ACTION_SOUND_SETTINGS))
+        intents.add(Intent(Settings.ACTION_SETTINGS))
+        return launchWithFallback(context, *intents.toTypedArray())
+    }
+
+    private fun launchWithFallback(context: Context, vararg intents: Intent): Boolean {
+        for (intent in intents) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { context.startActivity(intent) }.isSuccess) return true
         }
-        return runCatching { context.startActivity(fallback) }.isSuccess
+        return false
     }
 }

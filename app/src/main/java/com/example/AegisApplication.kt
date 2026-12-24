@@ -1,13 +1,19 @@
 package com.example
 
 import android.app.Application
+import android.content.pm.PackageManager
+import android.os.Build
 import com.example.data.preferences.AppPreferences
+import com.example.data.preferences.GameLaunchMode
+import com.example.data.preferences.GameProfile
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.preferences.VpnMode
 import com.example.vpn.AegisVpnService
 import com.example.vpn.DomainFilterEngine
+import com.example.vpn.FastDnsProbe
 import com.example.vpn.SystemVpnStateHelper
 import com.example.vpn.VpnStateHolder
+import com.example.vpn.WireGuardConfigParser
 import com.example.vpn.WireGuardTunnelManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,13 +54,15 @@ class AegisApplication : Application() {
             onUnexpectedDrop = { onUnexpectedTunnelDrop() }
         )
 
-        // Non-blocking background sync of preferences & asset lists (never blocks Frame 1)
+        // Non-blocking background sync of preferences & 5-category asset lists (never blocks Frame 1)
         appScope.launch {
             preferencesRepository.preferencesFlow.collectLatest { prefs ->
                 latestPreferences = prefs
                 domainFilterEngine.updateRules(
                     blockAds = prefs.blockAdsTrackers,
                     blockGambling = prefs.blockGambling,
+                    blockAdult = prefs.blockAdultNsfw,
+                    blockPiracy = prefs.blockPiracySpam,
                     blockPhishing = prefs.blockPhishingMalware,
                     whitelist = prefs.customWhitelist,
                     blacklist = prefs.customBlacklist
@@ -73,7 +81,10 @@ class AegisApplication : Application() {
         vpnStateHolder.setSystemVpnStuck(sysActive && !appActive)
     }
 
-    suspend fun startPreferredVpnMode(overrideMode: VpnMode? = null) {
+    suspend fun startPreferredVpnMode(
+        overrideMode: VpnMode? = null,
+        sessionGamePackage: String? = null
+    ) {
         modeSwitchMutex.withLock {
             val prefs = preferencesRepository.getSnapshot()
             val targetMode = overrideMode ?: prefs.vpnMode
@@ -86,6 +97,7 @@ class AegisApplication : Application() {
                 AegisVpnService.stop(this)
                 delay(220L)
                 if (prefs.wireGuardConfigText.isBlank()) {
+                    vpnStateHolder.setDisconnected()
                     vpnStateHolder.setError("Chưa có cấu hình WireGuard (.conf). Hãy nhập hoặc dán cấu hình.")
                     refreshSystemVpnState()
                     return
@@ -104,13 +116,93 @@ class AegisApplication : Application() {
                 if (wireGuardTunnelManager.isTunnelRunning) {
                     wireGuardTunnelManager.disconnect()
                 }
-                if (targetMode == VpnMode.GAME_FOCUS && prefs.gameFocusBlockedApps.isEmpty()) {
-                    vpnStateHolder.setDisconnected()
-                    vpnStateHolder.setError(AegisVpnService.GAME_FOCUS_EMPTY_ERROR)
-                    refreshSystemVpnState()
-                    return
+                if (targetMode == VpnMode.GAME_FOCUS) {
+                    val plan = AegisVpnService.resolveGameFocusBypass(
+                        userBypassPackages = prefs.vpnBypassApps,
+                        sessionGamePackage = sessionGamePackage,
+                        ownPackageName = packageName,
+                        isInstalled = ::isPackageInstalled
+                    )
+                    if (!plan.allowedToEstablish) {
+                        vpnStateHolder.setDisconnected()
+                        vpnStateHolder.setError(plan.errorMessage ?: AegisVpnService.GAME_FOCUS_EMPTY_ERROR)
+                        refreshSystemVpnState()
+                        return
+                    }
                 }
-                AegisVpnService.startMode(this, targetMode)
+                AegisVpnService.startMode(this, targetMode, sessionGamePackage)
+            }
+        }
+    }
+
+    private fun isPackageInstalled(pkg: String): Boolean = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getApplicationInfo(pkg, 0)
+        }
+        true
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
+    } catch (_: Throwable) {
+        false
+    }
+
+    suspend fun reconnectWireGuard() {
+        startPreferredVpnMode(overrideMode = VpnMode.WIREGUARD)
+    }
+
+    suspend fun applyHighSecurityPreset() {
+        preferencesRepository.applyHighSecurityPreset()
+        if (vpnStateHolder.state.value.isActive) {
+            startPreferredVpnMode(overrideMode = VpnMode.DNS_FILTER)
+        }
+    }
+
+    suspend fun prepareAndLaunchGame(profile: GameProfile): String? {
+        val prefs = preferencesRepository.getSnapshot()
+        // Measure quick real DNS probe before launching game
+        val probeTarget = prefs.dnsProvider.primaryIp
+        vpnStateHolder.setMeasuringNetwork(true)
+        val probe = FastDnsProbe.measureNetworkQuality(targetDnsIp = probeTarget, probeCount = 4, timeoutMs = 1000)
+        vpnStateHolder.setNetworkQuality(probe)
+
+        return when (profile.launchMode) {
+            GameLaunchMode.SAFE_OFF -> {
+                AegisVpnService.clearCache(this)
+                stopAllVpn()
+                null
+            }
+            GameLaunchMode.GAME_FOCUS -> {
+                val plan = AegisVpnService.resolveGameFocusBypass(
+                    userBypassPackages = prefs.vpnBypassApps,
+                    sessionGamePackage = profile.packageName,
+                    ownPackageName = packageName,
+                    isInstalled = ::isPackageInstalled
+                )
+                if (!plan.allowedToEstablish) {
+                    plan.errorMessage ?: AegisVpnService.GAME_FOCUS_EMPTY_ERROR
+                } else {
+                    startPreferredVpnMode(
+                        overrideMode = VpnMode.GAME_FOCUS,
+                        sessionGamePackage = profile.packageName
+                    )
+                    null
+                }
+            }
+            GameLaunchMode.WIREGUARD -> {
+                if (prefs.wireGuardConfigText.isBlank()) {
+                    "Chưa có cấu hình WireGuard (.conf) cho ${profile.label}."
+                } else {
+                    val parsed = WireGuardConfigParser.parse(prefs.wireGuardConfigText)
+                    if (parsed.isFailure) {
+                        parsed.exceptionOrNull()?.message ?: "Cấu hình WireGuard không hợp lệ."
+                    } else {
+                        startPreferredVpnMode(overrideMode = VpnMode.WIREGUARD)
+                        null
+                    }
+                }
             }
         }
     }

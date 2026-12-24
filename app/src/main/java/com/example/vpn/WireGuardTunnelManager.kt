@@ -26,7 +26,8 @@ import java.nio.charset.StandardCharsets
 
 /**
  * Official WireGuard GoBackend manager.
- * Exposes real GoBackend.getStatistics(tunnel) (handshake timestamp, Rx/Tx bytes).
+ * Unified routing: applies to all apps and excludes only user-selected bypassed apps + LDP VPN itself.
+ * Exposes real GoBackend.getStatistics(tunnel) (handshake timestamp, Rx/Tx bytes) + stale warning.
  * Never logs PrivateKey or raw .conf contents.
  */
 class WireGuardTunnelManager(
@@ -69,6 +70,7 @@ class WireGuardTunnelManager(
                 val prepareIntent = runCatching { GoBackend.VpnService.prepare(context) }.getOrNull()
                 if (prepareIntent != null) {
                     val msg = "Chưa cấp quyền VPN hệ thống."
+                    stateHolder.setDisconnected()
                     stateHolder.setError(msg)
                     return@withContext Result.failure(IllegalStateException(msg))
                 }
@@ -83,7 +85,11 @@ class WireGuardTunnelManager(
                 } else {
                     null
                 }
-                val installedExcluded = filterInstalledPackages(excludedPackages)
+                val installedExcluded = WireGuardConfigParser.resolveExcludedPackages(
+                    selectedPackages = excludedPackages,
+                    ownPackageName = context.packageName,
+                    isInstalled = ::isPackageInstalled
+                )
                 val routedText = WireGuardConfigParser.buildRoutedConfig(
                     rawConfig = parsed.rawConfig,
                     excludedPackages = installedExcluded,
@@ -111,20 +117,27 @@ class WireGuardTunnelManager(
                 backend.setState(tunnel, Tunnel.State.UP, wgConfig)
                 activeTunnel = tunnel
                 val dnsShown = overrideDns ?: parsed.dnsServer
-                stateHolder.setWireGuardConnected(endpoint = parsed.endpoint, dnsDisplay = dnsShown)
-                startStatsPolling(tunnel)
+                val userBypassCount = installedExcluded.count { it != context.packageName }
+                stateHolder.setWireGuardConnected(
+                    endpoint = parsed.endpoint,
+                    dnsDisplay = dnsShown,
+                    bypassedCount = userBypassCount
+                )
+                startStatsPolling(tunnel, System.currentTimeMillis())
                 Result.success(Unit)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (be: BackendException) {
                 statsJob?.cancel()
                 activeTunnel = null
+                stateHolder.setDisconnected()
                 val msg = "Lỗi WireGuard (${be.reason}): ${be.localizedMessage ?: "Không thể tạo hầm VPN"}"
                 stateHolder.setError(msg)
                 Result.failure(be)
             } catch (t: Throwable) {
                 statsJob?.cancel()
                 activeTunnel = null
+                stateHolder.setDisconnected()
                 val msg = t.message ?: "Không thể khởi động WireGuard"
                 stateHolder.setError(msg)
                 Result.failure(t)
@@ -153,7 +166,7 @@ class WireGuardTunnelManager(
                     }
                 }
                 var waitedMs = 0
-                while (waitedMs < 1000) {
+                while (waitedMs < 1500) {
                     val stateNow = runCatching { backend.getState(current) }.getOrDefault(Tunnel.State.DOWN)
                     if (stateNow == Tunnel.State.DOWN) break
                     delay(50L)
@@ -167,7 +180,7 @@ class WireGuardTunnelManager(
         return false
     }
 
-    private fun startStatsPolling(tunnel: LdpWgTunnel) {
+    private fun startStatsPolling(tunnel: LdpWgTunnel, connectedAtMs: Long) {
         statsJob?.cancel()
         statsJob = scope.launch {
             while (isActive && activeTunnel === tunnel) {
@@ -180,10 +193,13 @@ class WireGuardTunnelManager(
                             latestHandshake = peerStats.latestHandshakeEpochMillis
                         }
                     }
+                    val now = System.currentTimeMillis()
+                    val warning = shouldWarnHandshake(connectedAtMs, latestHandshake, now)
                     stateHolder.updateWireGuardStats(
                         latestHandshakeMs = latestHandshake,
                         rxBytes = stats.totalRx(),
-                        txBytes = stats.totalTx()
+                        txBytes = stats.totalTx(),
+                        handshakeWarning = warning
                     )
                 }
                 delay(2000L)
@@ -191,25 +207,19 @@ class WireGuardTunnelManager(
         }
     }
 
-    private fun filterInstalledPackages(packages: Set<String>): List<String> {
-        if (packages.isEmpty()) return emptyList()
+    private fun isPackageInstalled(pkg: String): Boolean = try {
         val pm = context.packageManager
-        return packages.asSequence()
-            .map { it.trim() }
-            .filter { it.isNotBlank() && it != context.packageName }
-            .distinct()
-            .filter { pkg ->
-                runCatching {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0L))
-                    } else {
-                        @Suppress("DEPRECATION")
-                        pm.getPackageInfo(pkg, 0)
-                    }
-                    true
-                }.getOrDefault(false)
-            }
-            .toList()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getApplicationInfo(pkg, 0)
+        }
+        true
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
+    } catch (_: Throwable) {
+        false
     }
 
     private fun sanitizeTunnelName(name: String): String {
@@ -226,5 +236,22 @@ class WireGuardTunnelManager(
     ) : Tunnel {
         override fun getName(): String = tunnelName
         override fun onStateChange(newState: Tunnel.State) = callback(newState)
+    }
+
+    companion object {
+        const val HANDSHAKE_INITIAL_WARN_MS = 15_000L
+        const val HANDSHAKE_STALE_WARN_MS = 180_000L
+
+        fun shouldWarnHandshake(
+            connectedAtMs: Long,
+            latestHandshakeMs: Long,
+            nowMs: Long
+        ): Boolean {
+            return if (latestHandshakeMs <= 0L) {
+                (nowMs - connectedAtMs) >= HANDSHAKE_INITIAL_WARN_MS
+            } else {
+                (nowMs - latestHandshakeMs) > HANDSHAKE_STALE_WARN_MS
+            }
+        }
     }
 }
