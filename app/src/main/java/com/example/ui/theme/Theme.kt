@@ -13,12 +13,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.example.data.preferences.AppThemeMode
 
-private val DarkOutlineVariant = Color(0xFF222222)
+private val DarkOutlineVariant = Color(0xFF1F2633)
 private val LightOutlineVariant = Color(0xFFE5E7EB)
 
 private val VeloDarkColorScheme = darkColorScheme(
     primary = CyberEmerald,
-    onPrimary = Color(0xFF001A16),
+    onPrimary = Color(0xFF00140D),
     primaryContainer = CyberEmeraldDim,
     onPrimaryContainer = CyberEmerald,
     secondary = TextSecondary,

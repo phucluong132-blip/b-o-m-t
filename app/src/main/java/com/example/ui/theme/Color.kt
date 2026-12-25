@@ -2,12 +2,13 @@ package com.example.ui.theme
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import com.example.data.preferences.VpnMode
 
 // Pure Black AMOLED Material 3 Tokens (Battery-saving, zero blur overhead)
 val ObsidianBg = Color(0xFF000000)
-val DeepSlateSurface = Color(0xFF121212)
-val ElevatedNavySurface = Color(0xFF181818)
-val SubtleBorderNavy = Color(0xFF262626)
+val DeepSlateSurface = Color(0xFF0E1116)
+val ElevatedNavySurface = Color(0xFF151922)
+val SubtleBorderNavy = Color(0xFF1F2633)
 
 // Light Neutral Material 3 Tokens
 val PearlBg = Color(0xFFF6F7F9)
@@ -15,37 +16,49 @@ val FrostWhiteSurface = Color(0xFFFFFFFF)
 val FrostMistSurface = Color(0xFFECEFF3)
 val SubtleBorderSlate = Color(0xFFD8DEE6)
 
-// Single Calm Primary Accent (Soft Teal)
-val CyberEmerald = Color(0xFF2DD4BF)
-val CyberEmeraldLight = Color(0xFF0D9488)
-val CyberEmeraldDim = Color(0xFF0E2A27)
-val CyberEmeraldLightDim = Color(0xFFCCFBF1)
+// Dynamic Mode Accents (ĐỢT 2 AMOLED Design System)
+val AccentDns = Color(0xFF10B981)
+val AccentGame = Color(0xFFF59E0B)
+val AccentWireGuard = Color(0xFF38BDF8)
+val AccentError = Color(0xFFEF4444)
 
-// Secondary / Neutral Supporting Tokens (aligned to calm accent or muted neutral)
-val ElectricCyan = Color(0xFF2DD4BF)
-val ElectricCyanLight = Color(0xFF0D9488)
-val ElectricCyanDim = Color(0xFF142123)
-val ElectricCyanLightDim = Color(0xFFE6F4F1)
+// Primary / Supporting Tokens
+val CyberEmerald = AccentDns
+val CyberEmeraldLight = Color(0xFF059669)
+val CyberEmeraldDim = Color(0xFF0A281E)
+val CyberEmeraldLightDim = Color(0xFFD1FAE5)
 
-val CyberViolet = Color(0xFF9CA3AF)
-val CyberVioletLight = Color(0xFF6B7280)
+val ElectricCyan = AccentWireGuard
+val ElectricCyanLight = Color(0xFF0284C7)
+val ElectricCyanDim = Color(0xFF0B2230)
+val ElectricCyanLightDim = Color(0xFFE0F2FE)
 
-// Semantic Status Only (Warnings & Errors)
-val CyberAmber = Color(0xFFEAB308)
-val CyberAmberLight = Color(0xFFB45309)
-val CyberAmberDim = Color(0xFF261E0D)
+val CyberViolet = Color(0xFF94A3B8)
+val CyberVioletLight = Color(0xFF64748B)
 
-val AlertCrimson = Color(0xFFEF5350)
+// Semantic Status
+val CyberAmber = AccentGame
+val CyberAmberLight = Color(0xFFD97706)
+val CyberAmberDim = Color(0xFF281B08)
+
+val AlertCrimson = AccentError
 val AlertCrimsonLight = Color(0xFFDC2626)
-val AlertCrimsonDim = Color(0xFF2A1414)
+val AlertCrimsonDim = Color(0xFF2A1215)
 val AlertCrimsonLightDim = Color(0xFFFEE2E2)
 
-val TextPrimary = Color(0xFFF5F5F7)
-val TextSecondary = Color(0xFFA1A1AA)
-val TextMuted = Color(0xFF71717A)
+val TextPrimary = Color(0xFFF4F6FA)
+val TextSecondary = Color(0xFF9CA3AF)
+val TextMuted = Color(0xFF6B7280)
 
 val LightTextPrimary = Color(0xFF111827)
 val LightTextSecondary = Color(0xFF4B5563)
+
+fun modeAccentColor(mode: VpnMode?, isDark: Boolean = true): Color = when (mode) {
+    VpnMode.DNS_FILTER -> if (isDark) AccentDns else CyberEmeraldLight
+    VpnMode.GAME_FOCUS -> if (isDark) AccentGame else CyberAmberLight
+    VpnMode.WIREGUARD -> if (isDark) AccentWireGuard else ElectricCyanLight
+    null -> if (isDark) AccentDns else CyberEmeraldLight
+}
 
 @Immutable
 data class VeloExtendedColors(
@@ -76,20 +89,20 @@ val VeloDarkExtendedColors = VeloExtendedColors(
     backgroundBottom = ObsidianBg,
     glassSurface = DeepSlateSurface,
     glassSurfaceElevated = ElevatedNavySurface,
-    glassBorder = Color.White.copy(alpha = 0.09f),
+    glassBorder = SubtleBorderNavy,
     glassInnerHighlight = Color.Transparent,
-    floatingBarSurface = Color(0xFF0A0A0A),
-    floatingBarBorder = Color.White.copy(alpha = 0.12f),
-    emerald = CyberEmerald,
-    emeraldDim = CyberEmerald.copy(alpha = 0.14f),
-    cyan = TextSecondary,
-    cyanDim = Color.White.copy(alpha = 0.06f),
-    amber = CyberAmber,
-    amberDim = CyberAmber.copy(alpha = 0.14f),
-    violet = TextSecondary,
-    crimson = AlertCrimson,
-    crimsonDim = AlertCrimson.copy(alpha = 0.14f),
-    subtleDivider = Color.White.copy(alpha = 0.08f)
+    floatingBarSurface = Color(0xFF0A0D12),
+    floatingBarBorder = SubtleBorderNavy,
+    emerald = AccentDns,
+    emeraldDim = AccentDns.copy(alpha = 0.14f),
+    cyan = AccentWireGuard,
+    cyanDim = AccentWireGuard.copy(alpha = 0.14f),
+    amber = AccentGame,
+    amberDim = AccentGame.copy(alpha = 0.14f),
+    violet = CyberViolet,
+    crimson = AccentError,
+    crimsonDim = AccentError.copy(alpha = 0.14f),
+    subtleDivider = SubtleBorderNavy
 )
 
 val VeloLightExtendedColors = VeloExtendedColors(
@@ -98,18 +111,18 @@ val VeloLightExtendedColors = VeloExtendedColors(
     backgroundBottom = PearlBg,
     glassSurface = FrostWhiteSurface,
     glassSurfaceElevated = FrostWhiteSurface,
-    glassBorder = Color(0xFF111827).copy(alpha = 0.08f),
+    glassBorder = SubtleBorderSlate,
     glassInnerHighlight = Color.Transparent,
     floatingBarSurface = Color(0xF7FFFFFF),
-    floatingBarBorder = Color(0xFF111827).copy(alpha = 0.09f),
+    floatingBarBorder = SubtleBorderSlate,
     emerald = CyberEmeraldLight,
     emeraldDim = CyberEmeraldLight.copy(alpha = 0.12f),
-    cyan = LightTextSecondary,
-    cyanDim = Color(0xFF111827).copy(alpha = 0.05f),
+    cyan = ElectricCyanLight,
+    cyanDim = ElectricCyanLight.copy(alpha = 0.12f),
     amber = CyberAmberLight,
     amberDim = CyberAmberLight.copy(alpha = 0.11f),
-    violet = LightTextSecondary,
+    violet = CyberVioletLight,
     crimson = AlertCrimsonLight,
     crimsonDim = AlertCrimsonLight.copy(alpha = 0.11f),
-    subtleDivider = Color(0xFF111827).copy(alpha = 0.08f)
+    subtleDivider = SubtleBorderSlate
 )

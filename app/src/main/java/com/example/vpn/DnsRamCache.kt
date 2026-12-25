@@ -1,9 +1,11 @@
 package com.example.vpn
 
 /**
- * Lightweight in-RAM LRU DNS cache with stale-while-revalidate (SWR) prefetch signaling.
- * Capped at [MAX_ENTRIES] entries (~80-120 KB max) for 2-4 GB RAM devices.
- * Never persists any queried domains to disk.
+ * Lightweight in-RAM LRU DNS cache with real TTL clamping (30s..3600s) and RFC 8767 Serve-Stale.
+ * - Serves expired records briefly during slow/timeout upstream periods (marked [LookupResult.isStale]).
+ * - Automatically signals background prefetch when approaching expiry or stale.
+ * - Cleared on underlying network change or explicit user action.
+ * - Never persists any queried domains to disk.
  */
 class DnsRamCache(
     private val maxEntries: Int = MAX_ENTRIES,
@@ -12,7 +14,8 @@ class DnsRamCache(
     data class LookupResult(
         val response: ByteArray,
         val isStale: Boolean,
-        val needsPrefetch: Boolean
+        val needsPrefetch: Boolean,
+        val remainingTtlSec: Long = 0L
     )
 
     private class CacheEntry(
@@ -20,7 +23,9 @@ class DnsRamCache(
         val storedAtMs: Long,
         val ttlMs: Long,
         val expiresAtMs: Long,
-        val staleUntilMs: Long
+        val staleUntilMs: Long,
+        val serverLabel: String,
+        val rcode: Int
     )
 
     private val map = object : LinkedHashMap<String, CacheEntry>(maxEntries + 1, 0.75f, true) {
@@ -30,13 +35,16 @@ class DnsRamCache(
     }
 
     @Synchronized
-    fun get(domain: String, qType: Int, txId: Int): LookupResult? {
+    fun get(domain: String, qType: Int, txId: Int, allowStale: Boolean = true): LookupResult? {
         if (domain.isBlank() || qType <= 0) return null
         val key = buildKey(domain, qType)
         val entry = map[key] ?: return null
         val now = nowMsProvider()
-        if (now > entry.staleUntilMs) {
-            map.remove(key)
+        val isExpired = now > entry.expiresAtMs
+        if (isExpired && (!allowStale || now > entry.staleUntilMs)) {
+            if (now > entry.staleUntilMs) {
+                map.remove(key)
+            }
             return null
         }
         val copy = entry.response.copyOf()
@@ -44,18 +52,33 @@ class DnsRamCache(
             copy[0] = ((txId ushr 8) and 0xFF).toByte()
             copy[1] = (txId and 0xFF).toByte()
         }
-        val isStale = now > entry.expiresAtMs
         val elapsedMs = (now - entry.storedAtMs).coerceAtLeast(0L)
-        val needsPrefetch = isStale || (entry.ttlMs > 0L && elapsedMs >= (entry.ttlMs * PREFETCH_RATIO))
+        val needsPrefetch = isExpired || (entry.ttlMs > 0L && elapsedMs >= (entry.ttlMs * PREFETCH_RATIO))
+        val remTtlSec = if (isExpired) 0L else ((entry.expiresAtMs - now) / 1000L).coerceAtLeast(0L)
         return LookupResult(
             response = copy,
-            isStale = isStale,
-            needsPrefetch = needsPrefetch
+            isStale = isExpired,
+            needsPrefetch = needsPrefetch,
+            remainingTtlSec = remTtlSec
         )
     }
 
     @Synchronized
-    fun put(domain: String, qType: Int, response: ByteArray) {
+    fun getFresh(domain: String, qType: Int, txId: Int): LookupResult? =
+        get(domain, qType, txId, allowStale = false)
+
+    @Synchronized
+    fun getStaleOnly(domain: String, qType: Int, txId: Int): LookupResult? {
+        val hit = get(domain, qType, txId, allowStale = true) ?: return null
+        return if (hit.isStale) hit else null
+    }
+
+    @Synchronized
+    fun getServerLabel(domain: String, qType: Int): String? =
+        map[buildKey(domain, qType)]?.serverLabel
+
+    @Synchronized
+    fun put(domain: String, qType: Int, response: ByteArray, serverLabel: String = "") {
         if (domain.isBlank() || qType <= 0 || response.size < 12) return
         // Do not cache truncated (TC), SERVFAIL, or error responses other than NOERROR/NXDOMAIN
         val flags = ((response[2].toInt() and 0xFF) shl 8) or (response[3].toInt() and 0xFF)
@@ -69,7 +92,8 @@ class DnsRamCache(
         } else {
             extractMinTtlSeconds(response)
         }
-        val ttlMs = ttlSeconds.coerceIn(MIN_TTL_SEC, MAX_TTL_SEC) * 1000L
+        val clampedTtlSec = clampTtlSeconds(ttlSeconds)
+        val ttlMs = clampedTtlSec * 1000L
         val now = nowMsProvider()
         val staleWindowMs = if (rcode == 3) 0L else STALE_WINDOW_MS
         map[buildKey(domain, qType)] = CacheEntry(
@@ -77,7 +101,9 @@ class DnsRamCache(
             storedAtMs = now,
             ttlMs = ttlMs,
             expiresAtMs = now + ttlMs,
-            staleUntilMs = now + ttlMs + staleWindowMs
+            staleUntilMs = now + ttlMs + staleWindowMs,
+            serverLabel = serverLabel,
+            rcode = rcode
         )
     }
 
@@ -92,14 +118,16 @@ class DnsRamCache(
     private fun buildKey(domain: String, qType: Int): String = "${domain.lowercase()}|$qType"
 
     companion object {
-        const val MAX_ENTRIES = 200
-        private const val MIN_TTL_SEC = 15L
-        private const val MAX_TTL_SEC = 600L
-        private const val NEGATIVE_CACHE_TTL_SEC = 30L
-        private const val STALE_WINDOW_MS = 45_000L
-        private const val PREFETCH_RATIO = 0.78
+        const val MAX_ENTRIES = 250
+        const val MIN_TTL_SEC = 30L
+        const val MAX_TTL_SEC = 3600L
+        const val NEGATIVE_CACHE_TTL_SEC = 30L
+        const val STALE_WINDOW_MS = 180_000L // RFC 8767 serve-stale window (3 minutes)
+        private const val PREFETCH_RATIO = 0.80
 
-        internal fun extractMinTtlSeconds(dnsPacket: ByteArray): Long {
+        fun clampTtlSeconds(rawTtlSec: Long): Long = rawTtlSec.coerceIn(MIN_TTL_SEC, MAX_TTL_SEC)
+
+        fun extractMinTtlSeconds(dnsPacket: ByteArray): Long {
             if (dnsPacket.size < 12) return 60L
             val qdCount = readU16(dnsPacket, 4)
             val anCount = readU16(dnsPacket, 6)
@@ -140,6 +168,7 @@ class DnsRamCache(
                 if ((len and 0xC0) == 0xC0) {
                     return if (offset + 2 <= data.size) offset + 2 else -1
                 }
+                if ((len and 0xC0) != 0) return -1
                 offset += len + 1
                 jumps++
             }

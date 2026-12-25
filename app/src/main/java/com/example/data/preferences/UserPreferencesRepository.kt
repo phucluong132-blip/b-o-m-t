@@ -24,11 +24,18 @@ enum class VpnMode(val labelVi: String) {
     WIREGUARD("WireGuard")
 }
 
+enum class DnsProtocol(val labelVi: String, val shortLabel: String) {
+    DOH("DoH (HTTPS)", "DoH"),
+    DOT("DoT (TLS 853)", "DoT"),
+    UDP("UDP/53", "UDP")
+}
+
 enum class DnsProvider(
     val label: String,
     val primaryIp: String,
     val secondaryIp: String,
     val dohUrl: String,
+    val dotHost: String,
     val noteVi: String,
     val isFamilySafe: Boolean = false
 ) {
@@ -37,6 +44,7 @@ enum class DnsProvider(
         primaryIp = "94.140.14.14",
         secondaryIp = "94.140.15.15",
         dohUrl = "https://dns.adguard-dns.com/dns-query",
+        dotHost = "dns.adguard-dns.com",
         noteVi = "Lọc quảng cáo & mã độc"
     ),
     ADGUARD_FAMILY(
@@ -44,6 +52,7 @@ enum class DnsProvider(
         primaryIp = "94.140.14.15",
         secondaryIp = "94.140.15.16",
         dohUrl = "https://family.adguard-dns.com/dns-query",
+        dotHost = "family.adguard-dns.com",
         noteVi = "Chặn QC + theo dõi + 18+/SafeSearch",
         isFamilySafe = true
     ),
@@ -52,6 +61,7 @@ enum class DnsProvider(
         primaryIp = "1.1.1.1",
         secondaryIp = "1.0.0.1",
         dohUrl = "https://cloudflare-dns.com/dns-query",
+        dotHost = "one.one.one.one",
         noteVi = "Độ trễ thấp nhất"
     ),
     CLOUDFLARE_FAMILY(
@@ -59,6 +69,7 @@ enum class DnsProvider(
         primaryIp = "1.1.1.3",
         secondaryIp = "1.0.0.3",
         dohUrl = "https://family.cloudflare-dns.com/dns-query",
+        dotHost = "family.cloudflare-dns.com",
         noteVi = "Chặn mã độc + 18+",
         isFamilySafe = true
     ),
@@ -67,6 +78,7 @@ enum class DnsProvider(
         primaryIp = "185.228.168.168",
         secondaryIp = "185.228.169.168",
         dohUrl = "https://doh.cleanbrowsing.org/doh/family-filter/",
+        dotHost = "family-filter-dns.cleanbrowsing.org",
         noteVi = "Chặn 18+/SafeSearch + bảo mật",
         isFamilySafe = true
     ),
@@ -75,6 +87,7 @@ enum class DnsProvider(
         primaryIp = "8.8.8.8",
         secondaryIp = "8.8.4.4",
         dohUrl = "https://dns.google/dns-query",
+        dotHost = "dns.google",
         noteVi = "Ổn định toàn cầu"
     ),
     QUAD9(
@@ -82,6 +95,7 @@ enum class DnsProvider(
         primaryIp = "9.9.9.9",
         secondaryIp = "149.112.112.112",
         dohUrl = "https://dns.quad9.net/dns-query",
+        dotHost = "dns.quad9.net",
         noteVi = "Chặn lừa đảo/mã độc (DNSSEC)"
     )
 }
@@ -109,8 +123,20 @@ enum class GameLaunchMode(val labelVi: String, val shortLabel: String) {
 data class GameProfile(
     val packageName: String,
     val label: String,
-    val launchMode: GameLaunchMode
+    val launchMode: GameLaunchMode,
+    val wgProfileId: String? = null,
+    val defaultDuration: GameFocusDuration = GameFocusDuration.MIN_60
 )
+
+enum class QuickPreset(
+    val labelVi: String,
+    val subtitleVi: String
+) {
+    DAILY("Hàng ngày", "AdGuard • DoH • Lọc chuẩn"),
+    FAMILY("Gia đình", "AdGuard Family • 18+ • SafeSearch"),
+    GAMING("Chơi game", "Cloudflare • UDP • Nhanh"),
+    PRIVATE("Riêng tư", "Quad9 • DoT • Chặn lừa đảo")
+}
 
 enum class AppThemeMode {
     DARK,
@@ -121,8 +147,20 @@ enum class AppThemeMode {
 data class AppPreferences(
     val vpnMode: VpnMode = VpnMode.DNS_FILTER,
     val dnsProvider: DnsProvider = DnsProvider.ADGUARD_FAMILY,
+    val secondaryDnsProvider: DnsProvider? = null,
+    val activeCustomDnsId: String? = null,
     val dnsRaceEnabled: Boolean = true,
-    val preferDoh: Boolean = true,
+    val dnsProtocol: DnsProtocol = DnsProtocol.DOH,
+    val strictFailClosed: Boolean = false,
+    val networkProfileOverrideEnabled: Boolean = false,
+    val wifiDnsProvider: DnsProvider = DnsProvider.ADGUARD_FAMILY,
+    val wifiDnsProtocol: DnsProtocol = DnsProtocol.DOH,
+    val cellularDnsProvider: DnsProvider = DnsProvider.CLOUDFLARE,
+    val cellularDnsProtocol: DnsProtocol = DnsProtocol.DOT,
+    val safeSearchEnabled: Boolean = false,
+    val antiRebindingEnabled: Boolean = false,
+    val dnsLogEnabled: Boolean = false,
+    val dnsLogCapacity: Int = 300,
     val blockIpv6DnsLeak: Boolean = true,
     val blockAdsTrackers: Boolean = true,
     val blockGambling: Boolean = true,
@@ -140,6 +178,10 @@ data class AppPreferences(
     val wgKeepAlive25s: Boolean = true,
     val wgMtuMode: WgMtuMode = WgMtuMode.KEEP_CONF,
     val gameProfiles: List<GameProfile> = emptyList(),
+    val notifShowLiveStats: Boolean = true,
+    val notifAlertsEnabled: Boolean = true,
+    val notifDangerousAlertsEnabled: Boolean = false,
+    val onboardingDone: Boolean = false,
     val themeMode: AppThemeMode = AppThemeMode.DARK
 )
 
@@ -148,8 +190,21 @@ class UserPreferencesRepository(private val context: Context) {
     private object Keys {
         val VPN_MODE = stringPreferencesKey("vpn_mode")
         val DNS_PROVIDER = stringPreferencesKey("dns_provider")
+        val SECONDARY_DNS_PROVIDER = stringPreferencesKey("secondary_dns_provider")
+        val ACTIVE_CUSTOM_DNS_ID = stringPreferencesKey("active_custom_dns_id")
         val DNS_RACE = booleanPreferencesKey("dns_race")
         val PREFER_DOH = booleanPreferencesKey("prefer_doh")
+        val DNS_PROTOCOL = stringPreferencesKey("dns_protocol")
+        val STRICT_FAIL_CLOSED = booleanPreferencesKey("strict_fail_closed")
+        val NET_OVERRIDE_ENABLED = booleanPreferencesKey("net_override_enabled")
+        val WIFI_DNS_PROVIDER = stringPreferencesKey("wifi_dns_provider")
+        val WIFI_DNS_PROTOCOL = stringPreferencesKey("wifi_dns_protocol")
+        val CELL_DNS_PROVIDER = stringPreferencesKey("cell_dns_provider")
+        val CELL_DNS_PROTOCOL = stringPreferencesKey("cell_dns_protocol")
+        val SAFESEARCH_ENABLED = booleanPreferencesKey("safesearch_enabled")
+        val ANTI_REBINDING_ENABLED = booleanPreferencesKey("anti_rebinding_enabled")
+        val DNS_LOG_ENABLED = booleanPreferencesKey("dns_log_enabled")
+        val DNS_LOG_CAPACITY = intPreferencesKey("dns_log_capacity")
         val BLOCK_IPV6_DNS_LEAK = booleanPreferencesKey("block_ipv6_dns_leak")
         val BLOCK_ADS = booleanPreferencesKey("block_ads_trackers")
         val BLOCK_GAMBLING = booleanPreferencesKey("block_gambling")
@@ -167,49 +222,57 @@ class UserPreferencesRepository(private val context: Context) {
         val WG_KEEP_ALIVE_25S = booleanPreferencesKey("wg_keep_alive_25s")
         val WG_MTU_MODE = stringPreferencesKey("wg_mtu_mode")
         val GAME_PROFILES = stringSetPreferencesKey("game_profiles_v1")
+        val NOTIF_SHOW_LIVE_STATS = booleanPreferencesKey("notif_show_live_stats")
+        val NOTIF_ALERTS_ENABLED = booleanPreferencesKey("notif_alerts_enabled")
+        val NOTIF_DANGEROUS_ALERTS_ENABLED = booleanPreferencesKey("notif_dangerous_alerts_enabled")
+        val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
         val THEME_MODE = stringPreferencesKey("theme_mode")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.ldpDataStore.data
-        .catch { e ->
-            if (e is IOException) emit(emptyPreferences()) else throw e
-        }
+        .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
         .map { p -> mapPreferences(p) }
 
     suspend fun getSnapshot(): AppPreferences = preferencesFlow.first()
 
     private fun mapPreferences(p: Preferences): AppPreferences {
-        val mode = p[Keys.VPN_MODE]?.let { name ->
-            VpnMode.entries.firstOrNull { it.name == name }
-        } ?: VpnMode.DNS_FILTER
-
-        val dns = p[Keys.DNS_PROVIDER]?.let { name ->
-            DnsProvider.entries.firstOrNull { it.name == name }
-        } ?: DnsProvider.ADGUARD_FAMILY
-
-        val wgDns = p[Keys.WG_FILTER_DNS_PROVIDER]?.let { name ->
-            DnsProvider.entries.firstOrNull { it.name == name }
-        }?.takeIf { it in WG_FILTER_DNS_OPTIONS } ?: DnsProvider.ADGUARD_FAMILY
-
-        val wgMtu = p[Keys.WG_MTU_MODE]?.let { name ->
-            WgMtuMode.entries.firstOrNull { it.name == name }
-        } ?: WgMtuMode.KEEP_CONF
-
+        val mode = p[Keys.VPN_MODE]?.let { n -> VpnMode.entries.firstOrNull { it.name == n } } ?: VpnMode.DNS_FILTER
+        val dns = p[Keys.DNS_PROVIDER]?.let { n -> DnsProvider.entries.firstOrNull { it.name == n } } ?: DnsProvider.ADGUARD_FAMILY
+        val secondaryDns = p[Keys.SECONDARY_DNS_PROVIDER]?.takeIf { it.isNotBlank() }?.let { n ->
+            DnsProvider.entries.firstOrNull { it.name == n }
+        }
+        val activeCustomId = p[Keys.ACTIVE_CUSTOM_DNS_ID]?.takeIf { it.isNotBlank() }
+        val wgDns = p[Keys.WG_FILTER_DNS_PROVIDER]?.let { n -> DnsProvider.entries.firstOrNull { it.name == n } }
+            ?.takeIf { it in WG_FILTER_DNS_OPTIONS } ?: DnsProvider.ADGUARD_FAMILY
+        val wgMtu = p[Keys.WG_MTU_MODE]?.let { n -> WgMtuMode.entries.firstOrNull { it.name == n } } ?: WgMtuMode.KEEP_CONF
         val durationMin = p[Keys.GAME_FOCUS_DURATION] ?: GameFocusDuration.MIN_60.minutes
-        val duration = GameFocusDuration.entries.firstOrNull { it.minutes == durationMin }
-            ?: GameFocusDuration.MIN_60
-
-        val theme = p[Keys.THEME_MODE]?.let { name ->
-            AppThemeMode.entries.firstOrNull { it.name == name }
-        } ?: AppThemeMode.DARK
-
-        val profiles = parseGameProfiles(p[Keys.GAME_PROFILES] ?: emptySet())
+        val duration = GameFocusDuration.entries.firstOrNull { it.minutes == durationMin } ?: GameFocusDuration.MIN_60
+        val theme = p[Keys.THEME_MODE]?.let { n -> AppThemeMode.entries.firstOrNull { it.name == n } } ?: AppThemeMode.DARK
+        val protocol = p[Keys.DNS_PROTOCOL]?.let { n -> DnsProtocol.entries.firstOrNull { it.name == n } }
+            ?: if (p[Keys.PREFER_DOH] == false) DnsProtocol.UDP else DnsProtocol.DOH
+        val wifiDns = p[Keys.WIFI_DNS_PROVIDER]?.let { n -> DnsProvider.entries.firstOrNull { it.name == n } } ?: DnsProvider.ADGUARD_FAMILY
+        val wifiProto = p[Keys.WIFI_DNS_PROTOCOL]?.let { n -> DnsProtocol.entries.firstOrNull { it.name == n } } ?: DnsProtocol.DOH
+        val cellDns = p[Keys.CELL_DNS_PROVIDER]?.let { n -> DnsProvider.entries.firstOrNull { it.name == n } } ?: DnsProvider.CLOUDFLARE
+        val cellProto = p[Keys.CELL_DNS_PROTOCOL]?.let { n -> DnsProtocol.entries.firstOrNull { it.name == n } } ?: DnsProtocol.DOT
+        val logCap = com.example.vpn.DnsQueryLogBuffer.normalizeCapacity(p[Keys.DNS_LOG_CAPACITY] ?: 300)
 
         return AppPreferences(
             vpnMode = mode,
             dnsProvider = dns,
+            secondaryDnsProvider = secondaryDns,
+            activeCustomDnsId = activeCustomId,
             dnsRaceEnabled = p[Keys.DNS_RACE] ?: true,
-            preferDoh = p[Keys.PREFER_DOH] ?: true,
+            dnsProtocol = protocol,
+            strictFailClosed = p[Keys.STRICT_FAIL_CLOSED] ?: false,
+            networkProfileOverrideEnabled = p[Keys.NET_OVERRIDE_ENABLED] ?: false,
+            wifiDnsProvider = wifiDns,
+            wifiDnsProtocol = wifiProto,
+            cellularDnsProvider = cellDns,
+            cellularDnsProtocol = cellProto,
+            safeSearchEnabled = p[Keys.SAFESEARCH_ENABLED] ?: false,
+            antiRebindingEnabled = p[Keys.ANTI_REBINDING_ENABLED] ?: false,
+            dnsLogEnabled = p[Keys.DNS_LOG_ENABLED] ?: false,
+            dnsLogCapacity = logCap,
             blockIpv6DnsLeak = p[Keys.BLOCK_IPV6_DNS_LEAK] ?: true,
             blockAdsTrackers = p[Keys.BLOCK_ADS] ?: true,
             blockGambling = p[Keys.BLOCK_GAMBLING] ?: true,
@@ -226,7 +289,11 @@ class UserPreferencesRepository(private val context: Context) {
             wgFilterDnsProvider = wgDns,
             wgKeepAlive25s = p[Keys.WG_KEEP_ALIVE_25S] ?: true,
             wgMtuMode = wgMtu,
-            gameProfiles = profiles,
+            gameProfiles = parseGameProfiles(p[Keys.GAME_PROFILES] ?: emptySet()),
+            notifShowLiveStats = p[Keys.NOTIF_SHOW_LIVE_STATS] ?: true,
+            notifAlertsEnabled = p[Keys.NOTIF_ALERTS_ENABLED] ?: true,
+            notifDangerousAlertsEnabled = p[Keys.NOTIF_DANGEROUS_ALERTS_ENABLED] ?: false,
+            onboardingDone = p[Keys.ONBOARDING_DONE] ?: false,
             themeMode = theme
         )
     }
@@ -235,6 +302,8 @@ class UserPreferencesRepository(private val context: Context) {
         context.ldpDataStore.edit { p ->
             p[Keys.VPN_MODE] = VpnMode.DNS_FILTER.name
             p[Keys.DNS_PROVIDER] = DnsProvider.ADGUARD_FAMILY.name
+            p[Keys.ACTIVE_CUSTOM_DNS_ID] = ""
+            p[Keys.DNS_PROTOCOL] = DnsProtocol.DOH.name
             p[Keys.PREFER_DOH] = true
             p[Keys.BLOCK_IPV6_DNS_LEAK] = true
             p[Keys.BLOCK_ADS] = true
@@ -242,48 +311,147 @@ class UserPreferencesRepository(private val context: Context) {
             p[Keys.BLOCK_ADULT] = true
             p[Keys.BLOCK_PIRACY] = true
             p[Keys.BLOCK_PHISHING] = true
+            p[Keys.SAFESEARCH_ENABLED] = true
+            p[Keys.ANTI_REBINDING_ENABLED] = true
         }
     }
 
-    suspend fun setVpnMode(mode: VpnMode) {
-        context.ldpDataStore.edit { it[Keys.VPN_MODE] = mode.name }
+    suspend fun applyPreset(preset: QuickPreset) {
+        context.ldpDataStore.edit { p ->
+            p[Keys.VPN_MODE] = VpnMode.DNS_FILTER.name
+            p[Keys.ACTIVE_CUSTOM_DNS_ID] = ""
+            when (preset) {
+                QuickPreset.DAILY -> {
+                    p[Keys.DNS_PROVIDER] = DnsProvider.ADGUARD.name
+                    p[Keys.DNS_PROTOCOL] = DnsProtocol.DOH.name
+                    p[Keys.PREFER_DOH] = true
+                    p[Keys.DNS_RACE] = true
+                    p[Keys.BLOCK_IPV6_DNS_LEAK] = true
+                    p[Keys.BLOCK_ADS] = true
+                    p[Keys.BLOCK_GAMBLING] = true
+                    p[Keys.BLOCK_ADULT] = false
+                    p[Keys.BLOCK_PIRACY] = true
+                    p[Keys.BLOCK_PHISHING] = true
+                    p[Keys.SAFESEARCH_ENABLED] = false
+                }
+                QuickPreset.FAMILY -> {
+                    p[Keys.DNS_PROVIDER] = DnsProvider.ADGUARD_FAMILY.name
+                    p[Keys.DNS_PROTOCOL] = DnsProtocol.DOH.name
+                    p[Keys.PREFER_DOH] = true
+                    p[Keys.DNS_RACE] = true
+                    p[Keys.BLOCK_IPV6_DNS_LEAK] = true
+                    p[Keys.BLOCK_ADS] = true
+                    p[Keys.BLOCK_GAMBLING] = true
+                    p[Keys.BLOCK_ADULT] = true
+                    p[Keys.BLOCK_PIRACY] = true
+                    p[Keys.BLOCK_PHISHING] = true
+                    p[Keys.SAFESEARCH_ENABLED] = true
+                }
+                QuickPreset.GAMING -> {
+                    p[Keys.DNS_PROVIDER] = DnsProvider.CLOUDFLARE.name
+                    p[Keys.DNS_PROTOCOL] = DnsProtocol.UDP.name
+                    p[Keys.PREFER_DOH] = false
+                    p[Keys.DNS_RACE] = true
+                    p[Keys.BLOCK_IPV6_DNS_LEAK] = true
+                    p[Keys.BLOCK_ADS] = false
+                    p[Keys.BLOCK_GAMBLING] = true
+                    p[Keys.BLOCK_ADULT] = false
+                    p[Keys.BLOCK_PIRACY] = false
+                    p[Keys.BLOCK_PHISHING] = true
+                    p[Keys.SAFESEARCH_ENABLED] = false
+                }
+                QuickPreset.PRIVATE -> {
+                    p[Keys.DNS_PROVIDER] = DnsProvider.QUAD9.name
+                    p[Keys.DNS_PROTOCOL] = DnsProtocol.DOT.name
+                    p[Keys.PREFER_DOH] = false
+                    p[Keys.DNS_RACE] = true
+                    p[Keys.BLOCK_IPV6_DNS_LEAK] = true
+                    p[Keys.BLOCK_ADS] = true
+                    p[Keys.BLOCK_GAMBLING] = true
+                    p[Keys.BLOCK_ADULT] = true
+                    p[Keys.BLOCK_PIRACY] = true
+                    p[Keys.BLOCK_PHISHING] = true
+                    p[Keys.ANTI_REBINDING_ENABLED] = true
+                }
+            }
+        }
     }
 
+    suspend fun resetCustomRulesOnly() {
+        context.ldpDataStore.edit { p ->
+            p[Keys.CUSTOM_WHITELIST] = emptySet()
+            p[Keys.CUSTOM_BLACKLIST] = emptySet()
+        }
+    }
+
+    suspend fun resetDnsAndProtocolOnly() {
+        context.ldpDataStore.edit { p ->
+            p[Keys.DNS_PROVIDER] = DnsProvider.ADGUARD_FAMILY.name
+            p[Keys.SECONDARY_DNS_PROVIDER] = ""
+            p[Keys.ACTIVE_CUSTOM_DNS_ID] = ""
+            p[Keys.DNS_PROTOCOL] = DnsProtocol.DOH.name
+            p[Keys.PREFER_DOH] = true
+            p[Keys.DNS_RACE] = true
+            p[Keys.STRICT_FAIL_CLOSED] = false
+            p[Keys.NET_OVERRIDE_ENABLED] = false
+            p[Keys.WIFI_DNS_PROVIDER] = DnsProvider.ADGUARD_FAMILY.name
+            p[Keys.WIFI_DNS_PROTOCOL] = DnsProtocol.DOH.name
+            p[Keys.CELL_DNS_PROVIDER] = DnsProvider.CLOUDFLARE.name
+            p[Keys.CELL_DNS_PROTOCOL] = DnsProtocol.DOT.name
+        }
+    }
+
+    suspend fun resetPresetDefaultsOnly() {
+        applyPreset(QuickPreset.DAILY)
+    }
+
+    suspend fun setVpnMode(mode: VpnMode) { context.ldpDataStore.edit { it[Keys.VPN_MODE] = mode.name } }
     suspend fun setDnsProvider(provider: DnsProvider) {
-        context.ldpDataStore.edit { it[Keys.DNS_PROVIDER] = provider.name }
+        context.ldpDataStore.edit { p ->
+            p[Keys.DNS_PROVIDER] = provider.name
+            p[Keys.ACTIVE_CUSTOM_DNS_ID] = ""
+        }
     }
-
-    suspend fun setDnsRaceEnabled(enabled: Boolean) {
-        context.ldpDataStore.edit { it[Keys.DNS_RACE] = enabled }
+    suspend fun setSecondaryDnsProvider(provider: DnsProvider?) {
+        context.ldpDataStore.edit { it[Keys.SECONDARY_DNS_PROVIDER] = provider?.name.orEmpty() }
     }
-
-    suspend fun setPreferDoh(enabled: Boolean) {
-        context.ldpDataStore.edit { it[Keys.PREFER_DOH] = enabled }
+    suspend fun setActiveCustomDnsId(id: String?) {
+        context.ldpDataStore.edit { it[Keys.ACTIVE_CUSTOM_DNS_ID] = id.orEmpty() }
     }
-
-    suspend fun setBlockIpv6DnsLeak(enabled: Boolean) {
-        context.ldpDataStore.edit { it[Keys.BLOCK_IPV6_DNS_LEAK] = enabled }
+    suspend fun setDnsRaceEnabled(enabled: Boolean) { context.ldpDataStore.edit { it[Keys.DNS_RACE] = enabled } }
+    suspend fun setDnsProtocol(protocol: DnsProtocol) {
+        context.ldpDataStore.edit { p ->
+            p[Keys.DNS_PROTOCOL] = protocol.name
+            p[Keys.PREFER_DOH] = (protocol == DnsProtocol.DOH)
+        }
     }
-
-    suspend fun setBlockAdsTrackers(enabled: Boolean) {
-        context.ldpDataStore.edit { it[Keys.BLOCK_ADS] = enabled }
+    suspend fun setStrictFailClosed(enabled: Boolean) { context.ldpDataStore.edit { it[Keys.STRICT_FAIL_CLOSED] = enabled } }
+    suspend fun setNetworkProfileOverrideEnabled(enabled: Boolean) { context.ldpDataStore.edit { it[Keys.NET_OVERRIDE_ENABLED] = enabled } }
+    suspend fun setWifiDnsProfile(provider: DnsProvider, protocol: DnsProtocol) {
+        context.ldpDataStore.edit { p ->
+            p[Keys.WIFI_DNS_PROVIDER] = provider.name
+            p[Keys.WIFI_DNS_PROTOCOL] = protocol.name
+        }
     }
-
-    suspend fun setBlockGambling(enabled: Boolean) {
-        context.ldpDataStore.edit { it[Keys.BLOCK_GAMBLING] = enabled }
+    suspend fun setCellularDnsProfile(provider: DnsProvider, protocol: DnsProtocol) {
+        context.ldpDataStore.edit { p ->
+            p[Keys.CELL_DNS_PROVIDER] = provider.name
+            p[Keys.CELL_DNS_PROTOCOL] = protocol.name
+        }
     }
-
-    suspend fun setBlockAdultNsfw(enabled: Boolean) {
-        context.ldpDataStore.edit { it[Keys.BLOCK_ADULT] = enabled }
+    suspend fun setSafeSearchEnabled(enabled: Boolean) { context.ldpDataStore.edit { it[Keys.SAFESEARCH_ENABLED] = enabled } }
+    suspend fun setAntiRebindingEnabled(enabled: Boolean) { context.ldpDataStore.edit { it[Keys.ANTI_REBINDING_ENABLED] = enabled } }
+    suspend fun setDnsLogEnabled(enabled: Boolean) { context.ldpDataStore.edit { it[Keys.DNS_LOG_ENABLED] = enabled } }
+    suspend fun setDnsLogCapacity(capacity: Int) {
+        context.ldpDataStore.edit { it[Keys.DNS_LOG_CAPACITY] = com.example.vpn.DnsQueryLogBuffer.normalizeCapacity(capacity) }
     }
-
-    suspend fun setBlockPiracySpam(enabled: Boolean) {
-        context.ldpDataStore.edit { it[Keys.BLOCK_PIRACY] = enabled }
-    }
-
-    suspend fun setBlockPhishingMalware(enabled: Boolean) {
-        context.ldpDataStore.edit { it[Keys.BLOCK_PHISHING] = enabled }
-    }
+    suspend fun setBlockIpv6DnsLeak(enabled: Boolean) { context.ldpDataStore.edit { it[Keys.BLOCK_IPV6_DNS_LEAK] = enabled } }
+    suspend fun setBlockAdsTrackers(enabled: Boolean) { context.ldpDataStore.edit { it[Keys.BLOCK_ADS] = enabled } }
+    suspend fun setBlockGambling(enabled: Boolean) { context.ldpDataStore.edit { it[Keys.BLOCK_GAMBLING] = enabled } }
+    suspend fun setBlockAdultNsfw(enabled: Boolean) { context.ldpDataStore.edit { it[Keys.BLOCK_ADULT] = enabled } }
+    suspend fun setBlockPiracySpam(enabled: Boolean) { context.ldpDataStore.edit { it[Keys.BLOCK_PIRACY] = enabled } }
+    suspend fun setBlockPhishingMalware(enabled: Boolean) { context.ldpDataStore.edit { it[Keys.BLOCK_PHISHING] = enabled } }
+    suspend fun setOnboardingDone(done: Boolean) { context.ldpDataStore.edit { it[Keys.ONBOARDING_DONE] = done } }
 
     suspend fun setCustomWhitelist(domains: Set<String>) {
         context.ldpDataStore.edit { it[Keys.CUSTOM_WHITELIST] = domains.take(MAX_CUSTOM_RULES).toSet() }
@@ -291,6 +459,70 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setCustomBlacklist(domains: Set<String>) {
         context.ldpDataStore.edit { it[Keys.CUSTOM_BLACKLIST] = domains.take(MAX_CUSTOM_RULES).toSet() }
+    }
+
+    suspend fun addCustomAllowRule(domain: String, removeFromBlocklist: Boolean = false) {
+        context.ldpDataStore.edit { p ->
+            val allow = (p[Keys.CUSTOM_WHITELIST] ?: emptySet()).toMutableSet()
+            if (allow.size < MAX_CUSTOM_RULES) allow.add(domain)
+            p[Keys.CUSTOM_WHITELIST] = allow
+            if (removeFromBlocklist) {
+                val block = (p[Keys.CUSTOM_BLACKLIST] ?: emptySet()).toMutableSet()
+                block.remove(domain)
+                p[Keys.CUSTOM_BLACKLIST] = block
+            }
+        }
+    }
+
+    suspend fun addBulkCustomAllowRules(domains: Collection<String>) {
+        context.ldpDataStore.edit { p ->
+            val allow = (p[Keys.CUSTOM_WHITELIST] ?: emptySet()).toMutableSet()
+            for (d in domains) {
+                if (allow.size >= MAX_CUSTOM_RULES) break
+                allow.add(d)
+            }
+            p[Keys.CUSTOM_WHITELIST] = allow
+        }
+    }
+
+    suspend fun removeCustomAllowRule(domain: String) {
+        context.ldpDataStore.edit { p ->
+            val allow = (p[Keys.CUSTOM_WHITELIST] ?: emptySet()).toMutableSet()
+            allow.remove(domain)
+            p[Keys.CUSTOM_WHITELIST] = allow
+        }
+    }
+
+    suspend fun addCustomBlockRule(domain: String, removeFromAllowlist: Boolean = false) {
+        context.ldpDataStore.edit { p ->
+            val block = (p[Keys.CUSTOM_BLACKLIST] ?: emptySet()).toMutableSet()
+            if (block.size < MAX_CUSTOM_RULES) block.add(domain)
+            p[Keys.CUSTOM_BLACKLIST] = block
+            if (removeFromAllowlist) {
+                val allow = (p[Keys.CUSTOM_WHITELIST] ?: emptySet()).toMutableSet()
+                allow.remove(domain)
+                p[Keys.CUSTOM_WHITELIST] = allow
+            }
+        }
+    }
+
+    suspend fun addBulkCustomBlockRules(domains: Collection<String>) {
+        context.ldpDataStore.edit { p ->
+            val block = (p[Keys.CUSTOM_BLACKLIST] ?: emptySet()).toMutableSet()
+            for (d in domains) {
+                if (block.size >= MAX_CUSTOM_RULES) break
+                block.add(d)
+            }
+            p[Keys.CUSTOM_BLACKLIST] = block
+        }
+    }
+
+    suspend fun removeCustomBlockRule(domain: String) {
+        context.ldpDataStore.edit { p ->
+            val block = (p[Keys.CUSTOM_BLACKLIST] ?: emptySet()).toMutableSet()
+            block.remove(domain)
+            p[Keys.CUSTOM_BLACKLIST] = block
+        }
     }
 
     suspend fun setGameFocusDuration(duration: GameFocusDuration) {
@@ -305,9 +537,7 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun clearVpnBypassApps() {
-        context.ldpDataStore.edit { it[Keys.VPN_BYPASS_APPS] = emptySet() }
-    }
+    suspend fun clearVpnBypassApps() { context.ldpDataStore.edit { it[Keys.VPN_BYPASS_APPS] = emptySet() } }
 
     suspend fun saveWireGuardConfig(profileName: String, rawConfig: String) {
         context.ldpDataStore.edit { p ->
@@ -323,22 +553,13 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun setWgForceFilterDns(enabled: Boolean) {
-        context.ldpDataStore.edit { it[Keys.WG_FORCE_FILTER_DNS] = enabled }
-    }
-
+    suspend fun setWgForceFilterDns(enabled: Boolean) { context.ldpDataStore.edit { it[Keys.WG_FORCE_FILTER_DNS] = enabled } }
     suspend fun setWgFilterDnsProvider(provider: DnsProvider) {
         val safe = if (provider in WG_FILTER_DNS_OPTIONS) provider else DnsProvider.ADGUARD_FAMILY
         context.ldpDataStore.edit { it[Keys.WG_FILTER_DNS_PROVIDER] = safe.name }
     }
-
-    suspend fun setWgKeepAlive25s(enabled: Boolean) {
-        context.ldpDataStore.edit { it[Keys.WG_KEEP_ALIVE_25S] = enabled }
-    }
-
-    suspend fun setWgMtuMode(mode: WgMtuMode) {
-        context.ldpDataStore.edit { it[Keys.WG_MTU_MODE] = mode.name }
-    }
+    suspend fun setWgKeepAlive25s(enabled: Boolean) { context.ldpDataStore.edit { it[Keys.WG_KEEP_ALIVE_25S] = enabled } }
+    suspend fun setWgMtuMode(mode: WgMtuMode) { context.ldpDataStore.edit { it[Keys.WG_MTU_MODE] = mode.name } }
 
     suspend fun upsertGameProfile(profile: GameProfile) {
         context.ldpDataStore.edit { p ->
@@ -358,8 +579,54 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun setThemeMode(mode: AppThemeMode) {
-        context.ldpDataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    suspend fun setNotifShowLiveStats(enabled: Boolean) { context.ldpDataStore.edit { it[Keys.NOTIF_SHOW_LIVE_STATS] = enabled } }
+    suspend fun setNotifAlertsEnabled(enabled: Boolean) { context.ldpDataStore.edit { it[Keys.NOTIF_ALERTS_ENABLED] = enabled } }
+    suspend fun setNotifDangerousAlertsEnabled(enabled: Boolean) { context.ldpDataStore.edit { it[Keys.NOTIF_DANGEROUS_ALERTS_ENABLED] = enabled } }
+    suspend fun setThemeMode(mode: AppThemeMode) { context.ldpDataStore.edit { it[Keys.THEME_MODE] = mode.name } }
+
+    suspend fun applyBackup(
+        payload: com.example.data.backup.BackupPayload,
+        isInstalled: (String) -> Boolean
+    ) {
+        val installedBypass = payload.vpnBypassApps.filter { isInstalled(it) }.toSet()
+        val installedGames = payload.gameProfiles.filter { isInstalled(it.packageName) }
+        context.ldpDataStore.edit { p ->
+            p[Keys.DNS_PROVIDER] = payload.dnsProvider.name
+            p[Keys.SECONDARY_DNS_PROVIDER] = payload.secondaryDnsProvider?.name.orEmpty()
+            p[Keys.ACTIVE_CUSTOM_DNS_ID] = payload.activeCustomDnsId.orEmpty()
+            p[Keys.DNS_PROTOCOL] = payload.dnsProtocol.name
+            p[Keys.PREFER_DOH] = (payload.dnsProtocol == DnsProtocol.DOH)
+            p[Keys.DNS_RACE] = payload.dnsRaceEnabled
+            p[Keys.STRICT_FAIL_CLOSED] = payload.strictFailClosed
+            p[Keys.NET_OVERRIDE_ENABLED] = payload.networkProfileOverrideEnabled
+            p[Keys.WIFI_DNS_PROVIDER] = payload.wifiDnsProvider.name
+            p[Keys.WIFI_DNS_PROTOCOL] = payload.wifiDnsProtocol.name
+            p[Keys.CELL_DNS_PROVIDER] = payload.cellularDnsProvider.name
+            p[Keys.CELL_DNS_PROTOCOL] = payload.cellularDnsProtocol.name
+            p[Keys.SAFESEARCH_ENABLED] = payload.safeSearchEnabled
+            p[Keys.ANTI_REBINDING_ENABLED] = payload.antiRebindingEnabled
+            p[Keys.BLOCK_IPV6_DNS_LEAK] = payload.blockIpv6DnsLeak
+            p[Keys.BLOCK_ADS] = payload.blockAdsTrackers
+            p[Keys.BLOCK_GAMBLING] = payload.blockGambling
+            p[Keys.BLOCK_ADULT] = payload.blockAdultNsfw
+            p[Keys.BLOCK_PIRACY] = payload.blockPiracySpam
+            p[Keys.BLOCK_PHISHING] = payload.blockPhishingMalware
+            p[Keys.CUSTOM_WHITELIST] = payload.customWhitelist.take(MAX_CUSTOM_RULES).toSet()
+            p[Keys.CUSTOM_BLACKLIST] = payload.customBlacklist.take(MAX_CUSTOM_RULES).toSet()
+            p[Keys.VPN_BYPASS_APPS] = installedBypass
+            p[Keys.GAME_PROFILES] = encodeGameProfiles(installedGames)
+            p[Keys.GAME_FOCUS_DURATION] = payload.gameFocusDuration.minutes
+            p[Keys.WG_FORCE_FILTER_DNS] = payload.wgForceFilterDns
+            val safeWgDns = if (payload.wgFilterDnsProvider in WG_FILTER_DNS_OPTIONS) {
+                payload.wgFilterDnsProvider
+            } else DnsProvider.ADGUARD_FAMILY
+            p[Keys.WG_FILTER_DNS_PROVIDER] = safeWgDns.name
+            p[Keys.WG_KEEP_ALIVE_25S] = payload.wgKeepAlive25s
+            p[Keys.WG_MTU_MODE] = payload.wgMtuMode.name
+            p[Keys.NOTIF_SHOW_LIVE_STATS] = payload.notifShowLiveStats
+            p[Keys.NOTIF_ALERTS_ENABLED] = payload.notifAlertsEnabled
+            p[Keys.NOTIF_DANGEROUS_ALERTS_ENABLED] = payload.notifDangerousAlertsEnabled
+        }
     }
 
     companion object {
@@ -373,26 +640,80 @@ class UserPreferencesRepository(private val context: Context) {
             DnsProvider.QUAD9
         )
 
+        fun matchingPreset(prefs: AppPreferences): QuickPreset? {
+            return when {
+                prefs.dnsProvider == DnsProvider.ADGUARD &&
+                    prefs.dnsProtocol == DnsProtocol.DOH &&
+                    prefs.blockAdsTrackers &&
+                    prefs.blockGambling &&
+                    !prefs.blockAdultNsfw &&
+                    prefs.blockPiracySpam &&
+                    prefs.blockPhishingMalware -> QuickPreset.DAILY
+                prefs.dnsProvider == DnsProvider.ADGUARD_FAMILY &&
+                    prefs.dnsProtocol == DnsProtocol.DOH &&
+                    prefs.blockAdsTrackers &&
+                    prefs.blockGambling &&
+                    prefs.blockAdultNsfw &&
+                    prefs.blockPiracySpam &&
+                    prefs.blockPhishingMalware -> QuickPreset.FAMILY
+                prefs.dnsProvider == DnsProvider.CLOUDFLARE &&
+                    prefs.dnsProtocol == DnsProtocol.UDP &&
+                    !prefs.blockAdsTrackers &&
+                    prefs.blockGambling &&
+                    !prefs.blockAdultNsfw &&
+                    !prefs.blockPiracySpam &&
+                    prefs.blockPhishingMalware -> QuickPreset.GAMING
+                prefs.dnsProvider == DnsProvider.QUAD9 &&
+                    prefs.dnsProtocol == DnsProtocol.DOT &&
+                    prefs.blockAdsTrackers &&
+                    prefs.blockGambling &&
+                    prefs.blockAdultNsfw &&
+                    prefs.blockPiracySpam &&
+                    prefs.blockPhishingMalware -> QuickPreset.PRIVATE
+                else -> null
+            }
+        }
+
         fun parseGameProfiles(rawSet: Set<String>): List<GameProfile> {
             return rawSet.mapNotNull { entry ->
-                val parts = entry.split('|', limit = 3)
+                val parts = entry.split('|', limit = 5)
                 if (parts.size < 3) return@mapNotNull null
                 val pkg = parts[0].trim()
                 val rawMode = parts[1].trim()
                 val mode = when (rawMode) {
                     "WIREGUARD_GAME_ONLY" -> GameLaunchMode.WIREGUARD
-                    else -> GameLaunchMode.entries.firstOrNull { it.name == rawMode }
-                        ?: GameLaunchMode.SAFE_OFF
+                    else -> GameLaunchMode.entries.firstOrNull { it.name == rawMode } ?: GameLaunchMode.SAFE_OFF
                 }
-                val label = parts[2].trim().ifBlank { pkg }
-                if (pkg.isBlank()) null else GameProfile(pkg, label, mode)
+                val wgId: String?
+                val dur: GameFocusDuration
+                val label: String
+                when (parts.size) {
+                    5 -> {
+                        wgId = parts[2].trim().takeIf { it.isNotBlank() }
+                        dur = GameFocusDuration.entries.firstOrNull { it.minutes == parts[3].trim().toIntOrNull() }
+                            ?: GameFocusDuration.MIN_60
+                        label = parts[4].trim().ifBlank { pkg }
+                    }
+                    4 -> {
+                        wgId = parts[2].trim().takeIf { it.isNotBlank() }
+                        dur = GameFocusDuration.MIN_60
+                        label = parts[3].trim().ifBlank { pkg }
+                    }
+                    else -> {
+                        wgId = null
+                        dur = GameFocusDuration.MIN_60
+                        label = parts[2].trim().ifBlank { pkg }
+                    }
+                }
+                if (pkg.isBlank()) null else GameProfile(pkg, label, mode, wgId, dur)
             }.sortedBy { it.label.lowercase() }
         }
 
         fun encodeGameProfiles(profiles: List<GameProfile>): Set<String> {
             return profiles.map { p ->
                 val safeLabel = p.label.replace('|', ' ').trim().ifBlank { p.packageName }
-                "${p.packageName}|${p.launchMode.name}|$safeLabel"
+                val safeWgId = p.wgProfileId.orEmpty().replace('|', ' ').trim()
+                "${p.packageName}|${p.launchMode.name}|$safeWgId|${p.defaultDuration.minutes}|$safeLabel"
             }.toSet()
         }
     }

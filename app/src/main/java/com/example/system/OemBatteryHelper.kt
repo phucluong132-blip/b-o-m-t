@@ -202,10 +202,24 @@ object OemBatteryHelper {
         }
     }
 
+    const val ALWAYS_ON_VPN_NOTE_VI =
+        "Lưu ý: Nếu bật \"VPN luôn bật\" (Always-on VPN) trong Cài đặt hệ thống, hãy tránh bật tùy chọn \"Chặn kết nối không qua VPN\" khi dùng chế độ Tập trung Game để không làm kẹt mạng."
+
     fun isIgnoringBatteryOptimizations(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
         return runCatching { pm.isIgnoringBatteryOptimizations(context.packageName) }.getOrDefault(false)
+    }
+
+    fun batteryStatusLabelVi(context: Context): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return "Không áp dụng trên Android cũ"
+        }
+        return if (isIgnoringBatteryOptimizations(context)) {
+            "Đã tắt tối ưu pin (Không hạn chế)"
+        } else {
+            "Đang bị tối ưu pin (Có thể bị ngắt nền)"
+        }
     }
 
     @SuppressLint("BatteryLife")

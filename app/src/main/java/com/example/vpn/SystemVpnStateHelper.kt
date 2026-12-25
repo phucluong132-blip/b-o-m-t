@@ -32,12 +32,13 @@ object SystemVpnStateHelper {
     }
 
     fun openSystemVpnSettings(context: Context): Boolean {
-        return launchWithFallback(
-            context,
-            Intent(Settings.ACTION_VPN_SETTINGS),
-            Intent(Settings.ACTION_WIRELESS_SETTINGS),
-            Intent(Settings.ACTION_SETTINGS)
-        )
+        val intents = mutableListOf<Intent>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            intents.add(Intent(Settings.ACTION_VPN_SETTINGS))
+        }
+        intents.add(Intent(Settings.ACTION_WIRELESS_SETTINGS))
+        intents.add(Intent(Settings.ACTION_SETTINGS))
+        return launchWithFallback(context, *intents.toTypedArray())
     }
 
     fun openDndSettings(context: Context): Boolean {

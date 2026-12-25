@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="shortcut_start_dns"
+        android:enabled="true"
+        android:icon="@drawable/ic_shield_notification"
+        android:shortcutShortLabel="@string/shortcut_dns_short"
+        android:shortcutLongLabel="@string/shortcut_dns_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.aistudio.aegisguard.vxkptm"
+            android:targetClass="com.example.MainActivity">
+            <extra
+                android:name="extra_shortcut_action"
+                android:value="shortcut_start_dns" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_start_game_focus"
+        android:enabled="true"
+        android:icon="@drawable/ic_shield_notification"
+        android:shortcutShortLabel="@string/shortcut_game_short"
+        android:shortcutLongLabel="@string/shortcut_game_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.aistudio.aegisguard.vxkptm"
+            android:targetClass="com.example.MainActivity">
+            <extra
+                android:name="extra_shortcut_action"
+                android:value="shortcut_start_game_focus" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_measure_network"
+        android:enabled="true"
+        android:icon="@drawable/ic_shield_notification"
+        android:shortcutShortLabel="@string/shortcut_measure_short"
+        android:shortcutLongLabel="@string/shortcut_measure_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.aistudio.aegisguard.vxkptm"
+            android:targetClass="com.example.MainActivity">
+            <extra
+                android:name="extra_shortcut_action"
+                android:value="shortcut_measure_network" />
+        </intent>
+    </shortcut>
+</shortcuts>

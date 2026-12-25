@@ -4,13 +4,23 @@ import android.app.Application
 import android.content.pm.PackageManager
 import android.os.Build
 import com.example.data.preferences.AppPreferences
+import com.example.data.preferences.CustomDnsStore
 import com.example.data.preferences.GameLaunchMode
 import com.example.data.preferences.GameProfile
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.preferences.VpnMode
+import com.example.data.preferences.WireGuardProfileStore
+import com.example.system.AppHealthHelper
+import com.example.system.PinLockManager
 import com.example.vpn.AegisVpnService
+import com.example.vpn.DailyStatsStore
+import com.example.vpn.DiagnosticHistoryStore
+import com.example.vpn.DnsQueryLogBuffer
 import com.example.vpn.DomainFilterEngine
+import com.example.vpn.DynamicBlocklistManager
 import com.example.vpn.FastDnsProbe
+import com.example.vpn.FocusScheduleStore
+import com.example.vpn.LdpNotificationHelper
 import com.example.vpn.SystemVpnStateHelper
 import com.example.vpn.VpnStateHolder
 import com.example.vpn.WireGuardConfigParser
@@ -30,34 +40,105 @@ class AegisApplication : Application() {
 
     lateinit var preferencesRepository: UserPreferencesRepository
         private set
+    lateinit var wireGuardProfileStore: WireGuardProfileStore
+        private set
+    lateinit var customDnsStore: CustomDnsStore
+        private set
+    lateinit var dynamicBlocklistManager: DynamicBlocklistManager
+        private set
+    lateinit var focusScheduleStore: FocusScheduleStore
+        private set
+    lateinit var dailyStatsStore: DailyStatsStore
+        private set
+    lateinit var pinLockManager: PinLockManager
+        private set
+    lateinit var diagnosticHistoryStore: DiagnosticHistoryStore
+        private set
     lateinit var vpnStateHolder: VpnStateHolder
         private set
     lateinit var domainFilterEngine: DomainFilterEngine
         private set
     lateinit var wireGuardTunnelManager: WireGuardTunnelManager
         private set
+    val dnsQueryLogBuffer: DnsQueryLogBuffer = DnsQueryLogBuffer()
 
     @Volatile
     var latestPreferences: AppPreferences = AppPreferences()
         private set
 
     private val modeSwitchMutex = Mutex()
+    private var prevWgRx: Long = 0L
+    private var prevWgTx: Long = 0L
 
     override fun onCreate() {
         super.onCreate()
+        LdpNotificationHelper.ensureChannels(this)
         preferencesRepository = UserPreferencesRepository(this)
+        wireGuardProfileStore = WireGuardProfileStore(this)
+        customDnsStore = CustomDnsStore(this)
+        dynamicBlocklistManager = DynamicBlocklistManager(this)
+        focusScheduleStore = FocusScheduleStore(this)
+        dailyStatsStore = DailyStatsStore(this)
+        pinLockManager = PinLockManager(this)
+        diagnosticHistoryStore = DiagnosticHistoryStore(this)
         vpnStateHolder = VpnStateHolder()
-        domainFilterEngine = DomainFilterEngine()
+        domainFilterEngine = DomainFilterEngine().also {
+            it.attachDynamicBlocklistMatcher { domain -> dynamicBlocklistManager.matches(domain) }
+        }
         wireGuardTunnelManager = WireGuardTunnelManager(
             context = this,
             stateHolder = vpnStateHolder,
-            onUnexpectedDrop = { onUnexpectedTunnelDrop() }
+            onUnexpectedDrop = { onUnexpectedTunnelDrop() },
+            onHandshakeAlert = { msg ->
+                vpnStateHolder.recordTechEvent("WG_HANDSHAKE_STALE")
+                LdpNotificationHelper.postAlertNotification(
+                    context = this,
+                    title = "Cảnh báo kết nối WireGuard",
+                    body = msg,
+                    alertsEnabled = latestPreferences.notifAlertsEnabled
+                )
+            }
         )
+
+        // Observe WireGuard stats deltas for aggregate daily stats (zero domain persistence)
+        appScope.launch {
+            vpnStateHolder.state.collectLatest { st ->
+                if (st.activeMode == VpnMode.WIREGUARD && st.status == com.example.vpn.VpnStatus.CONNECTED) {
+                    if (st.wgRxBytes >= prevWgRx && st.wgTxBytes >= prevWgTx) {
+                        val dRx = st.wgRxBytes - prevWgRx
+                        val dTx = st.wgTxBytes - prevWgTx
+                        if (dRx > 0L || dTx > 0L) {
+                            dailyStatsStore.recordWireGuardBytes(dRx, dTx)
+                        }
+                    }
+                    prevWgRx = st.wgRxBytes
+                    prevWgTx = st.wgTxBytes
+                } else {
+                    prevWgRx = 0L
+                    prevWgTx = 0L
+                }
+            }
+        }
 
         // Non-blocking background sync of preferences & 5-category asset lists (never blocks Frame 1)
         appScope.launch {
+            var prevAllow: Set<String>? = null
+            var prevBlock: Set<String>? = null
+            var legacyMigrated = false
             preferencesRepository.preferencesFlow.collectLatest { prefs ->
                 latestPreferences = prefs
+                if (!legacyMigrated) {
+                    legacyMigrated = true
+                    wireGuardProfileStore.migrateLegacyIfNeeded(
+                        legacyName = prefs.wireGuardProfileName,
+                        legacyConfigText = prefs.wireGuardConfigText
+                    )
+                }
+                dnsQueryLogBuffer.setMaxEntries(prefs.dnsLogCapacity)
+                dnsQueryLogBuffer.enabled = prefs.dnsLogEnabled
+                if (!prefs.dnsLogEnabled) {
+                    dnsQueryLogBuffer.clear()
+                }
                 domainFilterEngine.updateRules(
                     blockAds = prefs.blockAdsTrackers,
                     blockGambling = prefs.blockGambling,
@@ -67,6 +148,13 @@ class AegisApplication : Application() {
                     whitelist = prefs.customWhitelist,
                     blacklist = prefs.customBlacklist
                 )
+                val rulesChanged = (prevAllow != null && prevAllow != prefs.customWhitelist) ||
+                    (prevBlock != null && prevBlock != prefs.customBlacklist)
+                prevAllow = prefs.customWhitelist
+                prevBlock = prefs.customBlacklist
+                if (rulesChanged && vpnStateHolder.state.value.isActive) {
+                    AegisVpnService.clearCache(this@AegisApplication)
+                }
             }
         }
         appScope.launch {
@@ -79,11 +167,14 @@ class AegisApplication : Application() {
         val sysActive = SystemVpnStateHelper.isSystemVpnActive(this)
         val appActive = vpnStateHolder.state.value.isActive
         vpnStateHolder.setSystemVpnStuck(sysActive && !appActive)
+        vpnStateHolder.setLockdownVpnDetected(AppHealthHelper.isLockdownVpnEnabled(this))
     }
 
     suspend fun startPreferredVpnMode(
         overrideMode: VpnMode? = null,
-        sessionGamePackage: String? = null
+        sessionGamePackage: String? = null,
+        overrideWgProfileId: String? = null,
+        overrideGameDurationMin: Int? = null
     ) {
         modeSwitchMutex.withLock {
             val prefs = preferencesRepository.getSnapshot()
@@ -92,24 +183,30 @@ class AegisApplication : Application() {
                 preferencesRepository.setVpnMode(targetMode)
             }
 
-            // Guarantee strictly 1 active VPN service/tunnel at any time
             if (targetMode == VpnMode.WIREGUARD) {
                 AegisVpnService.stop(this)
                 delay(220L)
-                if (prefs.wireGuardConfigText.isBlank()) {
+                val profilesState = wireGuardProfileStore.getSnapshot()
+                val chosenProfile = overrideWgProfileId?.let { id ->
+                    profilesState.profiles.firstOrNull { it.id == id }
+                } ?: profilesState.activeProfile
+                val rawConfig = chosenProfile?.configText ?: prefs.wireGuardConfigText
+                val profileName = chosenProfile?.name ?: prefs.wireGuardProfileName.ifBlank { "WireGuard.conf" }
+                if (rawConfig.isBlank()) {
                     vpnStateHolder.setDisconnected()
-                    vpnStateHolder.setError("Chưa có cấu hình WireGuard (.conf). Hãy nhập hoặc dán cấu hình.")
+                    vpnStateHolder.setError("Chưa có cấu hình WireGuard (.conf). Hãy thêm hoặc chọn một hồ sơ WireGuard.")
                     refreshSystemVpnState()
                     return
                 }
                 wireGuardTunnelManager.connect(
-                    rawConfig = prefs.wireGuardConfigText,
-                    profileName = prefs.wireGuardProfileName.ifBlank { "WireGuard.conf" },
+                    rawConfig = rawConfig,
+                    profileName = profileName,
                     excludedPackages = prefs.vpnBypassApps,
                     forceFilterDns = prefs.wgForceFilterDns,
                     filterDnsProvider = prefs.wgFilterDnsProvider,
                     mtuMode = prefs.wgMtuMode,
-                    ensureKeepAlive25s = prefs.wgKeepAlive25s
+                    ensureKeepAlive25s = prefs.wgKeepAlive25s,
+                    profileId = chosenProfile?.id.orEmpty()
                 )
                 refreshSystemVpnState()
             } else {
@@ -130,7 +227,7 @@ class AegisApplication : Application() {
                         return
                     }
                 }
-                AegisVpnService.startMode(this, targetMode, sessionGamePackage)
+                AegisVpnService.startMode(this, targetMode, sessionGamePackage, overrideGameDurationMin)
             }
         }
     }
@@ -162,7 +259,6 @@ class AegisApplication : Application() {
 
     suspend fun prepareAndLaunchGame(profile: GameProfile): String? {
         val prefs = preferencesRepository.getSnapshot()
-        // Measure quick real DNS probe before launching game
         val probeTarget = prefs.dnsProvider.primaryIp
         vpnStateHolder.setMeasuringNetwork(true)
         val probe = FastDnsProbe.measureNetworkQuality(targetDnsIp = probeTarget, probeCount = 4, timeoutMs = 1000)
@@ -186,20 +282,29 @@ class AegisApplication : Application() {
                 } else {
                     startPreferredVpnMode(
                         overrideMode = VpnMode.GAME_FOCUS,
-                        sessionGamePackage = profile.packageName
+                        sessionGamePackage = profile.packageName,
+                        overrideGameDurationMin = profile.defaultDuration.minutes
                     )
                     null
                 }
             }
             GameLaunchMode.WIREGUARD -> {
-                if (prefs.wireGuardConfigText.isBlank()) {
+                val profilesState = wireGuardProfileStore.getSnapshot()
+                val chosenProfile = profile.wgProfileId?.let { id ->
+                    profilesState.profiles.firstOrNull { it.id == id }
+                } ?: profilesState.activeProfile
+                val rawConfig = chosenProfile?.configText ?: prefs.wireGuardConfigText
+                if (rawConfig.isBlank()) {
                     "Chưa có cấu hình WireGuard (.conf) cho ${profile.label}."
                 } else {
-                    val parsed = WireGuardConfigParser.parse(prefs.wireGuardConfigText)
+                    val parsed = WireGuardConfigParser.parse(rawConfig, chosenProfile?.name ?: "WireGuard.conf")
                     if (parsed.isFailure) {
                         parsed.exceptionOrNull()?.message ?: "Cấu hình WireGuard không hợp lệ."
                     } else {
-                        startPreferredVpnMode(overrideMode = VpnMode.WIREGUARD)
+                        startPreferredVpnMode(
+                            overrideMode = VpnMode.WIREGUARD,
+                            overrideWgProfileId = chosenProfile?.id
+                        )
                         null
                     }
                 }
@@ -213,6 +318,11 @@ class AegisApplication : Application() {
                 wireGuardTunnelManager.disconnect()
             }
             AegisVpnService.stop(this)
+            LdpNotificationHelper.cancelStatusNotification(this)
+            dailyStatsStore.flush()
+            dnsQueryLogBuffer.clear()
+            vpnStateHolder.setDnsPausedState(false, null)
+            vpnStateHolder.setWaitingForNetwork(false)
             vpnStateHolder.setDisconnected()
             delay(250L)
             refreshSystemVpnState()
@@ -222,7 +332,15 @@ class AegisApplication : Application() {
     suspend fun emergencyStopVpn() {
         modeSwitchMutex.withLock {
             runCatching { wireGuardTunnelManager.disconnect() }
+            runCatching { AegisVpnService.clearCache(this) }
             runCatching { AegisVpnService.stop(this) }
+            LdpNotificationHelper.cancelStatusNotification(this)
+            dailyStatsStore.flush()
+            dnsQueryLogBuffer.clear()
+            vpnStateHolder.setDnsPausedState(false, null)
+            vpnStateHolder.setPrivateDnsConflict(false, "")
+            vpnStateHolder.setCaptivePortalDetected(false)
+            vpnStateHolder.setWaitingForNetwork(false)
             vpnStateHolder.setDisconnected()
             delay(350L)
             refreshSystemVpnState()
@@ -230,6 +348,8 @@ class AegisApplication : Application() {
     }
 
     fun onUnexpectedTunnelDrop() {
+        LdpNotificationHelper.cancelStatusNotification(this)
+        dailyStatsStore.flush()
         refreshSystemVpnState()
     }
 }

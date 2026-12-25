@@ -1,5 +1,6 @@
 package com.example.vpn
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.VpnService
 import android.os.Build
@@ -37,11 +38,15 @@ class VeloQuickSettingsTileService : TileService() {
                 }
                 tile.label = "LDP VPN"
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    tile.subtitle = when (runtime.status) {
-                        VpnStatus.CONNECTED -> runtime.activeMode?.labelVi ?: "Đang bật"
-                        VpnStatus.CONNECTING -> "Đang kết nối"
-                        VpnStatus.ERROR -> "Lỗi"
-                        VpnStatus.DISCONNECTED -> "Đã tắt"
+                    tile.subtitle = when {
+                        runtime.status == VpnStatus.CONNECTED && runtime.isDnsPaused -> {
+                            val sec = runtime.dnsPausedRemainingSec ?: 0
+                            "Tạm dừng ${PauseTimerController.formatMmSs(sec)}"
+                        }
+                        runtime.status == VpnStatus.CONNECTED -> runtime.activeMode?.labelVi ?: "Đang bật"
+                        runtime.status == VpnStatus.CONNECTING -> "Đang kết nối"
+                        runtime.status == VpnStatus.ERROR -> "Lỗi"
+                        else -> "Đã tắt"
                     }
                 }
                 tile.updateTile()
@@ -65,12 +70,15 @@ class VeloQuickSettingsTileService : TileService() {
         super.onClick()
         val app = application as? AegisApplication ?: return
         val runtime = app.vpnStateHolder.state.value
+        val prefs = app.latestPreferences
         val s = scope ?: CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scope = it }
         if (runtime.isActive) {
             s.launch { app.stopAllVpn() }
         } else {
             val prepareIntent = runCatching { VpnService.prepare(this) }.getOrNull()
-            if (prepareIntent != null) {
+            val needsGameApp = prefs.vpnMode == com.example.data.preferences.VpnMode.GAME_FOCUS &&
+                prefs.vpnBypassApps.isEmpty()
+            if (prepareIntent != null || needsGameApp) {
                 val openApp = Intent(this, MainActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
@@ -83,12 +91,17 @@ class VeloQuickSettingsTileService : TileService() {
                     )
                     startActivityAndCollapse(pi)
                 } else {
-                    @Suppress("DEPRECATION")
-                    startActivityAndCollapse(openApp)
+                    startActivityAndCollapseLegacy(openApp)
                 }
             } else {
                 s.launch { app.startPreferredVpnMode() }
             }
         }
+    }
+
+    @Suppress("DEPRECATION")
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    private fun startActivityAndCollapseLegacy(intent: Intent) {
+        startActivityAndCollapse(intent)
     }
 }

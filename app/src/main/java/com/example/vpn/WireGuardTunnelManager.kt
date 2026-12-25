@@ -33,7 +33,8 @@ import java.nio.charset.StandardCharsets
 class WireGuardTunnelManager(
     private val context: Context,
     private val stateHolder: VpnStateHolder,
-    private val onUnexpectedDrop: () -> Unit
+    private val onUnexpectedDrop: () -> Unit,
+    private val onHandshakeAlert: (String) -> Unit = {}
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val backend: GoBackend by lazy { GoBackend(context.applicationContext) }
@@ -42,6 +43,8 @@ class WireGuardTunnelManager(
     private var statsJob: Job? = null
     @Volatile private var activeTunnel: LdpWgTunnel? = null
     @Volatile private var suppressDownCallback = false
+    @Volatile private var lastHandshakeAlertMs = 0L
+    @Volatile var isUiForeground: Boolean = false
 
     val isTunnelRunning: Boolean
         get() {
@@ -56,7 +59,8 @@ class WireGuardTunnelManager(
         forceFilterDns: Boolean,
         filterDnsProvider: DnsProvider,
         mtuMode: WgMtuMode,
-        ensureKeepAlive25s: Boolean = true
+        ensureKeepAlive25s: Boolean = true,
+        profileId: String = ""
     ): Result<Unit> = withContext(Dispatchers.IO) {
         mutex.withLock {
             try {
@@ -121,9 +125,12 @@ class WireGuardTunnelManager(
                 stateHolder.setWireGuardConnected(
                     endpoint = parsed.endpoint,
                     dnsDisplay = dnsShown,
-                    bypassedCount = userBypassCount
+                    bypassedCount = userBypassCount,
+                    profileId = profileId,
+                    profileName = profileName.ifBlank { "WireGuard" }
                 )
-                startStatsPolling(tunnel, System.currentTimeMillis())
+                lastHandshakeAlertMs = 0L
+                startStatsPolling(tunnel, System.currentTimeMillis(), profileName.ifBlank { "WireGuard" })
                 Result.success(Unit)
             } catch (ce: CancellationException) {
                 throw ce
@@ -180,29 +187,53 @@ class WireGuardTunnelManager(
         return false
     }
 
-    private fun startStatsPolling(tunnel: LdpWgTunnel, connectedAtMs: Long) {
+    private fun startStatsPolling(tunnel: LdpWgTunnel, connectedAtMs: Long, profileName: String) {
         statsJob?.cancel()
         statsJob = scope.launch {
+            var prevRx = 0L
+            var prevTx = 0L
+            var prevSampleMs = 0L
             while (isActive && activeTunnel === tunnel) {
-                runCatching {
-                    val stats = backend.getStatistics(tunnel)
-                    var latestHandshake = 0L
-                    for (peerKey in stats.peers()) {
-                        val peerStats = stats.peer(peerKey) ?: continue
-                        if (peerStats.latestHandshakeEpochMillis > latestHandshake) {
-                            latestHandshake = peerStats.latestHandshakeEpochMillis
+                val shouldPollLive = isUiForeground && LdpNotificationHelper.isScreenInteractive(context)
+                if (shouldPollLive) {
+                    runCatching {
+                        val stats = backend.getStatistics(tunnel)
+                        var latestHandshake = 0L
+                        for (peerKey in stats.peers()) {
+                            val peerStats = stats.peer(peerKey) ?: continue
+                            if (peerStats.latestHandshakeEpochMillis > latestHandshake) {
+                                latestHandshake = peerStats.latestHandshakeEpochMillis
+                            }
                         }
+                        val now = System.currentTimeMillis()
+                        val rx = stats.totalRx()
+                        val tx = stats.totalTx()
+                        val dtMs = if (prevSampleMs > 0L) (now - prevSampleMs) else 0L
+                        val rxSpeed = WireGuardConfigParser.computeSpeedBps(prevRx, rx, dtMs)
+                        val txSpeed = WireGuardConfigParser.computeSpeedBps(prevTx, tx, dtMs)
+                        prevRx = rx
+                        prevTx = tx
+                        prevSampleMs = now
+
+                        val warning = shouldWarnHandshake(connectedAtMs, latestHandshake, now)
+                        if (warning && LdpNotificationHelper.canSendAlert(lastHandshakeAlertMs, now)) {
+                            lastHandshakeAlertMs = now
+                            onHandshakeAlert("Hồ sơ $profileName chưa nhận phản hồi handshake quá lâu. Kiểm tra mạng hoặc nhấn Kết nối lại.")
+                        }
+                        stateHolder.updateWireGuardStats(
+                            latestHandshakeMs = latestHandshake,
+                            rxBytes = rx,
+                            txBytes = tx,
+                            handshakeWarning = warning,
+                            rxSpeedBps = rxSpeed,
+                            txSpeedBps = txSpeed
+                        )
                     }
-                    val now = System.currentTimeMillis()
-                    val warning = shouldWarnHandshake(connectedAtMs, latestHandshake, now)
-                    stateHolder.updateWireGuardStats(
-                        latestHandshakeMs = latestHandshake,
-                        rxBytes = stats.totalRx(),
-                        txBytes = stats.totalTx(),
-                        handshakeWarning = warning
-                    )
+                    delay(2000L)
+                } else {
+                    prevSampleMs = 0L
+                    delay(2500L)
                 }
-                delay(2000L)
             }
         }
     }

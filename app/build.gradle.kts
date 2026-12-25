@@ -17,7 +17,7 @@ android {
     minSdk = 21
     targetSdk = 36
     val propVersionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 4
-    val propVersionName = (project.findProperty("versionName") as? String)?.takeIf { it.isNotBlank() } ?: "3.0.v3.1"
+    val propVersionName = (project.findProperty("versionName") as? String)?.takeIf { it.isNotBlank() } ?: "3.1"
     versionCode = propVersionCode
     versionName = propVersionName
 

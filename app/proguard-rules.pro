@@ -28,3 +28,8 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+
+# App Android entry points
+-keep class com.example.vpn.VeloQuickSettingsTileService { *; }
+-keep class com.example.vpn.AegisVpnService { *; }
+

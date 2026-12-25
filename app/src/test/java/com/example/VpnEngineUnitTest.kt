@@ -181,20 +181,22 @@ class VpnEngineUnitTest {
 
     @Test
     fun wireGuardParser_bomCrlf_validation_redaction_and_unifiedExclude() {
+        val fakePrivateKey = java.util.Base64.getEncoder().encodeToString(ByteArray(32) { (it + 1).toByte() })
+        val fakePublicKey = java.util.Base64.getEncoder().encodeToString(ByteArray(32) { (it + 40).toByte() })
         val sampleWithBomCrlf = "\uFEFF[Interface]\r\n" +
-            "PrivateKey = SUPER_SECRET_PRIVATE_KEY_DO_NOT_LOG=\r\n" +
+            "PrivateKey = $fakePrivateKey\r\n" +
             "Address = 10.66.66.2/32\r\n" +
             "DNS = 1.1.1.1\r\n" +
             "MTU = 1420\r\n" +
             "IncludedApplications = com.legacy.included\r\n\r\n" +
             "[Peer]\r\n" +
-            "PublicKey = PEER_PUBLIC_KEY=\r\n" +
+            "PublicKey = $fakePublicKey\r\n" +
             "Endpoint = vpn.example.com:51820\r\n" +
             "AllowedIPs = 0.0.0.0/0, ::/0\r\n"
 
         val parsed = WireGuardConfigParser.parse(sampleWithBomCrlf, "home.conf").getOrThrow()
         assertEquals("vpn.example.com:51820", parsed.endpoint)
-        assertFalse(parsed.toString().contains("SUPER_SECRET_PRIVATE_KEY"))
+        assertFalse(parsed.toString().contains(fakePrivateKey))
 
         // Reject missing AllowedIPs
         val missingAllowed = sampleWithBomCrlf.replace("AllowedIPs = 0.0.0.0/0, ::/0", "")

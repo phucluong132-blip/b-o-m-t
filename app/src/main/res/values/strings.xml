@@ -1,4 +1,10 @@
 <resources>
     <string name="app_name">LDP VPN</string>
     <string name="quick_tile_label">LDP VPN</string>
+    <string name="shortcut_dns_short">Bật DNS</string>
+    <string name="shortcut_dns_long">Bật DNS &amp; Lọc</string>
+    <string name="shortcut_game_short">Tập trung Game</string>
+    <string name="shortcut_game_long">Tập trung Game</string>
+    <string name="shortcut_measure_short">Đo mạng</string>
+    <string name="shortcut_measure_long">Đo mạng trước trận</string>
 </resources>
