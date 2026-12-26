@@ -65,10 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.preferences.DnsProtocol
 import com.example.data.preferences.DnsProvider
-import com.example.data.preferences.GameFocusDuration
-import com.example.data.preferences.QuickPreset
 import com.example.data.preferences.VpnMode
-import com.example.data.preferences.WgMtuMode
 import com.example.data.preferences.WireGuardProfile
 import com.example.ui.components.BannerTone
 import com.example.ui.components.DraggableGlassSegmentedBar
@@ -95,56 +92,7 @@ internal val HomeCardSurface = Color(0xFF0E1624)
 fun VpnHomeTab(
     state: MainUiState,
     openDnsLogSignal: Int,
-    onTogglePower: () -> Unit,
-    onEmergencyStop: () -> Unit,
-    onOpenSystemVpnSettings: () -> Unit,
-    onOpenPrivateDnsSettings: () -> Unit,
-    onOpenVpnSettingsDirect: () -> Unit,
-    onSelectMode: (VpnMode) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onApplyQuickPreset: (QuickPreset) -> Unit,
-    onPauseDns: (Int) -> Unit,
-    onResumeDns: () -> Unit,
-    onExtendGameFocus30m: () -> Unit,
-    onSelectDnsProvider: (DnsProvider) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onSelectSecondaryDns: (DnsProvider?) -> Unit,
-    onSelectCustomDns: (String?) -> Unit,
-    onSaveCustomDns: (String?, String, String, String, String) -> String?,
-    onDeleteCustomDns: (String) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onToggleDnsRace: (Boolean) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onRaceDnsNow: () -> Unit,
-    onSelectDnsProtocol: (DnsProtocol) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onToggleBlockIpv6Leak: (Boolean) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onMeasureNetwork: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") onCancelDiagnostics: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") onTraceDomain: (String) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onCheckLeak: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") onStartLivePing: (Int) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onStopLivePing: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") onRefreshDailyStats: () -> Unit,
-    onToggleDnsLogEnabled: (Boolean) -> Unit,
-    onSelectDnsLogCapacity: (Int) -> Unit,
-    onExportDnsLogTxt: () -> Unit,
-    onExportDnsLogCsv: () -> Unit,
-    onDnsLogDialogOpenChanged: (Boolean) -> Unit,
-    onClearDnsLog: () -> Unit,
-    onQuickAllowDomain: (String) -> Unit,
-    onQuickBlockDomain: (String) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onSelectGameFocusDuration: (GameFocusDuration) -> Unit,
-    onImportWgFile: () -> Unit,
-    onSaveWgProfile: (String?, String, String, String) -> String?,
-    onSelectWgProfile: (String) -> Unit,
-    onDuplicateWgProfile: (String) -> Unit,
-    onDeleteWgProfile: (String) -> Unit,
-    onQuickProbeWg: (String) -> Unit,
-    onReconnectWg: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") onToggleWgFilterDns: (Boolean) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onSelectWgFilterDns: (DnsProvider) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onToggleWgKeepAlive: (Boolean) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onSelectWgMtu: (WgMtuMode) -> Unit,
-    onDismissCaptiveHint: () -> Unit,
-    onRunSelfTest: () -> Unit,
-    onClearSelfTest: () -> Unit,
-    onOpenBypassApps: () -> Unit
+    actions: HomeTabActions
 ) {
     val runtime = state.runtime
     val selectedMode = state.prefs.vpnMode
@@ -223,26 +171,26 @@ fun VpnHomeTab(
 
     val bannerSpec: Triple<String, BannerTone, Pair<String, () -> Unit>?>? = when {
         !runtime.errorMessage.isNullOrBlank() ->
-            Triple(runtime.errorMessage, BannerTone.ERROR, if (isConnected) "Ngắt VPN" to onEmergencyStop else null)
+            Triple(runtime.errorMessage, BannerTone.ERROR, if (isConnected) "Ngắt VPN" to actions.onEmergencyStop else null)
         runtime.zeroDnsPacketWarning && activeMode == VpnMode.DNS_FILTER && isConnected ->
-            Triple(AegisVpnService.ZERO_DNS_WARNING_TEXT, BannerTone.WARNING, "Cài đặt" to onOpenPrivateDnsSettings)
+            Triple(AegisVpnService.ZERO_DNS_WARNING_TEXT, BannerTone.WARNING, "Cài đặt" to actions.onOpenPrivateDnsSettings)
         isStrictPrivateDns ->
             Triple(
                 "Private DNS đang ép (${strictHost.ifBlank { "Strict" }}) — có thể bỏ qua bộ lọc DNS.",
                 BannerTone.WARNING,
-                "Tắt ngay" to onOpenPrivateDnsSettings
+                "Tắt ngay" to actions.onOpenPrivateDnsSettings
             )
         runtime.captivePortalDetected ->
-            Triple("Wi-Fi yêu cầu đăng nhập trình duyệt (Captive Portal).", BannerTone.WARNING, "Đã hiểu" to onDismissCaptiveHint)
+            Triple("Wi-Fi yêu cầu đăng nhập trình duyệt (Captive Portal).", BannerTone.WARNING, "Đã hiểu" to actions.onDismissCaptiveHint)
         runtime.lockdownVpnDetected ->
-            Triple("Android đang bật Chặn kết nối không qua VPN.", BannerTone.WARNING, "Mở" to onOpenVpnSettingsDirect)
+            Triple("Android đang bật Chặn kết nối không qua VPN.", BannerTone.WARNING, "Mở" to actions.onOpenVpnSettingsDirect)
         runtime.isSystemVpnStuck ->
-            Triple("Có VPN khác đang giữ kết nối hệ thống.", BannerTone.WARNING, "Mở" to onOpenSystemVpnSettings)
+            Triple("Có VPN khác đang giữ kết nối hệ thống.", BannerTone.WARNING, "Mở" to actions.onOpenSystemVpnSettings)
         isAutoPrivateDns ->
             Triple(
                 "Private DNS ở chế độ Tự động — hoạt động bình thường nhưng có thể bỏ qua lọc trên một số mạng.",
                 BannerTone.INFO,
-                "Xem" to onOpenPrivateDnsSettings
+                "Xem" to actions.onOpenPrivateDnsSettings
             )
         else -> null
     }
@@ -305,7 +253,7 @@ fun VpnHomeTab(
                         hapticEnabled = state.prefs.hapticEnabled,
                         isReducedMotion = state.isReducedMotion,
                         testTags = listOf("mode_dns_filter", "mode_game_focus", "mode_wireguard"),
-                        onSelect = { idx -> onSelectMode(modes[idx]) }
+                        onSelect = { idx -> actions.onSelectMode(modes[idx]) }
                     )
                 }
 
@@ -323,7 +271,7 @@ fun VpnHomeTab(
                             palette = palette,
                             isReducedMotion = state.isReducedMotion,
                             hapticEnabled = state.prefs.hapticEnabled,
-                            onClick = onTogglePower
+                            onClick = actions.onTogglePower
                         )
                         Text(
                             text = uptimeText,
@@ -381,12 +329,12 @@ fun VpnHomeTab(
                         remainingSec = runtime.gameFocusRemainingSec,
                         isRunning = isConnected && activeMode == VpnMode.GAME_FOCUS,
                         accent = LiquidGlassColors.GamePrimary,
-                        onPickApps = onOpenBypassApps,
+                        onPickApps = actions.onOpenBypassApps,
                         onExtendOrStop = {
-                            if (isConnected && activeMode == VpnMode.GAME_FOCUS) onExtendGameFocus30m()
-                            else onTogglePower()
+                            if (isConnected && activeMode == VpnMode.GAME_FOCUS) actions.onExtendGameFocus30m()
+                            else actions.onTogglePower()
                         },
-                        onStop = onTogglePower
+                        onStop = actions.onTogglePower
                     )
                     VpnMode.WIREGUARD -> WireGuardKpiGlassCard(
                         rxBytes = runtime.wgRxBytes,
@@ -398,7 +346,7 @@ fun VpnHomeTab(
                         isConnectedWg = isConnected && activeMode == VpnMode.WIREGUARD,
                         accent = LiquidGlassColors.WgPrimary,
                         onOpenProfiles = { showWgProfilesSheet = true },
-                        onReconnect = onReconnectWg
+                        onReconnect = actions.onReconnectWg
                     )
                 }
             }
@@ -424,7 +372,7 @@ fun VpnHomeTab(
                             accentColor = accent,
                             filled = true,
                             isLoading = state.isRunningSelfTest,
-                            onClick = onRunSelfTest,
+                            onClick = actions.onRunSelfTest,
                             modifier = Modifier.weight(1.25f),
                             testTag = "btn_live_self_test"
                         )
@@ -433,7 +381,7 @@ fun VpnHomeTab(
                             icon = if (runtime.isDnsPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
                             accentColor = if (runtime.isDnsPaused) accent else LiquidGlassColors.WarningAmber,
                             enabled = runtime.isActive && activeMode == VpnMode.DNS_FILTER,
-                            onClick = { if (runtime.isDnsPaused) onResumeDns() else onPauseDns(15) },
+                            onClick = { if (runtime.isDnsPaused) actions.onResumeDns() else actions.onPauseDns(15) },
                             modifier = Modifier.weight(0.95f),
                             testTag = "btn_pause_resume_dns"
                         )
@@ -447,7 +395,7 @@ fun VpnHomeTab(
                             icon = Icons.Rounded.Apps,
                             accentColor = LiquidGlassColors.GamePrimary,
                             filled = state.prefs.vpnBypassApps.isEmpty(),
-                            onClick = onOpenBypassApps,
+                            onClick = actions.onOpenBypassApps,
                             modifier = Modifier.weight(1f),
                             testTag = "open_bypass_apps_button"
                         )
@@ -455,7 +403,7 @@ fun VpnHomeTab(
                             text = if (isConnected && activeMode == VpnMode.GAME_FOCUS) "Kết thúc" else "Chơi ngay",
                             icon = if (isConnected && activeMode == VpnMode.GAME_FOCUS) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
                             accentColor = if (isConnected && activeMode == VpnMode.GAME_FOCUS) LiquidGlassColors.ErrorCoral else LiquidGlassColors.GamePrimary,
-                            onClick = onTogglePower,
+                            onClick = actions.onTogglePower,
                             modifier = Modifier.weight(1f),
                             testTag = "btn_game_quick_toggle"
                         )
@@ -469,7 +417,7 @@ fun VpnHomeTab(
                             icon = Icons.Rounded.UploadFile,
                             accentColor = LiquidGlassColors.WgPrimary,
                             filled = state.wgProfiles.activeProfile == null && state.prefs.wireGuardConfigText.isBlank(),
-                            onClick = onImportWgFile,
+                            onClick = actions.onImportWgFile,
                             modifier = Modifier.weight(1f),
                             testTag = "wg_empty_import_file"
                         )
@@ -495,7 +443,7 @@ fun VpnHomeTab(
             // Inline honest self-test report when triggered
             state.dnsSelfTestResult?.let { report ->
                 item(key = "self_test_report") {
-                    SelfTestResultGlassCard(report = report, onDismiss = onClearSelfTest)
+                    SelfTestResultGlassCard(report = report, onDismiss = actions.onClearSelfTest)
                 }
             }
             }
@@ -532,7 +480,7 @@ fun VpnHomeTab(
                     height = 38.dp,
                     hapticEnabled = state.prefs.hapticEnabled,
                     isReducedMotion = state.isReducedMotion,
-                    onSelect = { onSelectDnsProtocol(DnsProtocol.entries[it]) }
+                    onSelect = { actions.onSelectDnsProtocol(DnsProtocol.entries[it]) }
                 )
                 DnsProvider.entries.forEach { provider ->
                     val selected = state.prefs.activeCustomDnsId == null && state.prefs.dnsProvider == provider
@@ -545,7 +493,7 @@ fun VpnHomeTab(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                onSelectDnsProvider(provider)
+                                actions.onSelectDnsProvider(provider)
                                 showDnsPickerSheet = false
                             }
                     ) {
@@ -588,7 +536,7 @@ fun VpnHomeTab(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    onSelectCustomDns(entry.id)
+                                    actions.onSelectCustomDns(entry.id)
                                     showDnsPickerSheet = false
                                 }
                         ) {
@@ -601,7 +549,7 @@ fun VpnHomeTab(
                                     Text(entry.label, color = LiquidGlassColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                                     Text(entry.ipv4, color = LiquidGlassColors.TextMuted, fontSize = 13.sp)
                                 }
-                                TextButton(onClick = { onDeleteCustomDns(entry.id) }) {
+                                TextButton(onClick = { actions.onDeleteCustomDns(entry.id) }) {
                                     Text("Xóa", color = LiquidGlassColors.ErrorCoral, fontSize = 13.sp)
                                 }
                             }
@@ -649,21 +597,21 @@ fun VpnHomeTab(
                     isProbing = state.isProbingWg,
                     probeMessage = state.wgProbeMessage,
                     onSelectProfile = {
-                        onSelectWgProfile(it)
+                        actions.onSelectWgProfile(it)
                         showWgProfilesSheet = false
                     },
                     onAddProfile = {
                         editingWgProfile = null
                         showWgEditor = true
                     },
-                    onImportFile = onImportWgFile,
+                    onImportFile = actions.onImportWgFile,
                     onEditProfile = {
                         editingWgProfile = it
                         showWgEditor = true
                     },
-                    onDuplicateProfile = onDuplicateWgProfile,
-                    onDeleteProfile = onDeleteWgProfile,
-                    onQuickProbe = onQuickProbeWg
+                    onDuplicateProfile = actions.onDuplicateWgProfile,
+                    onDeleteProfile = actions.onDeleteWgProfile,
+                    onQuickProbe = actions.onQuickProbeWg
                 )
                 Spacer(Modifier.height(10.dp))
             }
@@ -677,14 +625,14 @@ fun VpnHomeTab(
             entries = state.dnsLogEntries,
             topBlocked = state.dnsTopBlocked,
             topQueried = state.dnsTopQueried,
-            onDialogOpenChanged = onDnsLogDialogOpenChanged,
-            onToggleEnabled = onToggleDnsLogEnabled,
-            onSelectCapacity = onSelectDnsLogCapacity,
-            onExportTxt = onExportDnsLogTxt,
-            onExportCsv = onExportDnsLogCsv,
-            onClear = onClearDnsLog,
-            onQuickAllow = onQuickAllowDomain,
-            onQuickBlock = onQuickBlockDomain,
+            onDialogOpenChanged = actions.onDnsLogDialogOpenChanged,
+            onToggleEnabled = actions.onToggleDnsLogEnabled,
+            onSelectCapacity = actions.onSelectDnsLogCapacity,
+            onExportTxt = actions.onExportDnsLogTxt,
+            onExportCsv = actions.onExportDnsLogCsv,
+            onClear = actions.onClearDnsLog,
+            onQuickAllow = actions.onQuickAllowDomain,
+            onQuickBlock = actions.onQuickBlockDomain,
             onDismiss = { showDnsLogDialog = false }
         )
     }
@@ -693,14 +641,14 @@ fun VpnHomeTab(
         WireGuardProfileEditorDialog(
             existing = editingWgProfile,
             onDismiss = { showWgEditor = false; editingWgProfile = null },
-            onSave = { name, region, cfg -> onSaveWgProfile(editingWgProfile?.id, name, region, cfg) }
+            onSave = { name, region, cfg -> actions.onSaveWgProfile(editingWgProfile?.id, name, region, cfg) }
         )
     }
 
     if (showCustomDnsDialog) {
         CustomDnsEditorDialog(
             existing = null,
-            onSave = { name, ipv4, doh, dot -> onSaveCustomDns(null, name, ipv4, doh, dot) },
+            onSave = { name, ipv4, doh, dot -> actions.onSaveCustomDns(null, name, ipv4, doh, dot) },
             onDismiss = { showCustomDnsDialog = false }
         )
     }

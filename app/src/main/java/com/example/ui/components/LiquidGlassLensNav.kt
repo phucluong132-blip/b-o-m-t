@@ -181,7 +181,8 @@ fun LiquidGlassLensTabBar(
                 .padding(4.dp)
         ) {
             val innerWidthPx = with(density) { maxWidth.toPx() }
-            val itemWidthPx = if (items.isNotEmpty()) innerWidthPx / items.size else 1f
+            val itemWidthPx = if (items.isNotEmpty()) (innerWidthPx / items.size).coerceAtLeast(1f) else 1f
+            val latestItemWidthPx by rememberUpdatedState(itemWidthPx)
             val itemWidth = maxWidth / items.size
             val lastIdx = items.lastIndex
 
@@ -195,16 +196,17 @@ fun LiquidGlassLensTabBar(
                             onDragStart = { offset ->
                                 isDragging = true
                                 tracker.resetTracking()
-                                val target = ((offset.x / itemWidthPx) - 0.5f).coerceIn(0f, lastIdx.toFloat())
-                                lastHapticIndex = target.roundToInt()
+                                val w = latestItemWidthPx.coerceAtLeast(1f)
+                                val target = ((offset.x / w) - 0.5f).coerceIn(0f, lastIdx.toFloat())
+                                lastHapticIndex = target.roundToInt().coerceIn(0, lastIdx)
                                 scope.launch { lensPosition.snapTo(target) }
                             },
                             onHorizontalDrag = { change, dragAmount ->
                                 change.consume()
                                 tracker.addPosition(change.uptimeMillis, change.position)
-                                val vx = tracker.calculateVelocity().x
-                                dragVelocityPx = vx
-                                val next = (lensPosition.value + dragAmount / itemWidthPx)
+                                val w = latestItemWidthPx.coerceAtLeast(1f)
+                                dragVelocityPx = tracker.calculateVelocity().x
+                                val next = (lensPosition.value + dragAmount / w)
                                     .coerceIn(0f, lastIdx.toFloat())
                                 val crossed = next.roundToInt().coerceIn(0, lastIdx)
                                 if (crossed != lastHapticIndex) {
@@ -219,8 +221,12 @@ fun LiquidGlassLensTabBar(
                                 val vx = tracker.calculateVelocity().x
                                 dragVelocityPx = 0f
                                 isDragging = false
-                                val projected = lensPosition.value + (vx / itemWidthPx) * 0.14f
-                                val targetIdx = projected.roundToInt().coerceIn(0, lastIdx)
+                                val targetIdx = computeLensTargetIndex(
+                                    position = lensPosition.value,
+                                    velocityPx = vx,
+                                    itemWidthPx = latestItemWidthPx,
+                                    lastIndex = lastIdx
+                                )
                                 if (targetIdx != safeIndex && latestHapticEnabled) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
@@ -250,7 +256,8 @@ fun LiquidGlassLensTabBar(
                     }
                     .pointerInput(items.size) {
                         detectTapGestures { offset ->
-                            val tapped = (offset.x / itemWidthPx).toInt().coerceIn(0, lastIdx)
+                            val w = latestItemWidthPx.coerceAtLeast(1f)
+                            val tapped = computeLensTapIndex(offset.x, w, lastIdx)
                             if (tapped != safeIndex && latestHapticEnabled) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
@@ -437,7 +444,8 @@ fun DraggableGlassSegmentedBar(
                 .padding(3.dp)
         ) {
             val innerWidthPx = with(density) { maxWidth.toPx() }
-            val segWidthPx = innerWidthPx / labels.size
+            val segWidthPx = (innerWidthPx / labels.size).coerceAtLeast(1f)
+            val latestSegWidthPx by rememberUpdatedState(segWidthPx)
             val segWidth = maxWidth / labels.size
             val lastIdx = labels.lastIndex
 
@@ -450,15 +458,17 @@ fun DraggableGlassSegmentedBar(
                             onDragStart = { offset ->
                                 isDragging = true
                                 tracker.resetTracking()
-                                val target = ((offset.x / segWidthPx) - 0.5f).coerceIn(0f, lastIdx.toFloat())
-                                lastHapticIndex = target.roundToInt()
+                                val w = latestSegWidthPx.coerceAtLeast(1f)
+                                val target = ((offset.x / w) - 0.5f).coerceIn(0f, lastIdx.toFloat())
+                                lastHapticIndex = target.roundToInt().coerceIn(0, lastIdx)
                                 scope.launch { lensPosition.snapTo(target) }
                             },
                             onHorizontalDrag = { change, dragAmount ->
                                 change.consume()
                                 tracker.addPosition(change.uptimeMillis, change.position)
+                                val w = latestSegWidthPx.coerceAtLeast(1f)
                                 dragVelocityPx = tracker.calculateVelocity().x
-                                val next = (lensPosition.value + dragAmount / segWidthPx)
+                                val next = (lensPosition.value + dragAmount / w)
                                     .coerceIn(0f, lastIdx.toFloat())
                                 val crossed = next.roundToInt().coerceIn(0, lastIdx)
                                 if (crossed != lastHapticIndex) {
@@ -473,8 +483,12 @@ fun DraggableGlassSegmentedBar(
                                 val vx = tracker.calculateVelocity().x
                                 dragVelocityPx = 0f
                                 isDragging = false
-                                val projected = lensPosition.value + (vx / segWidthPx) * 0.14f
-                                val targetIdx = projected.roundToInt().coerceIn(0, lastIdx)
+                                val targetIdx = computeLensTargetIndex(
+                                    position = lensPosition.value,
+                                    velocityPx = vx,
+                                    itemWidthPx = latestSegWidthPx,
+                                    lastIndex = lastIdx
+                                )
                                 if (targetIdx != safeIndex && latestHapticEnabled) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
@@ -504,7 +518,8 @@ fun DraggableGlassSegmentedBar(
                     }
                     .pointerInput(labels.size) {
                         detectTapGestures { offset ->
-                            val tapped = (offset.x / segWidthPx).toInt().coerceIn(0, lastIdx)
+                            val w = latestSegWidthPx.coerceAtLeast(1f)
+                            val tapped = computeLensTapIndex(offset.x, w, lastIdx)
                             if (tapped != safeIndex && latestHapticEnabled) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
@@ -957,4 +972,39 @@ fun GlassCompactActionButton(
             )
         }
     }
+}
+
+/**
+ * Pure, NaN-safe index calculation for floating glass lens drag snap.
+ */
+internal fun computeLensTargetIndex(
+    position: Float,
+    velocityPx: Float,
+    itemWidthPx: Float,
+    lastIndex: Int
+): Int {
+    if (lastIndex <= 0) return 0
+    val safePos = if (position.isFinite()) position else 0f
+    if (!itemWidthPx.isFinite() || itemWidthPx <= 0f) {
+        return safePos.roundToInt().coerceIn(0, lastIndex)
+    }
+    val safeVel = if (velocityPx.isFinite()) velocityPx else 0f
+    val projected = safePos + (safeVel / itemWidthPx) * 0.14f
+    if (!projected.isFinite()) return safePos.roundToInt().coerceIn(0, lastIndex)
+    return projected.roundToInt().coerceIn(0, lastIndex)
+}
+
+/**
+ * Pure, NaN-safe index calculation for floating glass lens tap selection.
+ */
+internal fun computeLensTapIndex(
+    offsetX: Float,
+    itemWidthPx: Float,
+    lastIndex: Int
+): Int {
+    if (lastIndex <= 0 || !itemWidthPx.isFinite() || itemWidthPx <= 0f) return 0
+    val safeX = if (offsetX.isFinite()) offsetX else 0f
+    val raw = safeX / itemWidthPx
+    if (!raw.isFinite()) return 0
+    return raw.toInt().coerceIn(0, lastIndex)
 }

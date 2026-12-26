@@ -1,6 +1,9 @@
 package com.example
 
+import com.example.data.backup.LdpBackupManager
 import com.example.data.preferences.CustomDnsStore
+import com.example.ui.components.computeLensTapIndex
+import com.example.ui.components.computeLensTargetIndex
 import com.example.vpn.AegisVpnService
 import com.example.vpn.BlockCategory
 import com.example.vpn.DnsPacketProcessor
@@ -280,5 +283,31 @@ class VpnAuditUnitTest {
         assertEquals(0L, WireGuardConfigParser.computeSpeedBps(prevBytes = 500L, currentBytes = 1000L, elapsedMs = -100L))
         assertEquals(0L, WireGuardConfigParser.computeSpeedBps(prevBytes = 2000L, currentBytes = 1000L, elapsedMs = 2000L))
         assertEquals(1024L, WireGuardConfigParser.computeSpeedBps(prevBytes = 1024L, currentBytes = 3072L, elapsedMs = 2000L))
+    }
+
+    @Test
+    fun lensNavHelpers_guardZeroWidthNaNAndClampBounds() {
+        // Zero / negative / NaN widths never produce NaN or crash
+        assertEquals(0, computeLensTargetIndex(position = 0f, velocityPx = 1000f, itemWidthPx = 0f, lastIndex = 2))
+        assertEquals(1, computeLensTargetIndex(position = 1f, velocityPx = Float.NaN, itemWidthPx = 100f, lastIndex = 2))
+        assertEquals(0, computeLensTargetIndex(position = Float.NaN, velocityPx = 0f, itemWidthPx = 100f, lastIndex = 2))
+        assertEquals(0, computeLensTargetIndex(position = 0f, velocityPx = 0f, itemWidthPx = -50f, lastIndex = 2))
+        // Velocity snap & bounds clamping
+        assertEquals(2, computeLensTargetIndex(position = 1.1f, velocityPx = 4000f, itemWidthPx = 100f, lastIndex = 2))
+        assertEquals(0, computeLensTargetIndex(position = 0.2f, velocityPx = -4000f, itemWidthPx = 100f, lastIndex = 2))
+        assertEquals(0, computeLensTargetIndex(position = 1f, velocityPx = 0f, itemWidthPx = 100f, lastIndex = 0))
+        // Tap math guards
+        assertEquals(0, computeLensTapIndex(offsetX = 50f, itemWidthPx = 0f, lastIndex = 2))
+        assertEquals(0, computeLensTapIndex(offsetX = Float.NaN, itemWidthPx = 100f, lastIndex = 2))
+        assertEquals(2, computeLensTapIndex(offsetX = 999f, itemWidthPx = 100f, lastIndex = 2))
+        assertEquals(1, computeLensTapIndex(offsetX = 150f, itemWidthPx = 100f, lastIndex = 2))
+    }
+
+    @Test
+    fun backupManager_rejectsOversizedPayload() {
+        val huge = "x".repeat(LdpBackupManager.MAX_BACKUP_CHARS + 1)
+        val res = LdpBackupManager.parseAndPreview(huge)
+        assertTrue("Oversized backup payload must be rejected before JSONObject parsing", res.isFailure)
+        assertTrue(res.exceptionOrNull()?.message?.contains("2 MB") == true)
     }
 }

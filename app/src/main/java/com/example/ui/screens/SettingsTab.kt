@@ -31,6 +31,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,9 +44,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
-import com.example.data.preferences.DnsProtocol
-import com.example.data.preferences.DnsProvider
-import com.example.data.preferences.WgMtuMode
 import com.example.data.preferences.WireGuardProfile
 import com.example.system.AppHealthHelper
 import com.example.ui.components.GlassActionButton
@@ -56,6 +54,8 @@ import com.example.ui.components.GlassMenuRow
 import com.example.ui.components.GlassSectionHeader
 import com.example.ui.theme.LiquidGlassColors
 import com.example.ui.viewmodel.MainUiState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private enum class SettingsSheetType {
     DNS_PROTOCOL,
@@ -72,59 +72,7 @@ private enum class SettingsSheetType {
 @Composable
 fun SettingsTab(
     state: MainUiState,
-    onSelectDnsProtocol: (DnsProtocol) -> Unit,
-    onSelectDnsProvider: (DnsProvider) -> Unit,
-    onSelectSecondaryDns: (DnsProvider?) -> Unit,
-    onSelectCustomDns: (String?) -> Unit,
-    onSaveCustomDns: (String?, String, String, String, String) -> String?,
-    onDeleteCustomDns: (String) -> Unit,
-    onToggleNetworkOverride: (Boolean) -> Unit,
-    onToggleHaptic: (Boolean) -> Unit,
-    onOpenBypassApps: () -> Unit,
-    onImportWgFile: () -> Unit,
-    onSaveWgProfile: (String?, String, String, String) -> String?,
-    onSelectWgProfile: (String) -> Unit,
-    onDuplicateWgProfile: (String) -> Unit,
-    onDeleteWgProfile: (String) -> Unit,
-    onQuickProbeWg: (String) -> Unit,
-    onToggleWgFilterDns: (Boolean) -> Unit,
-    onToggleWgKeepAlive: (Boolean) -> Unit,
-    onSelectWgMtu: (WgMtuMode) -> Unit,
-    onOpenPrivateDnsSettings: () -> Unit,
-    onOpenDndSettings: () -> Unit,
-    onOpenBatteryOptimization: () -> Unit,
-    onOpenOemAutoStart: () -> Unit,
-    onRequestNotifPermission: () -> Unit,
-    onOpenNotificationSettings: () -> Unit,
-    onToggleNotifLiveStats: (Boolean) -> Unit,
-    onToggleNotifAlerts: (Boolean) -> Unit,
-    onToggleNotifDangerous: (Boolean) -> Unit,
-    onToggleStrictFailClosed: (Boolean) -> Unit,
-    onToggleDnsLogEnabled: (Boolean) -> Unit,
-    onSelectDnsLogCapacity: (Int) -> Unit,
-    onExportDnsLogTxt: () -> Unit,
-    onExportDnsLogCsv: () -> Unit,
-    onDnsLogDialogOpenChanged: (Boolean) -> Unit,
-    onClearDnsLog: () -> Unit,
-    onQuickAllowDomain: (String) -> Unit,
-    onQuickBlockDomain: (String) -> Unit,
-    onCheckLeak: () -> Unit,
-    onRaceDnsNow: () -> Unit,
-    onMeasureNetwork: () -> Unit,
-    onToggleBlockIpv6Leak: (Boolean) -> Unit,
-    onRequestAddQsTile: () -> Unit,
-    onExportBackupJson: () -> Unit,
-    onImportBackupJson: () -> Unit,
-    onConfirmBackupImport: () -> Unit,
-    onDismissBackupPreview: () -> Unit,
-    onResetCustomRules: () -> Unit,
-    onResetDnsProtocol: () -> Unit,
-    onResetHistoryStats: () -> Unit,
-    onClearDnsCacheOnly: () -> Unit,
-    onClearBlocklistCacheOnly: () -> Unit,
-    onRefreshHealth: () -> Unit,
-    onExportDiagnosticReport: () -> Unit,
-    onEmergencyStopAndClear: () -> Unit
+    actions: SettingsTabActions
 ) {
     val context = LocalContext.current
     var activeSheet by remember { mutableStateOf<SettingsSheetType?>(null) }
@@ -134,7 +82,10 @@ fun SettingsTab(
     var showLicenses by remember { mutableStateOf(false) }
     var confirmResetAction by remember { mutableStateOf<Triple<String, String, () -> Unit>?>(null) }
     var showEmergencyConfirm by remember { mutableStateOf(false) }
-    val apkSha256 = remember { AppHealthHelper.readInstalledApkSha256(context) }
+    var apkSha256 by remember { mutableStateOf("Đang đọc...") }
+    LaunchedEffect(Unit) {
+        apkSha256 = withContext(Dispatchers.IO) { AppHealthHelper.readInstalledApkSha256(context) }
+    }
 
     val activeDnsShort = remember(state.prefs.activeCustomDnsId, state.prefs.dnsProvider, state.customDnsEntries) {
         state.prefs.activeCustomDnsId?.let { id ->
@@ -212,7 +163,7 @@ fun SettingsTab(
                             icon = Icons.Rounded.SportsEsports,
                             iconTint = LiquidGlassColors.GamePrimary,
                             testTag = "settings_menu_game",
-                            onClick = onOpenBypassApps
+                            onClick = actions.onOpenBypassApps
                         )
                     }
                 }
@@ -238,14 +189,14 @@ fun SettingsTab(
                             iconTint = LiquidGlassColors.InfoCyan,
                             showChevron = false,
                             testTag = "settings_toggle_haptic",
-                            onClick = { onToggleHaptic(!state.prefs.hapticEnabled) },
+                            onClick = { actions.onToggleHaptic(!state.prefs.hapticEnabled) },
                             trailing = {
                                 GlassCompactSwitch(
                                     checked = state.prefs.hapticEnabled,
                                     accentColor = LiquidGlassColors.DnsPrimary,
                                     hapticEnabled = true,
                                     contentDescriptionText = "Phản hồi rung",
-                                    onCheckedChange = onToggleHaptic
+                                    onCheckedChange = actions.onToggleHaptic
                                 )
                             }
                         )
@@ -283,7 +234,7 @@ fun SettingsTab(
                             icon = Icons.Rounded.ToggleOn,
                             iconTint = LiquidGlassColors.InfoCyan,
                             testTag = "settings_menu_qs_tile",
-                            onClick = onRequestAddQsTile
+                            onClick = actions.onRequestAddQsTile
                         )
                     }
                 }
@@ -326,7 +277,7 @@ fun SettingsTab(
                             iconTint = LiquidGlassColors.GamePrimary,
                             testTag = "settings_menu_health",
                             onClick = {
-                                onRefreshHealth()
+                                actions.onRefreshHealth()
                                 activeSheet = SettingsSheetType.APP_HEALTH
                             }
                         )
@@ -367,73 +318,73 @@ fun SettingsTab(
     when (activeSheet) {
         SettingsSheetType.DNS_PROTOCOL -> DnsSettingsSheet(
             state = state,
-            onSelectDnsProtocol = onSelectDnsProtocol,
-            onSelectDnsProvider = onSelectDnsProvider,
-            onSelectSecondaryDns = onSelectSecondaryDns,
-            onSelectCustomDns = onSelectCustomDns,
-            onSaveCustomDns = onSaveCustomDns,
-            onDeleteCustomDns = onDeleteCustomDns,
-            onToggleStrictFailClosed = onToggleStrictFailClosed,
-            onToggleBlockIpv6Leak = onToggleBlockIpv6Leak,
-            onToggleNetworkOverride = onToggleNetworkOverride,
+            onSelectDnsProtocol = actions.onSelectDnsProtocol,
+            onSelectDnsProvider = actions.onSelectDnsProvider,
+            onSelectSecondaryDns = actions.onSelectSecondaryDns,
+            onSelectCustomDns = actions.onSelectCustomDns,
+            onSaveCustomDns = actions.onSaveCustomDns,
+            onDeleteCustomDns = actions.onDeleteCustomDns,
+            onToggleStrictFailClosed = actions.onToggleStrictFailClosed,
+            onToggleBlockIpv6Leak = actions.onToggleBlockIpv6Leak,
+            onToggleNetworkOverride = actions.onToggleNetworkOverride,
             onDismiss = { activeSheet = null }
         )
         SettingsSheetType.WIREGUARD -> WireGuardSettingsSheet(
             state = state,
-            onImportWgFile = onImportWgFile,
-            onSelectWgProfile = onSelectWgProfile,
+            onImportWgFile = actions.onImportWgFile,
+            onSelectWgProfile = actions.onSelectWgProfile,
             onAddProfile = { editingWgProfile = null; showWgEditor = true },
             onEditProfile = { editingWgProfile = it; showWgEditor = true },
-            onDuplicateWgProfile = onDuplicateWgProfile,
-            onDeleteWgProfile = onDeleteWgProfile,
-            onQuickProbeWg = onQuickProbeWg,
-            onToggleWgFilterDns = onToggleWgFilterDns,
-            onToggleWgKeepAlive = onToggleWgKeepAlive,
-            onSelectWgMtu = onSelectWgMtu,
+            onDuplicateWgProfile = actions.onDuplicateWgProfile,
+            onDeleteWgProfile = actions.onDeleteWgProfile,
+            onQuickProbeWg = actions.onQuickProbeWg,
+            onToggleWgFilterDns = actions.onToggleWgFilterDns,
+            onToggleWgKeepAlive = actions.onToggleWgKeepAlive,
+            onSelectWgMtu = actions.onSelectWgMtu,
             onDismiss = { activeSheet = null }
         )
         SettingsSheetType.NOTIFICATIONS -> NotificationsSettingsSheet(
             state = state,
-            onRequestNotifPermission = onRequestNotifPermission,
-            onOpenNotificationSettings = onOpenNotificationSettings,
-            onToggleNotifLiveStats = onToggleNotifLiveStats,
-            onToggleNotifAlerts = onToggleNotifAlerts,
-            onToggleNotifDangerous = onToggleNotifDangerous,
+            onRequestNotifPermission = actions.onRequestNotifPermission,
+            onOpenNotificationSettings = actions.onOpenNotificationSettings,
+            onToggleNotifLiveStats = actions.onToggleNotifLiveStats,
+            onToggleNotifAlerts = actions.onToggleNotifAlerts,
+            onToggleNotifDangerous = actions.onToggleNotifDangerous,
             onDismiss = { activeSheet = null }
         )
         SettingsSheetType.BATTERY_OEM -> BatteryOemSheet(
             batteryStatusLabel = state.batteryStatusLabel,
-            onOpenBatteryOptimization = onOpenBatteryOptimization,
-            onOpenOemAutoStart = onOpenOemAutoStart,
-            onOpenDndSettings = onOpenDndSettings,
+            onOpenBatteryOptimization = actions.onOpenBatteryOptimization,
+            onOpenOemAutoStart = actions.onOpenOemAutoStart,
+            onOpenDndSettings = actions.onOpenDndSettings,
             onDismiss = { activeSheet = null }
         )
         SettingsSheetType.PRIVATE_DNS -> PrivateDnsSettingsSheet(
             state = state,
-            onOpenPrivateDnsSettings = onOpenPrivateDnsSettings,
+            onOpenPrivateDnsSettings = actions.onOpenPrivateDnsSettings,
             onDismiss = { activeSheet = null }
         )
         SettingsSheetType.NETWORK_TOOLS -> NetworkToolsSheet(
             state = state,
-            onCheckLeak = onCheckLeak,
-            onRaceDnsNow = onRaceDnsNow,
-            onMeasureNetwork = onMeasureNetwork,
+            onCheckLeak = actions.onCheckLeak,
+            onRaceDnsNow = actions.onRaceDnsNow,
+            onMeasureNetwork = actions.onMeasureNetwork,
             onDismiss = { activeSheet = null }
         )
         SettingsSheetType.BACKUP_RESET -> BackupAndResetSheet(
-            onExportBackupJson = onExportBackupJson,
-            onImportBackupJson = onImportBackupJson,
-            onClearDnsCacheOnly = onClearDnsCacheOnly,
-            onClearBlocklistCacheOnly = onClearBlocklistCacheOnly,
+            onExportBackupJson = actions.onExportBackupJson,
+            onImportBackupJson = actions.onImportBackupJson,
+            onClearDnsCacheOnly = actions.onClearDnsCacheOnly,
+            onClearBlocklistCacheOnly = actions.onClearBlocklistCacheOnly,
             onRequestConfirmReset = { t, m, act -> confirmResetAction = Triple(t, m, act) },
-            onResetCustomRules = onResetCustomRules,
-            onResetDnsProtocol = onResetDnsProtocol,
-            onResetHistoryStats = onResetHistoryStats,
+            onResetCustomRules = actions.onResetCustomRules,
+            onResetDnsProtocol = actions.onResetDnsProtocol,
+            onResetHistoryStats = actions.onResetHistoryStats,
             onDismiss = { activeSheet = null }
         )
         SettingsSheetType.APP_HEALTH -> AppHealthSheet(
             state = state,
-            onExportDiagnosticReport = onExportDiagnosticReport,
+            onExportDiagnosticReport = actions.onExportDiagnosticReport,
             onDismiss = { activeSheet = null }
         )
         SettingsSheetType.ABOUT_APK -> AboutApkSheet(
@@ -451,14 +402,14 @@ fun SettingsTab(
             entries = state.dnsLogEntries,
             topBlocked = state.dnsTopBlocked,
             topQueried = state.dnsTopQueried,
-            onDialogOpenChanged = onDnsLogDialogOpenChanged,
-            onToggleEnabled = onToggleDnsLogEnabled,
-            onSelectCapacity = onSelectDnsLogCapacity,
-            onExportTxt = onExportDnsLogTxt,
-            onExportCsv = onExportDnsLogCsv,
-            onClear = onClearDnsLog,
-            onQuickAllow = onQuickAllowDomain,
-            onQuickBlock = onQuickBlockDomain,
+            onDialogOpenChanged = actions.onDnsLogDialogOpenChanged,
+            onToggleEnabled = actions.onToggleDnsLogEnabled,
+            onSelectCapacity = actions.onSelectDnsLogCapacity,
+            onExportTxt = actions.onExportDnsLogTxt,
+            onExportCsv = actions.onExportDnsLogCsv,
+            onClear = actions.onClearDnsLog,
+            onQuickAllow = actions.onQuickAllowDomain,
+            onQuickBlock = actions.onQuickBlockDomain,
             onDismiss = { showDnsLogDialog = false }
         )
     }
@@ -467,7 +418,7 @@ fun SettingsTab(
         WireGuardProfileEditorDialog(
             existing = editingWgProfile,
             onDismiss = { showWgEditor = false; editingWgProfile = null },
-            onSave = { name, region, cfg -> onSaveWgProfile(editingWgProfile?.id, name, region, cfg) }
+            onSave = { name, region, cfg -> actions.onSaveWgProfile(editingWgProfile?.id, name, region, cfg) }
         )
     }
 
@@ -490,7 +441,7 @@ fun SettingsTab(
                     accentColor = LiquidGlassColors.ErrorCoral,
                     onClick = {
                         showEmergencyConfirm = false
-                        onEmergencyStopAndClear()
+                        actions.onEmergencyStopAndClear()
                     }
                 )
             },
@@ -526,7 +477,7 @@ fun SettingsTab(
 
     state.backupPreview?.let { preview ->
         AlertDialog(
-            onDismissRequest = onDismissBackupPreview,
+            onDismissRequest = actions.onDismissBackupPreview,
             containerColor = Color(0xF00E1626),
             title = { Text("Khôi phục sao lưu JSON?", color = LiquidGlassColors.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
             text = {
@@ -541,11 +492,11 @@ fun SettingsTab(
                     text = "Khôi phục",
                     filled = true,
                     accentColor = LiquidGlassColors.DnsPrimary,
-                    onClick = onConfirmBackupImport
+                    onClick = actions.onConfirmBackupImport
                 )
             },
             dismissButton = {
-                TextButton(onClick = onDismissBackupPreview, modifier = Modifier.heightIn(min = 48.dp)) {
+                TextButton(onClick = actions.onDismissBackupPreview, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text("Hủy", color = LiquidGlassColors.TextSecondary, fontSize = 14.sp)
                 }
             }

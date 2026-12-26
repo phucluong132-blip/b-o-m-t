@@ -58,10 +58,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.preferences.GameFocusDuration
-import com.example.data.preferences.GameLaunchMode
-import com.example.data.preferences.GameProfile
-import com.example.system.PinLockManager
 import com.example.ui.components.DraggableGlassSegmentedBar
 import com.example.ui.components.GlassCollapsibleCard
 import com.example.ui.components.GlassCompactSwitch
@@ -74,8 +70,6 @@ import com.example.ui.viewmodel.AegisViewModel
 import com.example.ui.viewmodel.AppFilterChip
 import com.example.ui.viewmodel.InstalledAppItem
 import com.example.ui.viewmodel.MainUiState
-import com.example.vpn.BulkPasteReport
-import com.example.vpn.FocusSchedule
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -92,44 +86,7 @@ private enum class FilterSheetType {
 fun GameAndFiltersTab(
     state: MainUiState,
     openAppsSubTabSignal: Int,
-    @Suppress("UNUSED_PARAMETER") onApplyHighSecurity: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") onVerifyPin: (String) -> PinLockManager.VerifyOutcome,
-    onToggleAds: (Boolean) -> Unit,
-    onToggleGambling: (Boolean) -> Unit,
-    onToggleAdult: (Boolean) -> Unit,
-    onTogglePiracy: (Boolean) -> Unit,
-    onTogglePhishing: (Boolean) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onToggleSafeSearch: (Boolean) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onToggleAntiRebinding: (Boolean) -> Unit,
-    onAddAllowRule: (String) -> Boolean,
-    onRemoveAllowRule: (String) -> Unit,
-    onAddBlockRule: (String) -> Boolean,
-    onRemoveBlockRule: (String) -> Unit,
-    onClearCustomRuleError: () -> Unit,
-    onApplyBulkPaste: (String, Boolean) -> BulkPasteReport,
-    onExportCustomRulesTxt: (Boolean) -> Unit,
-    onImportWhitelistTxt: () -> Unit,
-    onImportBlacklistTxt: () -> Unit,
-    onAddBlocklistSource: (String, String) -> String?,
-    onToggleBlocklistSource: (String, Boolean) -> Unit,
-    onRemoveBlocklistSource: (String) -> Unit,
-    onUpdateBlocklistsNow: () -> Unit,
-    onDownloadBigBlocklists: () -> Unit,
-    onClearBlocklistCache: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") onSaveFocusSchedule: (FocusSchedule) -> String?,
-    @Suppress("UNUSED_PARAMETER") onToggleFocusSchedule: (String, Boolean) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onDeleteFocusSchedule: (String) -> Unit,
-    onSelectGameFocusDuration: (GameFocusDuration) -> Unit,
-    onToggleBypassApp: (String) -> Unit,
-    onClearBypassApps: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") onCheckSplitApp: (InstalledAppItem) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onCheckSplitTarget: (String) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onClearSplitVerdict: () -> Unit,
-    onUpsertGameProfile: (InstalledAppItem, GameLaunchMode, String?, GameFocusDuration) -> Unit,
-    onRemoveGameProfile: (String) -> Unit,
-    onLaunchGame: (GameProfile) -> Unit,
-    onRunSelfTest: () -> Unit,
-    onClearSelfTest: () -> Unit
+    actions: FilterTabActions
 ) {
     // ONLY 2 sub-tabs: 0 = Bộ lọc, 1 = Ứng dụng
     var subTab by rememberSaveable { mutableIntStateOf(0) }
@@ -141,6 +98,10 @@ fun GameAndFiltersTab(
 
     LaunchedEffect(openAppsSubTabSignal) {
         if (openAppsSubTabSignal > 0) subTab = 1
+    }
+
+    LaunchedEffect(subTab) {
+        if (subTab == 1) actions.onEnsureAppsLoaded()
     }
 
     val filteredApps = remember(state.installedApps, state.prefs.vpnBypassApps, searchQuery, selectedChip) {
@@ -237,7 +198,7 @@ fun GameAndFiltersTab(
                                         checked = state.prefs.blockAdsTrackers,
                                         hapticEnabled = state.prefs.hapticEnabled,
                                         testTag = "toggle_filter_ads",
-                                        onCheckedChange = onToggleAds
+                                        onCheckedChange = actions.onToggleAds
                                     )
                                     GlassInsetDivider()
                                     FilterSwitchRow(
@@ -248,7 +209,7 @@ fun GameAndFiltersTab(
                                         checked = state.prefs.blockGambling,
                                         hapticEnabled = state.prefs.hapticEnabled,
                                         testTag = "toggle_filter_gambling",
-                                        onCheckedChange = onToggleGambling
+                                        onCheckedChange = actions.onToggleGambling
                                     )
                                     GlassInsetDivider()
                                     FilterSwitchRow(
@@ -259,7 +220,7 @@ fun GameAndFiltersTab(
                                         checked = state.prefs.blockAdultNsfw,
                                         hapticEnabled = state.prefs.hapticEnabled,
                                         testTag = "toggle_filter_adult",
-                                        onCheckedChange = onToggleAdult
+                                        onCheckedChange = actions.onToggleAdult
                                     )
                                     GlassInsetDivider()
                                     FilterSwitchRow(
@@ -270,7 +231,7 @@ fun GameAndFiltersTab(
                                         checked = state.prefs.blockPiracySpam,
                                         hapticEnabled = state.prefs.hapticEnabled,
                                         testTag = "toggle_filter_piracy",
-                                        onCheckedChange = onTogglePiracy
+                                        onCheckedChange = actions.onTogglePiracy
                                     )
                                     GlassInsetDivider()
                                     FilterSwitchRow(
@@ -281,7 +242,7 @@ fun GameAndFiltersTab(
                                         checked = state.prefs.blockPhishingMalware,
                                         hapticEnabled = state.prefs.hapticEnabled,
                                         testTag = "toggle_filter_phishing",
-                                        onCheckedChange = onTogglePhishing
+                                        onCheckedChange = actions.onTogglePhishing
                                     )
                                 }
                             }
@@ -430,7 +391,7 @@ fun GameAndFiltersTab(
                                     title = "Ứng dụng được bỏ qua",
                                     trailingText = if (state.prefs.vpnBypassApps.isNotEmpty()) "Bỏ chọn hết" else null,
                                     trailingColor = LiquidGlassColors.GameGlow,
-                                    onTrailingClick = if (state.prefs.vpnBypassApps.isNotEmpty()) onClearBypassApps else null
+                                    onTrailingClick = if (state.prefs.vpnBypassApps.isNotEmpty()) actions.onClearBypassApps else null
                                 )
                                 Text(
                                     text = "Tích chọn = bỏ qua VPN & không bị chặn nền",
@@ -459,7 +420,7 @@ fun GameAndFiltersTab(
                                                     item = item,
                                                     bypassed = bypassed,
                                                     hapticEnabled = state.prefs.hapticEnabled,
-                                                    onToggle = { onToggleBypassApp(item.packageName) }
+                                                    onToggle = { actions.onToggleBypassApp(item.packageName) }
                                                 )
                                             }
                                         }
@@ -479,18 +440,18 @@ fun GameAndFiltersTab(
             snap = snap,
             lastUpdatedText = lastUpdatedText,
             isUpdating = state.isUpdatingBlocklists,
-            onDownloadBigBlocklists = onDownloadBigBlocklists,
-            onClearBlocklistCache = onClearBlocklistCache,
+            onDownloadBigBlocklists = actions.onDownloadBigBlocklists,
+            onClearBlocklistCache = actions.onClearBlocklistCache,
             onDismiss = { activeSheet = null }
         )
         FilterSheetType.CUSTOM_SOURCES -> CustomSourcesSheet(
             snap = snap,
             hapticEnabled = state.prefs.hapticEnabled,
-            onAddBlocklistSource = onAddBlocklistSource,
-            onToggleBlocklistSource = onToggleBlocklistSource,
-            onRemoveBlocklistSource = onRemoveBlocklistSource,
-            onUpdateBlocklistsNow = onUpdateBlocklistsNow,
-            onClearBlocklistCache = onClearBlocklistCache,
+            onAddBlocklistSource = actions.onAddBlocklistSource,
+            onToggleBlocklistSource = actions.onToggleBlocklistSource,
+            onRemoveBlocklistSource = actions.onRemoveBlocklistSource,
+            onUpdateBlocklistsNow = actions.onUpdateBlocklistsNow,
+            onClearBlocklistCache = actions.onClearBlocklistCache,
             onDismiss = { activeSheet = null }
         )
         FilterSheetType.CUSTOM_RULES -> CustomRulesSheet(
@@ -499,32 +460,32 @@ fun GameAndFiltersTab(
             ruleError = state.customRuleError,
             hapticEnabled = state.prefs.hapticEnabled,
             isReducedMotion = state.isReducedMotion,
-            onAddAllowRule = onAddAllowRule,
-            onRemoveAllowRule = onRemoveAllowRule,
-            onAddBlockRule = onAddBlockRule,
-            onRemoveBlockRule = onRemoveBlockRule,
-            onClearCustomRuleError = onClearCustomRuleError,
-            onImportWhitelistTxt = onImportWhitelistTxt,
-            onImportBlacklistTxt = onImportBlacklistTxt,
-            onExportCustomRulesTxt = onExportCustomRulesTxt,
+            onAddAllowRule = actions.onAddAllowRule,
+            onRemoveAllowRule = actions.onRemoveAllowRule,
+            onAddBlockRule = actions.onAddBlockRule,
+            onRemoveBlockRule = actions.onRemoveBlockRule,
+            onClearCustomRuleError = actions.onClearCustomRuleError,
+            onImportWhitelistTxt = actions.onImportWhitelistTxt,
+            onImportBlacklistTxt = actions.onImportBlacklistTxt,
+            onExportCustomRulesTxt = actions.onExportCustomRulesTxt,
             onOpenBulkPaste = { allow -> bulkPasteAllow = allow; showBulkPaste = true },
             onDismiss = { activeSheet = null }
         )
         FilterSheetType.SELF_TEST -> SelfTestSheet(
             report = state.dnsSelfTestResult,
             isRunning = state.isRunningSelfTest,
-            onRunSelfTest = onRunSelfTest,
-            onClearSelfTest = onClearSelfTest,
+            onRunSelfTest = actions.onRunSelfTest,
+            onClearSelfTest = actions.onClearSelfTest,
             onDismiss = { activeSheet = null }
         )
         FilterSheetType.GAME_PROFILES -> GameProfilesSheet(
             profiles = state.prefs.gameProfiles,
             games = games,
             selectedDuration = state.prefs.gameFocusDuration,
-            onSelectGameFocusDuration = onSelectGameFocusDuration,
-            onUpsertGameProfile = onUpsertGameProfile,
-            onRemoveGameProfile = onRemoveGameProfile,
-            onLaunchGame = onLaunchGame,
+            onSelectGameFocusDuration = actions.onSelectGameFocusDuration,
+            onUpsertGameProfile = actions.onUpsertGameProfile,
+            onRemoveGameProfile = actions.onRemoveGameProfile,
+            onLaunchGame = actions.onLaunchGame,
             onDismiss = { activeSheet = null }
         )
         null -> Unit
@@ -533,7 +494,7 @@ fun GameAndFiltersTab(
     if (showBulkPaste) {
         BulkPasteDialog(
             isAllowlist = bulkPasteAllow,
-            onApply = { raw -> onApplyBulkPaste(raw, bulkPasteAllow) },
+            onApply = { raw -> actions.onApplyBulkPaste(raw, bulkPasteAllow) },
             onDismiss = { showBulkPaste = false }
         )
     }

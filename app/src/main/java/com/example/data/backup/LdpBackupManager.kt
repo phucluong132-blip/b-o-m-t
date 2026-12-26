@@ -78,6 +78,7 @@ data class BackupImportPreview(
 object LdpBackupManager {
 
     const val SCHEMA_VERSION = 2
+    const val MAX_BACKUP_CHARS = 2 * 1024 * 1024
 
     fun exportToJson(
         prefs: AppPreferences,
@@ -189,6 +190,9 @@ object LdpBackupManager {
             val trimmed = rawJson.removePrefix("\uFEFF").trim()
             if (trimmed.isEmpty()) {
                 return Result.failure(IllegalArgumentException("Tệp sao lưu trống."))
+            }
+            if (trimmed.length > MAX_BACKUP_CHARS) {
+                return Result.failure(IllegalArgumentException("Tệp sao lưu vượt quá giới hạn 2 MB."))
             }
             val root = JSONObject(trimmed)
             val version = root.optInt("schemaVersion", 1)

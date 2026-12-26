@@ -157,6 +157,8 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     private var dnsLogPollingJob: Job? = null
     private var diagnosticsJob: Job? = null
     private var livePingJob: Job? = null
+    @Volatile
+    private var hasLoadedApps: Boolean = false
 
     init {
         viewModelScope.launch {
@@ -189,9 +191,8 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
-        viewModelScope.launch { refreshDot3Stores() }
-        viewModelScope.launch { refreshSystemChecks() }
-        viewModelScope.launch { loadInstalledApps() }
+        viewModelScope.launch(Dispatchers.IO) { refreshDot3Stores() }
+        viewModelScope.launch(Dispatchers.IO) { refreshSystemChecks() }
     }
 
     private fun refreshDot3Stores() {
@@ -265,40 +266,47 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshSystemChecks() {
-        val pdns = PrivateDnsAuditHelper.evaluateStatus(app)
-        val ignoringBattery = OemBatteryHelper.isIgnoringBatteryOptimizations(app)
-        val batteryLabel = OemBatteryHelper.batteryStatusLabelVi(app)
-        val protectedPkgs = AegisVpnService.collectProtectedSystemPackages(app)
-        val notifGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(
-                app,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-        } else {
-            true
-        }
-        app.refreshSystemVpnState()
-        app.vpnStateHolder.setPrivateDnsConflict(
-            active = pdns.isSupported && pdns.systemPrivateDnsActive,
-            host = pdns.systemPrivateDnsHost
-        )
-        _uiState.update {
-            it.copy(
-                privateDns = pdns,
-                isIgnoringBattery = ignoringBattery,
-                batteryStatusLabel = batteryLabel,
-                protectedPackages = protectedPkgs,
-                hasNotifPermission = notifGranted,
-                isPinEnabled = app.pinLockManager.isPinEnabled(),
-                pinLockoutRemainingSec = app.pinLockManager.getLockoutRemainingSec(),
-                isReducedMotion = AppHealthHelper.isReducedMotionEnabled(app)
+        viewModelScope.launch(Dispatchers.IO) {
+            val pdns = PrivateDnsAuditHelper.evaluateStatus(app)
+            val ignoringBattery = OemBatteryHelper.isIgnoringBatteryOptimizations(app)
+            val batteryLabel = OemBatteryHelper.batteryStatusLabelVi(app)
+            val protectedPkgs = AegisVpnService.collectProtectedSystemPackages(app)
+            val notifGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ContextCompat.checkSelfPermission(
+                    app,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+            } else {
+                true
+            }
+            app.refreshSystemVpnState()
+            app.vpnStateHolder.setPrivateDnsConflict(
+                active = pdns.isSupported && pdns.systemPrivateDnsActive,
+                host = pdns.systemPrivateDnsHost
             )
+            _uiState.update {
+                it.copy(
+                    privateDns = pdns,
+                    isIgnoringBattery = ignoringBattery,
+                    batteryStatusLabel = batteryLabel,
+                    protectedPackages = protectedPkgs,
+                    hasNotifPermission = notifGranted,
+                    isPinEnabled = app.pinLockManager.isPinEnabled(),
+                    pinLockoutRemainingSec = app.pinLockManager.getLockoutRemainingSec(),
+                    isReducedMotion = AppHealthHelper.isReducedMotionEnabled(app)
+                )
+            }
+            refreshAppHealth()
         }
-        refreshAppHealth()
     }
 
     fun toggleShowSystemApps() {
         _uiState.update { it.copy(showSystemApps = !it.showSystemApps) }
+    }
+
+    fun ensureInstalledAppsLoaded() {
+        if (hasLoadedApps || _uiState.value.isLoadingApps) return
+        loadInstalledApps()
     }
 
     fun loadInstalledApps() {
@@ -337,6 +345,7 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                     .toList()
                 protected to items
             }
+            hasLoadedApps = true
             _uiState.update {
                 it.copy(
                     protectedPackages = protectedPkgs,

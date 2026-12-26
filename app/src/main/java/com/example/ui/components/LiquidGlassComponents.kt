@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -60,7 +59,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
@@ -140,7 +138,8 @@ fun AmbientLiquidBackdrop(
         label = "ambientAlpha"
     )
 
-    val phase = if (!isReducedMotion) {
+    val shouldAnimate = (isConnected || isConnecting) && !isReducedMotion
+    val phase = if (shouldAnimate) {
         val transition = rememberInfiniteTransition(label = "ambientWave")
         val p by transition.animateFloat(
             initialValue = 0f,
@@ -156,12 +155,6 @@ fun AmbientLiquidBackdrop(
         0.7f
     }
 
-    val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Modifier.blur(54.dp)
-    } else {
-        Modifier
-    }
-
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -175,11 +168,9 @@ fun AmbientLiquidBackdrop(
                 )
             )
     ) {
-        // Blurred radial orbs layer (background only!)
+        // Soft radial orbs layer (already feathered to transparent — no full-screen blur pass needed)
         Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(blurModifier)
+            modifier = Modifier.fillMaxSize()
         ) {
             val w = size.width
             val h = size.height
@@ -664,10 +655,11 @@ fun LiquidPowerOrb(
         label = "orbLiquidLevel"
     )
 
+    val shouldAnimateOrb = (isConnected || isConnecting) && !isReducedMotion
     val phase: Float
     val pulse: Float
     val orbitAngle: Float
-    if (!isReducedMotion) {
+    if (shouldAnimateOrb) {
         val inf = rememberInfiniteTransition(label = "orbMotion")
         val p by inf.animateFloat(
             initialValue = 0f,
