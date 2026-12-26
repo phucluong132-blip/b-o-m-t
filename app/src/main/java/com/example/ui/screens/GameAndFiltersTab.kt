@@ -2,59 +2,46 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.FileOpen
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Security
-import androidx.compose.material.icons.outlined.SportsEsports
-import androidx.compose.material.icons.outlined.Upload
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Casino
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.NoAdultContent
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,48 +60,44 @@ import androidx.compose.ui.unit.sp
 import com.example.data.preferences.GameFocusDuration
 import com.example.data.preferences.GameLaunchMode
 import com.example.data.preferences.GameProfile
-import com.example.data.preferences.WireGuardProfile
 import com.example.system.AppHealthHelper
 import com.example.system.PinLockManager
-import com.example.ui.theme.AccentDns
-import com.example.ui.theme.AccentError
-import com.example.ui.theme.AccentGame
-import com.example.ui.theme.AccentWireGuard
-import com.example.ui.theme.DeepSlateSurface
-import com.example.ui.theme.ElevatedNavySurface
-import com.example.ui.theme.SubtleBorderNavy
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
+import com.example.ui.components.GlassActionButton
+import com.example.ui.components.GlassCard
+import com.example.ui.components.GlassCollapsibleCard
+import com.example.ui.components.GlassSegmentedPill
+import com.example.ui.components.GlassSwitch
+import com.example.ui.theme.LiquidGlassColors
+import com.example.ui.theme.tabularTextStyle
 import com.example.ui.viewmodel.AegisViewModel
 import com.example.ui.viewmodel.AppFilterChip
 import com.example.ui.viewmodel.InstalledAppItem
 import com.example.ui.viewmodel.MainUiState
+import com.example.vpn.BulkPasteReport
 import com.example.vpn.FocusSchedule
-import com.example.vpn.SplitTunnelVerdict
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val TAB2_SEGMENTS = listOf("Ứng dụng", "Bộ lọc & Quy tắc", "Hồ sơ Game")
-
 @Composable
 fun GameAndFiltersTab(
     state: MainUiState,
-    onApplyHighSecurity: () -> Unit,
-    onVerifyPin: (String) -> PinLockManager.VerifyOutcome,
+    openAppsSubTabSignal: Int,
+    @Suppress("UNUSED_PARAMETER") onApplyHighSecurity: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onVerifyPin: (String) -> PinLockManager.VerifyOutcome,
     onToggleAds: (Boolean) -> Unit,
     onToggleGambling: (Boolean) -> Unit,
     onToggleAdult: (Boolean) -> Unit,
     onTogglePiracy: (Boolean) -> Unit,
     onTogglePhishing: (Boolean) -> Unit,
-    onToggleSafeSearch: (Boolean) -> Unit,
-    onToggleAntiRebinding: (Boolean) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onToggleSafeSearch: (Boolean) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onToggleAntiRebinding: (Boolean) -> Unit,
     onAddAllowRule: (String) -> Boolean,
     onRemoveAllowRule: (String) -> Unit,
     onAddBlockRule: (String) -> Boolean,
     onRemoveBlockRule: (String) -> Unit,
     onClearCustomRuleError: () -> Unit,
-    onApplyBulkPaste: (String, Boolean) -> Unit,
+    onApplyBulkPaste: (String, Boolean) -> BulkPasteReport,
     onExportCustomRulesTxt: (Boolean) -> Unit,
     onImportWhitelistTxt: () -> Unit,
     onImportBlacklistTxt: () -> Unit,
@@ -121,372 +105,447 @@ fun GameAndFiltersTab(
     onToggleBlocklistSource: (String, Boolean) -> Unit,
     onRemoveBlocklistSource: (String) -> Unit,
     onUpdateBlocklistsNow: () -> Unit,
+    onDownloadBigBlocklists: () -> Unit,
     onClearBlocklistCache: () -> Unit,
-    onSaveFocusSchedule: (FocusSchedule) -> String?,
-    onToggleFocusSchedule: (String, Boolean) -> Unit,
-    onDeleteFocusSchedule: (String) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onSaveFocusSchedule: (FocusSchedule) -> String?,
+    @Suppress("UNUSED_PARAMETER") onToggleFocusSchedule: (String, Boolean) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onDeleteFocusSchedule: (String) -> Unit,
+    onSelectGameFocusDuration: (GameFocusDuration) -> Unit,
     onToggleBypassApp: (String) -> Unit,
     onClearBypassApps: () -> Unit,
-    onCheckSplitApp: (InstalledAppItem) -> Unit,
-    onCheckSplitTarget: (String) -> Unit,
-    onClearSplitVerdict: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onCheckSplitApp: (InstalledAppItem) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onCheckSplitTarget: (String) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onClearSplitVerdict: () -> Unit,
     onUpsertGameProfile: (InstalledAppItem, GameLaunchMode, String?, GameFocusDuration) -> Unit,
     onRemoveGameProfile: (String) -> Unit,
     onLaunchGame: (GameProfile) -> Unit
 ) {
-    var selectedSegment by rememberSaveable { mutableIntStateOf(0) }
+    // ONLY 2 sub-tabs: 0 = Bộ lọc, 1 = Ứng dụng
+    var subTab by rememberSaveable { mutableIntStateOf(0) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var selectedFilterChip by rememberSaveable { mutableStateOf(AppFilterChip.ALL) }
+    var selectedChip by rememberSaveable { mutableStateOf(AppFilterChip.ALL) }
+
+    var rulesExpanded by rememberSaveable { mutableStateOf(false) }
+    var sourcesExpanded by rememberSaveable { mutableStateOf(false) }
+    var gameProfilesExpanded by rememberSaveable { mutableStateOf(false) }
     var ruleModeAllow by rememberSaveable { mutableStateOf(true) }
-    var ruleInput by remember { mutableStateOf("") }
-    var ruleSearchQuery by rememberSaveable { mutableStateOf("") }
-    var showBulkPasteDialog by remember { mutableStateOf(false) }
-    var showAddBlocklistDialog by remember { mutableStateOf(false) }
-    var editingSchedule by remember { mutableStateOf<FocusSchedule?>(null) }
-    var showNewScheduleDialog by remember { mutableStateOf(false) }
-    var showSplitTunnelDialog by remember { mutableStateOf(false) }
-    var showAddGameDialog by remember { mutableStateOf(false) }
-    var editingGameItem by remember { mutableStateOf<InstalledAppItem?>(null) }
+    var newRuleText by remember { mutableStateOf("") }
+    var showBulkPaste by remember { mutableStateOf(false) }
+    var showAddSource by remember { mutableStateOf(false) }
+    var sourceName by remember { mutableStateOf("") }
+    var sourceUrl by remember { mutableStateOf("") }
+    var sourceError by remember { mutableStateOf<String?>(null) }
 
-    // PIN Guard for sensitive filter/rule edits
-    var pendingPinAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-    fun runProtected(action: () -> Unit) {
-        if (state.isPinEnabled) pendingPinAction = action else action()
+    LaunchedEffect(openAppsSubTabSignal) {
+        if (openAppsSubTabSignal > 0) subTab = 1
     }
 
-    val filteredApps by remember(state.installedApps, searchQuery, selectedFilterChip, state.prefs.vpnBypassApps) {
-        derivedStateOf {
-            AegisViewModel.filterAndSortApps(state.installedApps, state.prefs.vpnBypassApps, selectedFilterChip, searchQuery)
-        }
+    val filteredApps = remember(state.installedApps, state.prefs.vpnBypassApps, searchQuery, selectedChip) {
+        AegisViewModel.filterAndSortApps(
+            apps = state.installedApps,
+            bypassedSet = state.prefs.vpnBypassApps,
+            filterChip = selectedChip,
+            query = searchQuery
+        )
     }
 
-    val detectedGames by remember(state.installedApps, state.prefs.gameProfiles) {
-        derivedStateOf {
-            val savedPkgs = state.prefs.gameProfiles.map { it.packageName }.toSet()
-            state.installedApps.filter { it.isGame && !savedPkgs.contains(it.packageName) }.take(4)
-        }
+    val games = remember(state.installedApps) { state.installedApps.filter { it.isGame } }
+    val snap = state.blocklistSnapshot
+    val builtInTotal = state.filterCounts.adsCount + state.filterCounts.gamblingCount +
+        state.filterCounts.adultCount + state.filterCounts.piracyCount + state.filterCounts.phishingCount
+    val combinedTotal = builtInTotal + snap.totalDomains
+    val lastUpdatedText = remember(snap.lastUpdatedMs) {
+        if (snap.lastUpdatedMs > 0L) {
+            SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(snap.lastUpdatedMs))
+        } else "Chưa tải nguồn động"
     }
 
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize().widthIn(max = 640.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 600.dp)
+                .align(Alignment.TopCenter),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 112.dp + navBarBottom),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item {
-                Text("Game & Lọc", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TextPrimary)
-            }
-
-            // 3-way Segmented Control
-            item {
-                Surface(color = DeepSlateSurface, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, SubtleBorderNavy), modifier = Modifier.fillMaxWidth()) {
-                    Row(modifier = Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TAB2_SEGMENTS.forEachIndexed { index, title ->
-                            val selected = selectedSegment == index
-                            val accent = if (index == 2) AccentGame else AccentDns
-                            Surface(
-                                color = if (selected) accent.copy(alpha = 0.16f) else Color.Transparent,
-                                shape = RoundedCornerShape(10.dp),
-                                border = if (selected) BorderStroke(1.dp, accent.copy(alpha = 0.65f)) else null,
-                                modifier = Modifier.weight(1f).height(48.dp).testTag("tab2_segment_$index").clickable { selectedSegment = index }
-                            ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
-                                    Text(title, color = if (selected) accent else TextSecondary, fontSize = 11.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-                    }
+            item(key = "header_subtabs") {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "Lọc & App",
+                        color = LiquidGlassColors.TextPrimary,
+                        fontSize = 23.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    GlassSegmentedPill(
+                        labels = listOf("Bộ lọc", "Ứng dụng (${state.prefs.vpnBypassApps.size})"),
+                        selectedIndex = subTab,
+                        accentForIndex = { idx ->
+                            if (idx == 0) LiquidGlassColors.DnsPrimary else LiquidGlassColors.GamePrimary
+                        },
+                        testTags = listOf("subtab_filters", "subtab_apps"),
+                        onSelect = { subTab = it }
+                    )
                 }
             }
 
-            when (selectedSegment) {
-                0 -> {
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("Ứng dụng được bỏ qua", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-                                TextButton(onClick = { showSplitTunnelDialog = true }, modifier = Modifier.height(48.dp).testTag("open_split_tunnel_button")) {
-                                    Text("Kiểm tra luồng", color = AccentWireGuard, fontSize = 11.sp)
-                                }
+            if (subTab == 0) {
+                // Prominent Update Blocklists Glass Card
+                item(key = "update_blocklists") {
+                    GlassCard(
+                        cornerRadius = 22.dp,
+                        accentColor = LiquidGlassColors.DnsPrimary,
+                        highlighted = true
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Cập nhật danh sách chặn",
+                                    color = LiquidGlassColors.TextPrimary,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "$combinedTotal domain",
+                                    style = tabularTextStyle(MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold)),
+                                    color = LiquidGlassColors.DnsPrimary
+                                )
                             }
                             Text(
-                                text = "Đang bỏ qua ${state.prefs.vpnBypassApps.size} ứng dụng — các ứng dụng còn lại đều áp dụng",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = AccentDns,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.testTag("bypass_apps_count_label")
+                                text = "Tích hợp: $builtInTotal · Nguồn động: ${snap.totalDomains} (${AppHealthHelper.formatBytes(snap.totalDiskBytes)}) · $lastUpdatedText",
+                                style = tabularTextStyle(MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp)),
+                                color = LiquidGlassColors.TextSecondary,
+                                lineHeight = 18.sp
                             )
-                            Text("Chỉ dùng addDisallowedApplication(): dùng chung cho DNS & Lọc, WireGuard và Tập trung Game.", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                            GlassActionButton(
+                                text = if (state.isUpdatingBlocklists) "Đang tải danh sách..." else "Cập nhật danh sách chặn",
+                                icon = Icons.Rounded.CloudDownload,
+                                accentColor = LiquidGlassColors.DnsPrimary,
+                                filled = true,
+                                isLoading = state.isUpdatingBlocklists,
+                                onClick = onDownloadBigBlocklists,
+                                modifier = Modifier.fillMaxWidth(),
+                                testTag = "btn_download_big_blocklists"
+                            )
+                        }
+                    }
+                }
+
+                // 5 BIG Liquid Glass Filter Switch Cards
+                item(key = "filter_ads") {
+                    BigFilterGlassCard(
+                        title = "Quảng cáo",
+                        icon = Icons.Rounded.Block,
+                        loadedCount = state.filterCounts.adsCount,
+                        blockedCount = state.runtime.blockedAds,
+                        checked = state.prefs.blockAdsTrackers,
+                        accent = LiquidGlassColors.DnsPrimary,
+                        testTag = "toggle_filter_ads",
+                        onCheckedChange = onToggleAds
+                    )
+                }
+                item(key = "filter_gambling") {
+                    BigFilterGlassCard(
+                        title = "Cá cược",
+                        icon = Icons.Rounded.Casino,
+                        loadedCount = state.filterCounts.gamblingCount,
+                        blockedCount = state.runtime.blockedGambling,
+                        checked = state.prefs.blockGambling,
+                        accent = LiquidGlassColors.GamePrimary,
+                        testTag = "toggle_filter_gambling",
+                        onCheckedChange = onToggleGambling
+                    )
+                }
+                item(key = "filter_adult") {
+                    BigFilterGlassCard(
+                        title = "Phim 18+",
+                        icon = Icons.Rounded.NoAdultContent,
+                        loadedCount = state.filterCounts.adultCount,
+                        blockedCount = state.runtime.blockedAdult,
+                        checked = state.prefs.blockAdultNsfw,
+                        accent = LiquidGlassColors.ErrorCoral,
+                        testTag = "toggle_filter_adult",
+                        onCheckedChange = onToggleAdult
+                    )
+                }
+                item(key = "filter_piracy") {
+                    BigFilterGlassCard(
+                        title = "Lậu / Rác",
+                        icon = Icons.Rounded.WarningAmber,
+                        loadedCount = state.filterCounts.piracyCount,
+                        blockedCount = state.runtime.blockedPiracy,
+                        checked = state.prefs.blockPiracySpam,
+                        accent = LiquidGlassColors.GameSecondary,
+                        testTag = "toggle_filter_piracy",
+                        onCheckedChange = onTogglePiracy
+                    )
+                }
+                item(key = "filter_phishing") {
+                    BigFilterGlassCard(
+                        title = "Lừa đảo",
+                        icon = Icons.Rounded.Security,
+                        loadedCount = state.filterCounts.phishingCount,
+                        blockedCount = state.runtime.blockedPhishing,
+                        checked = state.prefs.blockPhishingMalware,
+                        accent = Color(0xFFFB7185),
+                        testTag = "toggle_filter_phishing",
+                        onCheckedChange = onTogglePhishing
+                    )
+                }
+
+                // 1-line honest note
+                item(key = "honest_note") {
+                    Text(
+                        text = "Lưu ý thật: lọc DNS không chặn được quảng cáo video cùng tên miền trên YouTube hoặc TikTok.",
+                        color = LiquidGlassColors.TextMuted,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                }
+
+                // ONLY 2 collapsed glass accordions: Quy tắc riêng & Nguồn Blocklist tùy chỉnh
+                item(key = "acc_custom_rules") {
+                    GlassCollapsibleCard(
+                        title = "Quy tắc riêng",
+                        subtitle = "${state.prefs.customWhitelist.size} cho phép · ${state.prefs.customBlacklist.size} luôn chặn",
+                        expanded = rulesExpanded,
+                        accentColor = LiquidGlassColors.DnsPrimary,
+                        testTag = "accordion_custom_rules",
+                        onToggle = { rulesExpanded = !rulesExpanded }
+                    ) {
+                        GlassSegmentedPill(
+                            labels = listOf("Cho phép (${state.prefs.customWhitelist.size})", "Luôn chặn (${state.prefs.customBlacklist.size})"),
+                            selectedIndex = if (ruleModeAllow) 0 else 1,
+                            accentForIndex = { if (it == 0) LiquidGlassColors.DnsPrimary else LiquidGlassColors.ErrorCoral },
+                            testTags = listOf("rules_allow_tab", "rules_block_tab"),
+                            onSelect = { ruleModeAllow = it == 0 }
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = newRuleText,
+                                onValueChange = { newRuleText = it; onClearCustomRuleError() },
+                                label = { Text("Tên miền (vd: ads.site.com)", fontSize = 13.sp) },
+                                singleLine = true,
+                                colors = glassTextFieldColors(LiquidGlassColors.DnsPrimary),
+                                modifier = Modifier.weight(1f)
+                            )
+                            GlassActionButton(
+                                text = "Thêm",
+                                filled = true,
+                                accentColor = if (ruleModeAllow) LiquidGlassColors.DnsPrimary else LiquidGlassColors.ErrorCoral,
+                                onClick = {
+                                    val ok = if (ruleModeAllow) onAddAllowRule(newRuleText) else onAddBlockRule(newRuleText)
+                                    if (ok) newRuleText = ""
+                                },
+                                modifier = Modifier.heightIn(min = 52.dp)
+                            )
+                        }
+                        state.customRuleError?.let {
+                            Text(it, color = LiquidGlassColors.ErrorCoral, fontSize = 13.sp)
+                        }
+                        val currentList = (if (ruleModeAllow) state.prefs.customWhitelist else state.prefs.customBlacklist).sorted()
+                        if (currentList.isEmpty()) {
+                            Text("Chưa có tên miền nào.", color = LiquidGlassColors.TextMuted, fontSize = 13.sp)
+                        } else {
+                            currentList.take(25).forEach { domain ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = domain,
+                                        color = LiquidGlassColors.TextPrimary,
+                                        fontSize = 14.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(onClick = {
+                                        if (ruleModeAllow) onRemoveAllowRule(domain) else onRemoveBlockRule(domain)
+                                    }) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Xóa $domain", tint = LiquidGlassColors.TextMuted)
+                                    }
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            GlassActionButton(
+                                text = "Nhập .txt",
+                                onClick = { if (ruleModeAllow) onImportWhitelistTxt() else onImportBlacklistTxt() },
+                                modifier = Modifier.weight(1f)
+                            )
+                            GlassActionButton(
+                                text = "Xuất .txt",
+                                onClick = { onExportCustomRulesTxt(ruleModeAllow) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            GlassActionButton(
+                                text = "Dán loạt",
+                                accentColor = LiquidGlassColors.DnsPrimary,
+                                onClick = { showBulkPaste = true },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                item(key = "acc_custom_sources") {
+                    GlassCollapsibleCard(
+                        title = "Nguồn Blocklist tùy chỉnh",
+                        subtitle = "${snap.sources.count { it.enabled }}/${snap.sources.size} nguồn đang bật",
+                        expanded = sourcesExpanded,
+                        accentColor = LiquidGlassColors.InfoCyan,
+                        testTag = "accordion_custom_sources",
+                        onToggle = { sourcesExpanded = !sourcesExpanded }
+                    ) {
+                        snap.sources.forEach { src ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(src.name, color = LiquidGlassColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        text = src.lastError ?: "${src.domainCount} domain",
+                                        color = if (src.lastError != null) LiquidGlassColors.ErrorCoral else LiquidGlassColors.TextMuted,
+                                        fontSize = 13.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                GlassSwitch(
+                                    checked = src.enabled,
+                                    accentColor = LiquidGlassColors.DnsPrimary,
+                                    onCheckedChange = { onToggleBlocklistSource(src.id, it) }
+                                )
+                                IconButton(onClick = { onRemoveBlocklistSource(src.id) }) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Xóa nguồn ${src.name}", tint = LiquidGlassColors.TextMuted)
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            GlassActionButton(
+                                text = if (showAddSource) "Đóng biểu mẫu" else "+ Thêm URL",
+                                accentColor = LiquidGlassColors.InfoCyan,
+                                onClick = { showAddSource = !showAddSource },
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (snap.totalDomains > 0) {
+                                GlassActionButton(
+                                    text = "Xóa cache",
+                                    accentColor = LiquidGlassColors.ErrorCoral,
+                                    onClick = onClearBlocklistCache,
+                                    modifier = Modifier.weight(0.8f)
+                                )
+                            }
+                        }
+                        if (showAddSource) {
+                            OutlinedTextField(
+                                value = sourceName,
+                                onValueChange = { sourceName = it; sourceError = null },
+                                label = { Text("Tên nguồn", fontSize = 13.sp) },
+                                singleLine = true,
+                                colors = glassTextFieldColors(LiquidGlassColors.InfoCyan),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = sourceUrl,
+                                onValueChange = { sourceUrl = it; sourceError = null },
+                                label = { Text("URL HTTPS (hosts / adblock)", fontSize = 13.sp) },
+                                singleLine = true,
+                                colors = glassTextFieldColors(LiquidGlassColors.InfoCyan),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            sourceError?.let { Text(it, color = LiquidGlassColors.ErrorCoral, fontSize = 13.sp) }
+                            GlassActionButton(
+                                text = "Lưu & tải nguồn",
+                                filled = true,
+                                accentColor = LiquidGlassColors.InfoCyan,
+                                onClick = {
+                                    val err = onAddBlocklistSource(sourceName, sourceUrl)
+                                    if (err != null) sourceError = err
+                                    else {
+                                        sourceName = ""
+                                        sourceUrl = ""
+                                        showAddSource = false
+                                        onUpdateBlocklistsNow()
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            } else {
+                // SUB-TAB 2: ỨNG DỤNG (1 danh sách bỏ qua duy nhất — addDisallowedApplication)
+                item(key = "apps_controls") {
+                    GlassCard(cornerRadius = 22.dp, accentColor = LiquidGlassColors.GamePrimary) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = "App được tích sẽ KHÔNG bị VPN chặn / không đi qua hầm.",
+                                color = LiquidGlassColors.TextSecondary,
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp
+                            )
                             OutlinedTextField(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it },
-                                placeholder = { Text("Tìm ứng dụng...") },
-                                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = "Tìm ứng dụng") },
+                                placeholder = { Text("Tìm ứng dụng hoặc game...", fontSize = 14.sp) },
+                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = LiquidGlassColors.TextMuted) },
                                 singleLine = true,
-                                modifier = Modifier.fillMaxWidth().testTag("app_search_input")
+                                colors = glassTextFieldColors(LiquidGlassColors.GamePrimary),
+                                modifier = Modifier.fillMaxWidth().testTag("apps_search_input")
                             )
-                            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                AppFilterChip.entries.forEach { chip ->
-                                    val isSelected = selectedFilterChip == chip
-                                    val chipColor = if (chip == AppFilterChip.GAME) AccentGame else AccentDns
+                            // 3 filter chips ONLY: Tất cả | Đã bỏ qua | Game
+                            val chipItems = listOf(AppFilterChip.ALL, AppFilterChip.BYPASSED, AppFilterChip.GAME)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                chipItems.forEach { chip ->
+                                    val isSel = selectedChip == chip
                                     Surface(
-                                        color = if (isSelected) chipColor.copy(alpha = 0.16f) else DeepSlateSurface,
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, if (isSelected) chipColor else SubtleBorderNavy),
-                                        modifier = Modifier.height(48.dp).testTag("app_filter_chip_${chip.name.lowercase()}").clickable { selectedFilterChip = chip }
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .clickable { selectedChip = chip }
+                                            .testTag("app_chip_${chip.name.lowercase()}"),
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (isSel) LiquidGlassColors.GamePrimary.copy(alpha = 0.22f) else Color(0x55060C16),
+                                        border = BorderStroke(1.dp, if (isSel) LiquidGlassColors.GamePrimary else Color.White.copy(alpha = 0.14f))
                                     ) {
-                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
-                                            Text(chip.labelVi, color = if (isSelected) chipColor else TextPrimary, fontSize = 12.sp, maxLines = 1)
-                                        }
-                                    }
-                                }
-                                OutlinedButton(
-                                    onClick = onClearBypassApps,
-                                    enabled = state.prefs.vpnBypassApps.isNotEmpty(),
-                                    border = BorderStroke(1.dp, if (state.prefs.vpnBypassApps.isNotEmpty()) AccentError.copy(alpha = 0.6f) else SubtleBorderNavy),
-                                    contentPadding = PaddingValues(horizontal = 10.dp),
-                                    modifier = Modifier.height(48.dp).testTag("clear_bypass_apps_button")
-                                ) {
-                                    Text("Bỏ chọn hết", color = if (state.prefs.vpnBypassApps.isNotEmpty()) AccentError else TextSecondary, fontSize = 12.sp, maxLines = 1)
-                                }
-                            }
-                        }
-                    }
-
-                    if (state.isLoadingApps) {
-                        item { Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = AccentDns, modifier = Modifier.size(28.dp)) } }
-                    } else if (filteredApps.isEmpty()) {
-                        item {
-                            Surface(color = DeepSlateSurface, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, SubtleBorderNavy), modifier = Modifier.fillMaxWidth()) {
-                                Text("Không có ứng dụng phù hợp với bộ lọc hiện tại.", color = TextSecondary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(14.dp))
-                            }
-                        }
-                    } else {
-                        items(filteredApps, key = { it.packageName }) { item ->
-                            val checked = state.prefs.vpnBypassApps.contains(item.packageName)
-                            Surface(
-                                color = DeepSlateSurface,
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, when { checked -> AccentDns.copy(alpha = 0.6f); item.isProtectedSystem -> AccentGame.copy(alpha = 0.4f); else -> SubtleBorderNavy }),
-                                modifier = Modifier.fillMaxWidth().clickable(enabled = !item.isProtectedSystem) { onToggleBypassApp(item.packageName) }
-                            ) {
-                                Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text(item.label, color = if (item.isProtectedSystem) TextSecondary else TextPrimary, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                                            if (item.isGame) Text("Game", color = AccentGame, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                                        }
-                                        Text(if (item.isProtectedSystem) "${item.packageName} • Tự động bỏ qua" else item.packageName, color = if (item.isProtectedSystem) AccentGame else TextSecondary, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                    if (item.isProtectedSystem) {
-                                        Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Outlined.Lock, contentDescription = "Ứng dụng thiết yếu", tint = AccentGame, modifier = Modifier.size(18.dp))
-                                        }
-                                    } else {
-                                        Checkbox(checked = checked, onCheckedChange = { onToggleBypassApp(item.packageName) }, colors = CheckboxDefaults.colors(checkedColor = AccentDns, checkmarkColor = Color.Black, uncheckedColor = TextSecondary))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                1 -> {
-                    item {
-                        Button(
-                            onClick = onApplyHighSecurity,
-                            colors = ButtonDefaults.buttonColors(containerColor = AccentDns.copy(alpha = 0.16f), contentColor = AccentDns),
-                            border = BorderStroke(1.dp, AccentDns.copy(alpha = 0.65f)),
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("high_security_preset_button")
-                        ) {
-                            Icon(Icons.Outlined.Security, contentDescription = "Bảo mật cao 1 chạm", modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Bảo mật cao (1 chạm): Family + SafeSearch + 5 nhóm lọc", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-
-                    // 5 built-in categories + SafeSearch + Anti-Rebinding
-                    item {
-                        Card(colors = CardDefaults.cardColors(containerColor = DeepSlateSurface), border = BorderStroke(1.dp, SubtleBorderNavy), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("5 nhóm lọc DNS & Bảo vệ nâng cao", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-                                ToggleSettingRow("Quảng cáo & Theo dõi", "${state.filterCounts.adsCount} tên miền", state.prefs.blockAdsTrackers, "toggle_filter_ads") { v -> runProtected { onToggleAds(v) } }
-                                HorizontalDivider(color = SubtleBorderNavy)
-                                ToggleSettingRow("Cá cược & Cờ bạc", "${state.filterCounts.gamblingCount} tên miền", state.prefs.blockGambling, "toggle_filter_gambling") { v -> runProtected { onToggleGambling(v) } }
-                                HorizontalDivider(color = SubtleBorderNavy)
-                                ToggleSettingRow("Nội dung 18+ / Web sex", "${state.filterCounts.adultCount} tên miền", state.prefs.blockAdultNsfw, "toggle_filter_adult") { v -> runProtected { onToggleAdult(v) } }
-                                HorizontalDivider(color = SubtleBorderNavy)
-                                ToggleSettingRow("Web lậu / Link rác", "${state.filterCounts.piracyCount} tên miền", state.prefs.blockPiracySpam, "toggle_filter_piracy") { v -> runProtected { onTogglePiracy(v) } }
-                                HorizontalDivider(color = SubtleBorderNavy)
-                                ToggleSettingRow("Lừa đảo & Mã độc", "${state.filterCounts.phishingCount} tên miền", state.prefs.blockPhishingMalware, "toggle_filter_phishing") { v -> runProtected { onTogglePhishing(v) } }
-                                HorizontalDivider(color = SubtleBorderNavy)
-                                ToggleSettingRow("SafeSearch (Google / YouTube / Bing)", "Ép phân giải qua host an toàn động (không gắn IP cứng)", state.prefs.safeSearchEnabled, "toggle_safesearch") { v -> runProtected { onToggleSafeSearch(v) } }
-                                HorizontalDivider(color = SubtleBorderNavy)
-                                ToggleSettingRow("Chống DNS Rebinding", "Chặn tên miền công cộng trỏ về IP LAN/nội bộ", state.prefs.antiRebindingEnabled, "toggle_anti_rebinding") { v -> runProtected { onToggleAntiRebinding(v) } }
-                            }
-                        }
-                    }
-
-                    // Dynamic HTTPS Blocklist Manager
-                    item {
-                        val snap = state.blocklistSnapshot
-                        val fmt = remember { SimpleDateFormat("dd/MM HH:mm", Locale.US) }
-                        Card(colors = CardDefaults.cardColors(containerColor = DeepSlateSurface), border = BorderStroke(1.dp, SubtleBorderNavy), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Blocklist động (HTTPS, thủ công)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = TextPrimary, modifier = Modifier.weight(1f))
-                                    TextButton(onClick = { runProtected { showAddBlocklistDialog = true } }, modifier = Modifier.height(48.dp)) {
-                                        Text("+ Thêm URL", color = AccentDns, fontSize = 11.sp)
-                                    }
-                                }
-                                Text(
-                                    text = "Tổng chỉ mục: ${snap.totalDomains} miền • ${AppHealthHelper.formatBytes(snap.totalDiskBytes)} / trần 100 MB" +
-                                        (if (snap.lastUpdatedMs > 0L) " • ${fmt.format(Date(snap.lastUpdatedMs))}" else ""),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = AccentDns
-                                )
-                                snap.sources.forEach { src ->
-                                    Surface(color = ElevatedNavySurface, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, SubtleBorderNavy), modifier = Modifier.fillMaxWidth()) {
-                                        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(src.name, color = TextPrimary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text("${src.domainCount} miền • ${src.lastError ?: src.url}", color = if (src.lastError != null) AccentError else TextSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            }
-                                            Switch(
-                                                checked = src.enabled,
-                                                onCheckedChange = { v -> runProtected { onToggleBlocklistSource(src.id, v) } },
-                                                colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = AccentDns)
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+                                            Text(
+                                                text = chip.labelVi,
+                                                color = if (isSel) LiquidGlassColors.GameGlow else LiquidGlassColors.TextSecondary,
+                                                fontSize = 13.sp,
+                                                fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
+                                                maxLines = 1
                                             )
-                                            IconButton(onClick = { runProtected { onRemoveBlocklistSource(src.id) } }) {
-                                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Xóa nguồn", tint = AccentError, modifier = Modifier.size(18.dp))
-                                            }
-                                        }
-                                    }
-                                }
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
-                                        onClick = onUpdateBlocklistsNow,
-                                        enabled = !state.isUpdatingBlocklists,
-                                        colors = ButtonDefaults.buttonColors(containerColor = AccentDns.copy(alpha = 0.18f), contentColor = AccentDns),
-                                        border = BorderStroke(1.dp, AccentDns.copy(alpha = 0.6f)),
-                                        modifier = Modifier.weight(1f).height(48.dp).testTag("update_blocklists_button")
-                                    ) {
-                                        if (state.isUpdatingBlocklists) CircularProgressIndicator(color = AccentDns, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                                        else Icon(Icons.Outlined.Refresh, contentDescription = "Cập nhật ngay", modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(if (state.isUpdatingBlocklists) "Đang tải..." else "Cập nhật ngay", fontSize = 11.sp, maxLines = 1)
-                                    }
-                                    OutlinedButton(onClick = { runProtected { onClearBlocklistCache() } }, border = BorderStroke(1.dp, SubtleBorderNavy), modifier = Modifier.height(48.dp)) {
-                                        Text("Xóa cache", color = TextSecondary, fontSize = 11.sp)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Focus Schedules (max 3, 0 WorkManager)
-                    item {
-                        Card(colors = CardDefaults.cardColors(containerColor = DeepSlateSurface), border = BorderStroke(1.dp, SubtleBorderNavy), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Outlined.Schedule, contentDescription = "Khung giờ tập trung", tint = AccentGame, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Khung giờ tập trung (${state.focusSchedules.size}/3)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-                                    }
-                                    if (state.focusSchedules.size < 3) {
-                                        TextButton(onClick = { runProtected { showNewScheduleDialog = true } }, modifier = Modifier.height(48.dp)) {
-                                            Text("+ Thêm", color = AccentGame, fontSize = 12.sp)
-                                        }
-                                    }
-                                }
-                                if (state.activeFocusNames.isNotEmpty()) {
-                                    Text("Đang áp dụng ngay lúc này: ${state.activeFocusNames.joinToString(", ")}", color = AccentGame, style = MaterialTheme.typography.labelSmall)
-                                }
-                                if (state.focusSchedules.isEmpty()) {
-                                    Text("Chưa có lịch. Tự siết chặt bộ lọc theo khung giờ học/ngủ ngay khi truy vấn DNS đi qua (không chạy nền).", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                                } else {
-                                    state.focusSchedules.forEach { s ->
-                                        Surface(color = ElevatedNavySurface, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, SubtleBorderNavy), modifier = Modifier.fillMaxWidth().clickable { runProtected { editingSchedule = s } }) {
-                                            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(s.name, color = TextPrimary, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                                                    Text("${s.timeRangeLabel()} • ${s.extraCategories.size} nhóm + ${s.extraBlockedDomains.size} miền", color = TextSecondary, fontSize = 10.sp)
-                                                }
-                                                Switch(checked = s.enabled, onCheckedChange = { v -> runProtected { onToggleFocusSchedule(s.id, v) } }, colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = AccentGame))
-                                                IconButton(onClick = { runProtected { onDeleteFocusSchedule(s.id) } }) {
-                                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Xóa lịch", tint = AccentError, modifier = Modifier.size(18.dp))
-                                                }
-                                            }
                                         }
                                     }
                                 }
                             }
-                        }
-                    }
-
-                    // Custom Domain Rules (search + bulk paste + import/export SAF)
-                    item {
-                        val activeAll = remember(ruleModeAllow, state.prefs.customWhitelist, state.prefs.customBlacklist) {
-                            (if (ruleModeAllow) state.prefs.customWhitelist else state.prefs.customBlacklist).sorted()
-                        }
-                        val activeList = remember(activeAll, ruleSearchQuery) {
-                            val q = ruleSearchQuery.trim().lowercase()
-                            if (q.isEmpty()) activeAll else activeAll.filter { it.contains(q) }
-                        }
-                        Card(colors = CardDefaults.cardColors(containerColor = DeepSlateSurface), border = BorderStroke(1.dp, SubtleBorderNavy), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("Quy tắc tên miền tùy chỉnh", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-                                Text("Ưu tiên: Luôn cho phép > Luôn chặn > Blocklist động > 5 nhóm lọc.", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Surface(modifier = Modifier.weight(1f).height(48.dp).testTag("custom_rule_mode_allow").clickable { ruleModeAllow = true; onClearCustomRuleError() }, shape = RoundedCornerShape(10.dp), color = if (ruleModeAllow) AccentDns.copy(alpha = 0.16f) else ElevatedNavySurface, border = BorderStroke(1.dp, if (ruleModeAllow) AccentDns else SubtleBorderNavy)) {
-                                        Box(contentAlignment = Alignment.Center) { Text("Luôn cho phép (${state.prefs.customWhitelist.size})", color = if (ruleModeAllow) AccentDns else TextSecondary, fontSize = 11.sp, maxLines = 1) }
-                                    }
-                                    Surface(modifier = Modifier.weight(1f).height(48.dp).testTag("custom_rule_mode_block").clickable { ruleModeAllow = false; onClearCustomRuleError() }, shape = RoundedCornerShape(10.dp), color = if (!ruleModeAllow) AccentError.copy(alpha = 0.18f) else ElevatedNavySurface, border = BorderStroke(1.dp, if (!ruleModeAllow) AccentError else SubtleBorderNavy)) {
-                                        Box(contentAlignment = Alignment.Center) { Text("Luôn chặn (${state.prefs.customBlacklist.size})", color = if (!ruleModeAllow) Color(0xFFFCA5A5) else TextSecondary, fontSize = 11.sp, maxLines = 1) }
-                                    }
-                                }
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    OutlinedTextField(value = ruleInput, onValueChange = { ruleInput = it; if (state.customRuleError != null) onClearCustomRuleError() }, placeholder = { Text("vd: example.com") }, isError = state.customRuleError != null, singleLine = true, modifier = Modifier.weight(1f).testTag("custom_rule_domain_input"))
-                                    Button(
-                                        onClick = {
-                                            runProtected {
-                                                val ok = if (ruleModeAllow) onAddAllowRule(ruleInput) else onAddBlockRule(ruleInput)
-                                                if (ok) ruleInput = ""
-                                            }
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = if (ruleModeAllow) AccentDns.copy(alpha = 0.18f) else AccentError.copy(alpha = 0.22f), contentColor = if (ruleModeAllow) AccentDns else Color(0xFFFCA5A5)),
-                                        border = BorderStroke(1.dp, if (ruleModeAllow) AccentDns.copy(alpha = 0.65f) else AccentError.copy(alpha = 0.65f)),
-                                        modifier = Modifier.height(48.dp).testTag("custom_rule_add_button")
-                                    ) { Text("Thêm", maxLines = 1) }
-                                }
-                                state.customRuleError?.let { err -> Text(err, color = Color(0xFFFCA5A5), style = MaterialTheme.typography.labelSmall) }
-                                OutlinedTextField(value = ruleSearchQuery, onValueChange = { ruleSearchQuery = it }, placeholder = { Text("Tìm trong danh sách...") }, leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = "Tìm quy tắc") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                                activeList.take(8).forEach { domain ->
-                                    Surface(color = ElevatedNavySurface, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, SubtleBorderNavy), modifier = Modifier.fillMaxWidth()) {
-                                        Row(modifier = Modifier.fillMaxWidth().padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text(domain, color = TextPrimary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                            IconButton(onClick = { runProtected { if (ruleModeAllow) onRemoveAllowRule(domain) else onRemoveBlockRule(domain) } }) {
-                                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Xóa quy tắc $domain", tint = AccentError, modifier = Modifier.size(18.dp))
-                                            }
-                                        }
-                                    }
-                                }
-                                if (activeList.size > 8) Text("...và ${activeList.size - 8} tên miền khác.", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    OutlinedButton(onClick = { runProtected { if (ruleModeAllow) onImportWhitelistTxt() else onImportBlacklistTxt() } }, border = BorderStroke(1.dp, SubtleBorderNavy), contentPadding = PaddingValues(horizontal = 6.dp), modifier = Modifier.weight(1f).height(48.dp)) {
-                                        Icon(Icons.Outlined.FileOpen, contentDescription = "Nhập .txt", tint = TextPrimary, modifier = Modifier.size(14.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Nhập", color = TextPrimary, fontSize = 11.sp)
-                                    }
-                                    OutlinedButton(onClick = { onExportCustomRulesTxt(ruleModeAllow) }, border = BorderStroke(1.dp, SubtleBorderNavy), contentPadding = PaddingValues(horizontal = 6.dp), modifier = Modifier.weight(1f).height(48.dp).testTag("export_rules_txt_button")) {
-                                        Icon(Icons.Outlined.Upload, contentDescription = "Xuất .txt", tint = TextPrimary, modifier = Modifier.size(14.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Xuất", color = TextPrimary, fontSize = 11.sp)
-                                    }
-                                    OutlinedButton(onClick = { runProtected { showBulkPasteDialog = true } }, border = BorderStroke(1.dp, AccentDns.copy(alpha = 0.55f)), contentPadding = PaddingValues(horizontal = 6.dp), modifier = Modifier.weight(1.2f).height(48.dp).testTag("bulk_paste_button")) {
-                                        Text("Dán loạt", color = AccentDns, fontSize = 11.sp)
+                            if (state.prefs.vpnBypassApps.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Đã ghim ${state.prefs.vpnBypassApps.size} app bỏ qua lên đầu",
+                                        color = LiquidGlassColors.GameGlow,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    TextButton(onClick = onClearBypassApps, modifier = Modifier.heightIn(min = 48.dp)) {
+                                        Text("Bỏ chọn hết", color = LiquidGlassColors.TextSecondary, fontSize = 13.sp)
                                     }
                                 }
                             }
@@ -494,261 +553,269 @@ fun GameAndFiltersTab(
                     }
                 }
 
-                else -> {
-                    item {
-                        Card(colors = CardDefaults.cardColors(containerColor = DeepSlateSurface), border = BorderStroke(1.dp, SubtleBorderNavy), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Outlined.SportsEsports, contentDescription = "Hồ sơ game", tint = AccentGame, modifier = Modifier.size(20.dp))
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Hồ sơ Game của tôi", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-                                    }
-                                    OutlinedButton(onClick = { showAddGameDialog = true }, border = BorderStroke(1.dp, AccentGame.copy(alpha = 0.65f)), contentPadding = PaddingValues(horizontal = 10.dp), modifier = Modifier.height(48.dp).testTag("add_game_profile_button")) {
-                                        Icon(Icons.Outlined.Add, contentDescription = "Thêm game", tint = AccentGame, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Thêm", color = AccentGame, fontSize = 12.sp)
+                // Compact Game Profile accordion (30p/60p/90p/Vô hạn, Chơi ngay)
+                item(key = "acc_game_profiles") {
+                    GlassCollapsibleCard(
+                        title = "Hồ sơ Game",
+                        subtitle = "${state.prefs.gameProfiles.size} hồ sơ · Hẹn giờ mặc định: ${if (state.prefs.gameFocusDuration.minutes == 0) "Vô hạn" else "${state.prefs.gameFocusDuration.minutes}p"}",
+                        expanded = gameProfilesExpanded,
+                        accentColor = LiquidGlassColors.GamePrimary,
+                        testTag = "accordion_game_profiles",
+                        onToggle = { gameProfilesExpanded = !gameProfilesExpanded }
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            listOf(
+                                GameFocusDuration.MIN_30 to "30p",
+                                GameFocusDuration.MIN_60 to "60p",
+                                GameFocusDuration.MIN_90 to "90p",
+                                GameFocusDuration.UNLIMITED to "Vô hạn"
+                            ).forEach { (dur, label) ->
+                                val sel = state.prefs.gameFocusDuration == dur
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .clickable { onSelectGameFocusDuration(dur) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (sel) LiquidGlassColors.GamePrimary.copy(alpha = 0.24f) else Color(0x55060C16),
+                                    border = BorderStroke(1.dp, if (sel) LiquidGlassColors.GamePrimary else Color.White.copy(alpha = 0.14f))
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = label,
+                                            color = if (sel) LiquidGlassColors.GameGlow else LiquidGlassColors.TextSecondary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
                                     }
                                 }
-                                if (state.prefs.gameProfiles.isEmpty()) {
-                                    Text("Chưa có hồ sơ game. Chọn game để mở nhanh 1 chạm kèm hẹn giờ mặc định riêng.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                                } else {
-                                    state.prefs.gameProfiles.forEach { profile ->
-                                        val linkedWgName = profile.wgProfileId?.let { id -> state.wgProfiles.profiles.firstOrNull { it.id == id }?.name }
-                                        val chipColor = when (profile.launchMode) {
-                                            GameLaunchMode.SAFE_OFF -> AccentDns
-                                            GameLaunchMode.GAME_FOCUS -> AccentGame
-                                            GameLaunchMode.WIREGUARD -> AccentWireGuard
-                                        }
-                                        Surface(color = ElevatedNavySurface, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, SubtleBorderNavy), modifier = Modifier.fillMaxWidth()) {
-                                            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                Column(modifier = Modifier.weight(1f).clickable { editingGameItem = InstalledAppItem(profile.packageName, profile.label, false) }) {
-                                                    Text(profile.label, color = TextPrimary, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                    val sub = buildString {
-                                                        append(profile.launchMode.shortLabel)
-                                                        if (profile.launchMode == GameLaunchMode.GAME_FOCUS) append(" • ${profile.defaultDuration.labelVi}")
-                                                        if (!linkedWgName.isNullOrBlank()) append(" • $linkedWgName")
-                                                    }
-                                                    Text(sub, color = chipColor, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                }
-                                                IconButton(onClick = { onRemoveGameProfile(profile.packageName) }, modifier = Modifier.testTag("remove_game_${profile.packageName}")) {
-                                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Xóa hồ sơ game", tint = AccentError)
-                                                }
-                                                Button(onClick = { onLaunchGame(profile) }, colors = ButtonDefaults.buttonColors(containerColor = chipColor.copy(alpha = 0.16f), contentColor = chipColor), border = BorderStroke(1.dp, chipColor.copy(alpha = 0.65f)), contentPadding = PaddingValues(horizontal = 10.dp), modifier = Modifier.height(48.dp).testTag("launch_game_${profile.packageName}")) {
-                                                    Icon(Icons.Outlined.PlayArrow, contentDescription = "Chơi ngay", modifier = Modifier.size(16.dp))
-                                                    Spacer(modifier = Modifier.width(2.dp))
-                                                    Text("Chơi", fontSize = 11.sp, maxLines = 1)
-                                                }
+                            }
+                        }
+                        if (state.prefs.gameProfiles.isNotEmpty()) {
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+                            state.prefs.gameProfiles.forEach { gp ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(gp.label, color = LiquidGlassColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                        Text(gp.launchMode.shortLabel, color = LiquidGlassColors.GameGlow, fontSize = 13.sp)
+                                    }
+                                    GlassActionButton(
+                                        text = "Chơi ngay",
+                                        icon = Icons.Rounded.PlayArrow,
+                                        accentColor = LiquidGlassColors.GamePrimary,
+                                        filled = true,
+                                        onClick = { onLaunchGame(gp) }
+                                    )
+                                    IconButton(onClick = { onRemoveGameProfile(gp.packageName) }) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Xóa ${gp.label}", tint = LiquidGlassColors.TextMuted)
+                                    }
+                                }
+                            }
+                        }
+                        if (games.isNotEmpty()) {
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+                            games.take(8).forEach { game ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = game.label,
+                                        color = LiquidGlassColors.TextPrimary,
+                                        fontSize = 14.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        onClick = { onUpsertGameProfile(game, GameLaunchMode.GAME_FOCUS, null, state.prefs.gameFocusDuration) },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text("+ Lưu", color = LiquidGlassColors.GamePrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (state.isLoadingApps) {
+                    item(key = "apps_loading") {
+                        Box(modifier = Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = LiquidGlassColors.GamePrimary)
+                        }
+                    }
+                } else {
+                    items(items = filteredApps, key = { it.packageName }) { item ->
+                        val bypassed = state.prefs.vpnBypassApps.contains(item.packageName)
+                        GlassCard(
+                            cornerRadius = 18.dp,
+                            accentColor = LiquidGlassColors.GamePrimary,
+                            highlighted = bypassed,
+                            fillColor = if (bypassed) LiquidGlassColors.GamePrimary.copy(alpha = 0.12f) else LiquidGlassColors.GlassBase,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggleBypassApp(item.packageName) }
+                                .testTag("app_bypass_row_${item.packageName}")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            text = item.label,
+                                            color = LiquidGlassColors.TextPrimary,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (item.isGame) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = LiquidGlassColors.GamePrimary.copy(alpha = 0.20f)
+                                            ) {
+                                                Text(
+                                                    text = "Game",
+                                                    color = LiquidGlassColors.GameGlow,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
                                             }
                                         }
                                     }
+                                    Text(
+                                        text = if (bypassed) "Đã bỏ qua VPN" else item.packageName,
+                                        color = if (bypassed) LiquidGlassColors.GameGlow else LiquidGlassColors.TextMuted,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                                if (detectedGames.isNotEmpty()) {
-                                    Text("Game phát hiện từ hệ thống:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        detectedGames.take(2).forEach { game ->
-                                            OutlinedButton(onClick = { editingGameItem = game }, border = BorderStroke(1.dp, SubtleBorderNavy), contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.weight(1f).height(48.dp)) {
-                                                Text("+ ${game.label}", color = TextPrimary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            }
-                                        }
-                                    }
-                                }
+                                GlassSwitch(
+                                    checked = bypassed,
+                                    accentColor = LiquidGlassColors.GamePrimary,
+                                    onCheckedChange = { onToggleBypassApp(item.packageName) },
+                                    contentDescriptionText = "Bỏ qua ${item.label}"
+                                )
                             }
                         }
                     }
                 }
             }
-
-            item { Spacer(modifier = Modifier.height(8.dp)) }
         }
     }
 
-    pendingPinAction?.let { action ->
-        PinPromptDialog(
-            title = "Nhập PIN để thay đổi bộ lọc",
-            onVerify = onVerifyPin,
-            onSuccess = { pendingPinAction = null; action() },
-            onDismiss = { pendingPinAction = null }
-        )
-    }
-
-    if (showBulkPasteDialog) {
+    if (showBulkPaste) {
         BulkPasteDialog(
             isAllowlist = ruleModeAllow,
             onApply = { raw -> onApplyBulkPaste(raw, ruleModeAllow) },
-            onDismiss = { showBulkPasteDialog = false }
-        )
-    }
-
-    if (showAddBlocklistDialog) {
-        var bName by remember { mutableStateOf("") }
-        var bUrl by remember { mutableStateOf("https://") }
-        var bErr by remember { mutableStateOf<String?>(null) }
-        AlertDialog(
-            onDismissRequest = { showAddBlocklistDialog = false },
-            containerColor = DeepSlateSurface,
-            title = { Text("Thêm nguồn Blocklist HTTPS", color = TextPrimary) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = bName, onValueChange = { bName = it; bErr = null }, label = { Text("Tên nguồn") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = bUrl, onValueChange = { bUrl = it; bErr = null }, label = { Text("URL HTTPS (Hosts/Adblock)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    bErr?.let { Text(it, color = Color(0xFFFCA5A5), style = MaterialTheme.typography.labelSmall) }
-                }
-            },
-            dismissButton = { TextButton(onClick = { showAddBlocklistDialog = false }, modifier = Modifier.height(48.dp)) { Text("Hủy", color = TextSecondary) } },
-            confirmButton = {
-                TextButton(onClick = {
-                    val err = onAddBlocklistSource(bName, bUrl)
-                    if (err == null) showAddBlocklistDialog = false else bErr = err
-                }, modifier = Modifier.height(48.dp)) { Text("Thêm", color = AccentDns) }
-            }
-        )
-    }
-
-    if (showNewScheduleDialog) {
-        FocusScheduleEditorDialog(existing = null, onSave = onSaveFocusSchedule, onDismiss = { showNewScheduleDialog = false })
-    }
-    editingSchedule?.let { sch ->
-        FocusScheduleEditorDialog(existing = sch, onSave = onSaveFocusSchedule, onDismiss = { editingSchedule = null })
-    }
-
-    if (showSplitTunnelDialog) {
-        SplitTunnelCheckerDialog(
-            apps = state.installedApps,
-            verdict = state.splitTunnelVerdict,
-            onCheckApp = onCheckSplitApp,
-            onCheckTarget = onCheckSplitTarget,
-            onClear = onClearSplitVerdict,
-            onDismiss = { showSplitTunnelDialog = false }
-        )
-    }
-
-    if (showAddGameDialog) {
-        PickGameDialog(
-            apps = state.installedApps.filter { !it.isSystemApp },
-            onDismiss = { showAddGameDialog = false },
-            onPick = { appItem -> showAddGameDialog = false; editingGameItem = appItem }
-        )
-    }
-
-    editingGameItem?.let { appItem ->
-        val existing = state.prefs.gameProfiles.firstOrNull { it.packageName == appItem.packageName }
-        SelectGameLaunchModeDialog(
-            item = appItem,
-            initialMode = existing?.launchMode ?: GameLaunchMode.SAFE_OFF,
-            initialWgProfileId = existing?.wgProfileId,
-            initialDuration = existing?.defaultDuration ?: GameFocusDuration.MIN_60,
-            wgProfiles = state.wgProfiles.profiles,
-            onDismiss = { editingGameItem = null },
-            onConfirm = { mode, wgId, dur ->
-                onUpsertGameProfile(appItem, mode, wgId, dur)
-                editingGameItem = null
-            }
+            onDismiss = { showBulkPaste = false }
         )
     }
 }
 
 @Composable
-private fun PickGameDialog(
-    apps: List<InstalledAppItem>,
-    onDismiss: () -> Unit,
-    onPick: (InstalledAppItem) -> Unit
+private fun BigFilterGlassCard(
+    title: String,
+    icon: ImageVector,
+    loadedCount: Int,
+    blockedCount: Long,
+    checked: Boolean,
+    accent: Color,
+    testTag: String,
+    onCheckedChange: (Boolean) -> Unit
 ) {
-    var query by remember { mutableStateOf("") }
-    val shown = remember(apps, query) {
-        val q = query.trim().lowercase()
-        apps.filter { q.isEmpty() || it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q) }
-            .sortedWith(compareByDescending<InstalledAppItem> { it.isGame }.thenBy { it.label.lowercase() })
-            .take(40)
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = DeepSlateSurface,
-        title = { Text("Chọn game thêm vào hồ sơ", color = TextPrimary) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = query, onValueChange = { query = it }, placeholder = { Text("Tìm game...") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                LazyColumn(modifier = Modifier.height(260.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(shown, key = { it.packageName }) { item ->
-                        Surface(color = ElevatedNavySurface, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().clickable { onPick(item) }) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Text(item.label + if (item.isGame) " • Game" else "", color = TextPrimary, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(item.packageName, color = TextSecondary, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
+    GlassCard(
+        cornerRadius = 20.dp,
+        accentColor = accent,
+        highlighted = checked,
+        fillColor = if (checked) accent.copy(alpha = 0.10f) else LiquidGlassColors.GlassBase,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = accent.copy(alpha = if (checked) 0.24f else 0.10f),
+                border = BorderStroke(1.dp, accent.copy(alpha = if (checked) 0.55f else 0.20f))
+            ) {
+                Box(modifier = Modifier.padding(10.dp), contentAlignment = Alignment.Center) {
+                    Icon(icon, contentDescription = null, tint = if (checked) accent else LiquidGlassColors.TextMuted, modifier = Modifier.size(22.dp))
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) { Text("Đóng", color = TextSecondary) } }
-    )
-}
-
-@Composable
-private fun SelectGameLaunchModeDialog(
-    item: InstalledAppItem,
-    initialMode: GameLaunchMode,
-    initialWgProfileId: String?,
-    initialDuration: GameFocusDuration,
-    wgProfiles: List<WireGuardProfile>,
-    onDismiss: () -> Unit,
-    onConfirm: (GameLaunchMode, String?, GameFocusDuration) -> Unit
-) {
-    var selected by remember { mutableStateOf(initialMode) }
-    var selectedWgId by remember { mutableStateOf(initialWgProfileId ?: wgProfiles.firstOrNull()?.id) }
-    var selectedDuration by remember { mutableStateOf(initialDuration) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = DeepSlateSurface,
-        title = { Text("Chế độ mở ${item.label}", color = TextPrimary) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                GameLaunchMode.entries.forEach { mode ->
-                    Row(modifier = Modifier.fillMaxWidth().clickable { selected = mode }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = selected == mode, onClick = { selected = mode }, colors = RadioButtonDefaults.colors(selectedColor = AccentDns, unselectedColor = TextSecondary))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(mode.labelVi, color = TextPrimary, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                if (selected == GameLaunchMode.GAME_FOCUS) {
-                    HorizontalDivider(color = SubtleBorderNavy)
-                    Text("Hẹn giờ mặc định:", style = MaterialTheme.typography.labelMedium, color = AccentGame)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        GameFocusDuration.entries.forEach { d ->
-                            val sel = d == selectedDuration
-                            Surface(
-                                color = if (sel) AccentGame.copy(alpha = 0.2f) else ElevatedNavySurface,
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, if (sel) AccentGame else SubtleBorderNavy),
-                                modifier = Modifier.weight(1f).height(48.dp).clickable { selectedDuration = d }
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(if (d.minutes == 0) "Vô hạn" else "${d.minutes}p", fontSize = 10.sp, color = if (sel) AccentGame else TextSecondary)
-                                }
-                            }
-                        }
-                    }
-                }
-                if (selected == GameLaunchMode.WIREGUARD && wgProfiles.isNotEmpty()) {
-                    HorizontalDivider(color = SubtleBorderNavy)
-                    Text("Chọn hồ sơ WireGuard:", style = MaterialTheme.typography.labelMedium, color = AccentWireGuard)
-                    wgProfiles.forEach { wg ->
-                        Row(modifier = Modifier.fillMaxWidth().clickable { selectedWgId = wg.id }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected = selectedWgId == wg.id, onClick = { selectedWgId = wg.id }, colors = RadioButtonDefaults.colors(selectedColor = AccentWireGuard, unselectedColor = TextSecondary))
-                            Text(wg.name, color = TextPrimary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    color = LiquidGlassColors.TextPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "Đang nạp $loadedCount domain · Chặn $blockedCount lần",
+                    style = tabularTextStyle(MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp)),
+                    color = if (checked) LiquidGlassColors.TextSecondary else LiquidGlassColors.TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(selected, if (selected == GameLaunchMode.WIREGUARD) selectedWgId else null, selectedDuration) }, modifier = Modifier.height(48.dp)) {
-                Text("Lưu hồ sơ", color = AccentDns)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) { Text("Hủy", color = TextSecondary) }
+            GlassSwitch(
+                checked = checked,
+                accentColor = accent,
+                onCheckedChange = onCheckedChange,
+                contentDescriptionText = title
+            )
         }
-    )
+    }
+}
+
+@Composable
+internal fun glassTextFieldColors(accent: Color) = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = accent,
+    unfocusedBorderColor = Color.White.copy(alpha = 0.20f),
+    focusedTextColor = LiquidGlassColors.TextPrimary,
+    unfocusedTextColor = LiquidGlassColors.TextPrimary,
+    focusedLabelColor = accent,
+    unfocusedLabelColor = LiquidGlassColors.TextMuted,
+    focusedContainerColor = LiquidGlassColors.GlassInput,
+    unfocusedContainerColor = LiquidGlassColors.GlassInput,
+    cursorColor = accent
+)
+
+@Composable
+internal fun CollapsibleCard(
+    title: String,
+    subtitle: String,
+    expanded: Boolean,
+    testTag: String,
+    onToggle: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    GlassCollapsibleCard(
+        title = title,
+        subtitle = subtitle,
+        expanded = expanded,
+        testTag = testTag,
+        onToggle = onToggle
+    ) {
+        content()
+    }
 }

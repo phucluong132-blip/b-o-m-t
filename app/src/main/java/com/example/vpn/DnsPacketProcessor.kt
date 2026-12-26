@@ -141,7 +141,7 @@ object DnsPacketProcessor {
             offset += len
             labelSteps++
         }
-        if (offset + 4 > dns.size) return null
+        if (sb.isEmpty() || offset + 4 > dns.size) return null
         val qType = readU16(dns, offset)
         val qClass = readU16(dns, offset + 2)
         return DnsQuestionMeta(
@@ -501,6 +501,25 @@ object DnsPacketProcessor {
         val csum = computeUdpChecksumV6(out, 40, udpLen)
         writeU16(out, 46, if (csum == 0) 0xFFFF else csum)
         return out
+    }
+
+    fun computeIpChecksumPublic(buf: ByteArray, offset: Int, len: Int): Int =
+        computeIpChecksum(buf, offset, len)
+
+    fun verifyIpv4HeaderChecksum(packet: ByteArray): Boolean {
+        if (packet.size < 20) return false
+        val version = (packet[0].toInt() ushr 4) and 0x0F
+        if (version != 4) return false
+        val ihl = (packet[0].toInt() and 0x0F) * 4
+        if (ihl < 20 || packet.size < ihl) return false
+        var sum = 0
+        var i = 0
+        while (i < ihl) {
+            sum += ((packet[i].toInt() and 0xFF) shl 8) or (packet[i + 1].toInt() and 0xFF)
+            i += 2
+        }
+        while ((sum ushr 16) != 0) sum = (sum and 0xFFFF) + (sum ushr 16)
+        return (sum and 0xFFFF) == 0xFFFF
     }
 
     private fun computeIpChecksum(buf: ByteArray, offset: Int, len: Int): Int {

@@ -13,25 +13,25 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -43,9 +43,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -54,31 +54,26 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.preferences.AppThemeMode
 import com.example.data.preferences.VpnMode
+import com.example.ui.components.AmbientLiquidBackdrop
+import com.example.ui.components.FloatingGlassNavBar
+import com.example.ui.components.FloatingNavItem
 import com.example.ui.screens.GameAndFiltersTab
 import com.example.ui.screens.OnboardingDialog
 import com.example.ui.screens.SettingsTab
 import com.example.ui.screens.VpnHomeTab
 import com.example.ui.theme.AegisGuardTheme
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.modeAccentColor
+import com.example.ui.theme.LiquidGlassColors
+import com.example.ui.theme.resolveGlassPalette
 import com.example.ui.viewmodel.AegisViewModel
 import com.example.vpn.LdpNotificationHelper
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.ByteArrayOutputStream
 import java.io.OutputStreamWriter
 import java.nio.charset.StandardCharsets
 
-private data class NavTabItem(
-    val label: String,
-    val icon: ImageVector,
-    val testTag: String
-)
-
 private val MAIN_TABS = listOf(
-    NavTabItem("VPN & Tốc độ", Icons.Outlined.Home, "nav_tab_home"),
-    NavTabItem("Game & Lọc", Icons.Outlined.Shield, "nav_tab_filters"),
-    NavTabItem("Cài đặt", Icons.Outlined.Settings, "nav_tab_settings")
+    FloatingNavItem("Trang chủ", Icons.Rounded.Home, "nav_tab_home"),
+    FloatingNavItem("Lọc & App", Icons.Rounded.Shield, "nav_tab_filters"),
+    FloatingNavItem("Cài đặt", Icons.Rounded.Settings, "nav_tab_settings")
 )
 
 class MainActivity : ComponentActivity() {
@@ -151,6 +146,7 @@ private fun LdpMainShell(
     val context = LocalContext.current
     val state by vm.uiState.collectAsStateWithLifecycle()
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var openAppsSubTabSignal by rememberSaveable { mutableIntStateOf(0) }
     var pendingExportRulesAllowlist by remember { mutableStateOf(true) }
     var onboardingDismissedInMemory by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -171,37 +167,51 @@ private fun LdpMainShell(
         vm.notifyMessage(if (granted) "Đã cấp quyền thông báo." else "Từ chối thông báo — VPN vẫn hoạt động bình thường.")
     }
 
+    fun readBoundedUtf8(uri: android.net.Uri, maxBytes: Int): String {
+        val stream = context.contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("Không mở được tệp đã chọn.")
+        stream.use { input ->
+            val buf = ByteArray(8192)
+            val out = java.io.ByteArrayOutputStream()
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > maxBytes) {
+                    throw IllegalArgumentException("Tệp vượt quá giới hạn ${maxBytes / 1024} KB.")
+                }
+                out.write(buf, 0, n)
+            }
+            return out.toString(StandardCharsets.UTF_8.name())
+        }
+    }
+
     val wgFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             runCatching {
-                val text = context.contentResolver.openInputStream(uri)?.use { stream ->
-                    BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8)).readText()
-                }.orEmpty()
+                val text = readBoundedUtf8(uri, maxBytes = 512 * 1024)
                 val displayName = uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { "WireGuard.conf" } ?: "WireGuard.conf"
                 vm.importWgFromFile(displayName, text)
-            }.onFailure { vm.notifyMessage("Không thể đọc tệp .conf đã chọn.") }
+            }.onFailure { err -> vm.notifyMessage(err.message ?: "Không thể đọc tệp .conf đã chọn.") }
         }
     }
 
     val whitelistPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             runCatching {
-                val text = context.contentResolver.openInputStream(uri)?.use { stream ->
-                    BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8)).readText()
-                }.orEmpty()
+                val text = readBoundedUtf8(uri, maxBytes = 2 * 1024 * 1024)
                 vm.importDomainsIntoList(text, isWhitelist = true)
-            }
+            }.onFailure { err -> vm.notifyMessage(err.message ?: "Không thể đọc tệp danh sách cho phép (.txt).") }
         }
     }
 
     val blacklistPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             runCatching {
-                val text = context.contentResolver.openInputStream(uri)?.use { stream ->
-                    BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8)).readText()
-                }.orEmpty()
+                val text = readBoundedUtf8(uri, maxBytes = 2 * 1024 * 1024)
                 vm.importDomainsIntoList(text, isWhitelist = false)
-            }
+            }.onFailure { err -> vm.notifyMessage(err.message ?: "Không thể đọc tệp danh sách chặn (.txt).") }
         }
     }
 
@@ -222,11 +232,9 @@ private fun LdpMainShell(
     val importBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             runCatching {
-                val text = context.contentResolver.openInputStream(uri)?.use { stream ->
-                    BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8)).readText()
-                }.orEmpty()
+                val text = readBoundedUtf8(uri, maxBytes = 2 * 1024 * 1024)
                 vm.previewBackupImport(text)
-            }.onFailure { vm.notifyMessage("Không thể đọc tệp sao lưu JSON.") }
+            }.onFailure { err -> vm.notifyMessage(err.message ?: "Không thể đọc tệp sao lưu JSON.") }
         }
     }
 
@@ -248,6 +256,12 @@ private fun LdpMainShell(
 
     LaunchedEffect(Unit) { vm.refreshSystemVpnState() }
     LaunchedEffect(openDnsLogSignal) { if (openDnsLogSignal > 0) selectedTab = 0 }
+    LaunchedEffect(state.openBypassAppsSignal) {
+        if (state.openBypassAppsSignal > 0) {
+            selectedTab = 1
+            openAppsSubTabSignal++
+        }
+    }
 
     LaunchedEffect(pendingShortcutAction) {
         val action = pendingShortcutAction ?: return@LaunchedEffect
@@ -291,186 +305,229 @@ private fun LdpMainShell(
         if (prepare != null) vpnPrepareLauncher.launch(prepare) else vm.toggleVpn()
     }
 
-    val navAccent = modeAccentColor(state.runtime.activeMode ?: state.prefs.vpnMode, isDark = true)
+    val activeMode = state.runtime.activeMode ?: state.prefs.vpnMode
+    val glassPalette = resolveGlassPalette(activeMode, state.runtime.status)
+    val navAccent = glassPalette.primary
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(ObsidianBg)) {
-        val useRail = maxWidth >= 600.dp
+    AmbientLiquidBackdrop(
+        mode = activeMode,
+        status = state.runtime.status,
+        isReducedMotion = state.isReducedMotion
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 600.dp
 
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            containerColor = ObsidianBg,
-            contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            bottomBar = {
-                if (!useRail) {
-                    NavigationBar(containerColor = Color(0xFF0A0D12), tonalElevation = 0.dp) {
-                        MAIN_TABS.forEachIndexed { index, item ->
-                            NavigationBarItem(
-                                selected = selectedTab == index,
-                                onClick = { selectedTab = index },
-                                icon = { Icon(item.icon, contentDescription = item.label) },
-                                label = { Text(item.label) },
-                                modifier = Modifier.testTag(item.testTag),
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = navAccent, selectedTextColor = navAccent,
-                                    indicatorColor = navAccent.copy(alpha = 0.14f),
-                                    unselectedIconColor = TextSecondary, unselectedTextColor = TextSecondary
-                                )
-                            )
-                        }
+            Scaffold(
+                modifier = Modifier.fillMaxSize().imePadding(),
+                containerColor = Color.Transparent,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                snackbarHost = {
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier
+                            .navigationBarsPadding()
+                            .padding(bottom = if (useRail) 12.dp else 94.dp)
+                    ) { data ->
+                        Snackbar(
+                            snackbarData = data,
+                            containerColor = LiquidGlassColors.GlassElevated,
+                            contentColor = LiquidGlassColors.TextPrimary,
+                            actionColor = navAccent
+                        )
                     }
                 }
-            }
-        ) { innerPadding ->
-            Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                if (useRail) {
-                    NavigationRail(containerColor = Color(0xFF0A0D12)) {
-                        MAIN_TABS.forEachIndexed { index, item ->
-                            NavigationRailItem(
-                                selected = selectedTab == index,
-                                onClick = { selectedTab = index },
-                                icon = { Icon(item.icon, contentDescription = item.label) },
-                                label = { Text(item.label) },
-                                modifier = Modifier.testTag(item.testTag),
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = navAccent, selectedTextColor = navAccent,
-                                    indicatorColor = navAccent.copy(alpha = 0.14f),
-                                    unselectedIconColor = TextSecondary, unselectedTextColor = TextSecondary
-                                )
-                            )
-                        }
-                    }
-                }
-
-                when (selectedTab) {
-                    0 -> VpnHomeTab(
-                        state = state,
-                        openDnsLogSignal = openDnsLogSignal,
-                        onTogglePower = ::onTogglePowerClick,
-                        onEmergencyStop = vm::emergencyStopVpn,
-                        onOpenSystemVpnSettings = vm::openSystemVpnSettings,
-                        onOpenPrivateDnsSettings = vm::openPrivateDnsSettings,
-                        onOpenVpnSettingsDirect = vm::openVpnSettingsDirect,
-                        onSelectMode = vm::selectMode,
-                        onApplyQuickPreset = vm::applyQuickPreset,
-                        onPauseDns = vm::pauseDns,
-                        onResumeDns = vm::resumeDnsNow,
-                        onSelectDnsProvider = vm::selectDnsProvider,
-                        onSelectSecondaryDns = vm::selectSecondaryDnsProvider,
-                        onSelectCustomDns = vm::selectCustomDns,
-                        onSaveCustomDns = vm::saveCustomDnsEntry,
-                        onDeleteCustomDns = vm::deleteCustomDnsEntry,
-                        onToggleDnsRace = vm::setDnsRaceEnabled,
-                        onRaceDnsNow = vm::raceDnsNow,
-                        onSelectDnsProtocol = vm::setDnsProtocol,
-                        onToggleBlockIpv6Leak = vm::setBlockIpv6DnsLeak,
-                        onMeasureNetwork = vm::measureNetworkNow,
-                        onCancelDiagnostics = vm::cancelDiagnostics,
-                        onTraceDomain = vm::traceDomain,
-                        onCheckLeak = vm::checkDnsLeakNow,
-                        onStartLivePing = vm::startLivePing,
-                        onStopLivePing = vm::stopLivePing,
-                        onRefreshDailyStats = vm::refreshDailyStats,
-                        onToggleDnsLogEnabled = vm::setDnsLogEnabled,
-                        onSelectDnsLogCapacity = vm::setDnsLogCapacity,
-                        onExportDnsLogTxt = { exportDnsLogTxtLauncher.launch("ldp-dns-log.txt") },
-                        onExportDnsLogCsv = { exportDnsLogCsvLauncher.launch("ldp-dns-log.csv") },
-                        onDnsLogDialogOpenChanged = vm::setDnsLogDialogOpen,
-                        onClearDnsLog = vm::clearDnsLog,
-                        onQuickAllowDomain = { vm.addCustomAllowRule(it) },
-                        onQuickBlockDomain = { vm.addCustomBlockRule(it) },
-                        onSelectGameFocusDuration = vm::setGameFocusDuration,
-                        onImportWgFile = { wgFilePicker.launch(arrayOf("*/*")) },
-                        onSaveWgProfile = vm::saveWgProfile,
-                        onSelectWgProfile = vm::selectWgProfile,
-                        onDuplicateWgProfile = vm::duplicateWgProfile,
-                        onDeleteWgProfile = vm::deleteWgProfile,
-                        onQuickProbeWg = vm::quickProbeWgProfile,
-                        onReconnectWg = vm::reconnectWireGuard,
-                        onToggleWgFilterDns = vm::setWgForceFilterDns,
-                        onSelectWgFilterDns = vm::setWgFilterDnsProvider,
-                        onToggleWgKeepAlive = vm::setWgKeepAlive25s,
-                        onSelectWgMtu = vm::setWgMtuMode,
-                        onDismissCaptiveHint = {
-                            (context.applicationContext as? AegisApplication)?.vpnStateHolder?.setCaptivePortalDetected(false)
-                        }
-                    )
-                    1 -> GameAndFiltersTab(
-                        state = state,
-                        onApplyHighSecurity = vm::applyHighSecurityPreset,
-                        onVerifyPin = vm::verifyPin,
-                        onToggleAds = vm::setBlockAds,
-                        onToggleGambling = vm::setBlockGambling,
-                        onToggleAdult = vm::setBlockAdult,
-                        onTogglePiracy = vm::setBlockPiracy,
-                        onTogglePhishing = vm::setBlockPhishing,
-                        onToggleSafeSearch = vm::setSafeSearchEnabled,
-                        onToggleAntiRebinding = vm::setAntiRebindingEnabled,
-                        onAddAllowRule = vm::addCustomAllowRule,
-                        onRemoveAllowRule = vm::removeCustomAllowRule,
-                        onAddBlockRule = vm::addCustomBlockRule,
-                        onRemoveBlockRule = vm::removeCustomBlockRule,
-                        onClearCustomRuleError = vm::clearCustomRuleError,
-                        onApplyBulkPaste = vm::applyBulkPasteRules,
-                        onExportCustomRulesTxt = { allow ->
-                            pendingExportRulesAllowlist = allow
-                            exportCustomRulesLauncher.launch(if (allow) "ldp-allowlist.txt" else "ldp-blocklist.txt")
-                        },
-                        onImportWhitelistTxt = { whitelistPicker.launch(arrayOf("text/plain", "*/*")) },
-                        onImportBlacklistTxt = { blacklistPicker.launch(arrayOf("text/plain", "*/*")) },
-                        onAddBlocklistSource = vm::addBlocklistSource,
-                        onToggleBlocklistSource = vm::toggleBlocklistSource,
-                        onRemoveBlocklistSource = vm::removeBlocklistSource,
-                        onUpdateBlocklistsNow = vm::updateBlocklistsNow,
-                        onClearBlocklistCache = vm::clearBlocklistCache,
-                        onSaveFocusSchedule = vm::saveFocusSchedule,
-                        onToggleFocusSchedule = vm::toggleFocusSchedule,
-                        onDeleteFocusSchedule = vm::deleteFocusSchedule,
-                        onToggleBypassApp = vm::toggleVpnBypassApp,
-                        onClearBypassApps = vm::clearVpnBypassApps,
-                        onCheckSplitApp = vm::checkSplitTunnelApp,
-                        onCheckSplitTarget = vm::checkSplitTunnelTarget,
-                        onClearSplitVerdict = vm::clearSplitTunnelVerdict,
-                        onUpsertGameProfile = vm::upsertGameProfile,
-                        onRemoveGameProfile = vm::removeGameProfile,
-                        onLaunchGame = vm::launchGameWithProfile
-                    )
-                    else -> SettingsTab(
-                        state = state,
-                        onOpenPrivateDnsSettings = vm::openPrivateDnsSettings,
-                        onOpenDndSettings = vm::openDndSettings,
-                        onOpenBatteryOptimization = vm::openBatteryOptimization,
-                        onOpenOemAutoStart = vm::openOemAutoStart,
-                        onRequestNotifPermission = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                notifPermissionOnlyLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            ) { innerPadding ->
+                Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                    Row(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                        if (useRail) {
+                            NavigationRail(containerColor = LiquidGlassColors.GlassElevated) {
+                                MAIN_TABS.forEachIndexed { index, item ->
+                                    NavigationRailItem(
+                                        selected = selectedTab == index,
+                                        onClick = { selectedTab = index },
+                                        icon = { Icon(item.icon, contentDescription = item.label) },
+                                        label = { Text(item.label) },
+                                        modifier = Modifier.testTag(item.testTag),
+                                        colors = NavigationRailItemDefaults.colors(
+                                            selectedIconColor = navAccent,
+                                            selectedTextColor = LiquidGlassColors.TextPrimary,
+                                            indicatorColor = navAccent.copy(alpha = 0.20f),
+                                            unselectedIconColor = LiquidGlassColors.TextMuted,
+                                            unselectedTextColor = LiquidGlassColors.TextMuted
+                                        )
+                                    )
+                                }
                             }
-                        },
-                        onOpenNotificationSettings = vm::openNotificationSettings,
-                        onToggleNotifLiveStats = vm::setNotifShowLiveStats,
-                        onToggleNotifAlerts = vm::setNotifAlertsEnabled,
-                        onToggleNotifDangerous = vm::setNotifDangerousAlertsEnabled,
-                        onToggleStrictFailClosed = vm::setStrictFailClosed,
-                        onToggleNetworkProfileOverride = vm::setNetworkProfileOverrideEnabled,
-                        onSetWifiDnsProfile = vm::setWifiDnsProfile,
-                        onSetCellularDnsProfile = vm::setCellularDnsProfile,
-                        onSetupPin = vm::setupPin,
-                        onDisablePin = vm::disablePin,
-                        onRequestAddQsTile = { vm.requestAddQsTile(context) },
-                        onExportBackupJson = { exportBackupLauncher.launch("ldp-vpn-backup-v2.json") },
-                        onImportBackupJson = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
-                        onConfirmBackupImport = vm::confirmBackupImport,
-                        onDismissBackupPreview = vm::dismissBackupPreview,
-                        onResetCustomRules = vm::resetCustomRulesOnly,
-                        onResetDnsProtocol = vm::resetDnsAndProtocolOnly,
-                        onResetPresetSchedules = vm::resetPresetAndSchedulesOnly,
-                        onResetHistoryStats = vm::resetHistoryAndStatsOnly,
-                        onClearDnsCacheOnly = vm::clearDnsCacheOnly,
-                        onClearBlocklistCacheOnly = vm::clearBlocklistCache,
-                        onRefreshHealth = vm::refreshAppHealth,
-                        onExportDiagnosticReport = { exportDiagReportLauncher.launch("ldp-vpn-diagnostic.txt") },
-                        onEmergencyStopAndClear = vm::emergencyStopVpn
-                    )
+                        }
+
+                        when (selectedTab) {
+                            0 -> VpnHomeTab(
+                                state = state,
+                                openDnsLogSignal = openDnsLogSignal,
+                                onTogglePower = ::onTogglePowerClick,
+                                onEmergencyStop = vm::emergencyStopVpn,
+                                onOpenSystemVpnSettings = vm::openSystemVpnSettings,
+                                onOpenPrivateDnsSettings = vm::openPrivateDnsSettings,
+                                onOpenVpnSettingsDirect = vm::openVpnSettingsDirect,
+                                onSelectMode = vm::selectMode,
+                                onApplyQuickPreset = vm::applyQuickPreset,
+                                onPauseDns = vm::pauseDns,
+                                onResumeDns = vm::resumeDnsNow,
+                                onExtendGameFocus30m = vm::extendGameFocus30m,
+                                onSelectDnsProvider = vm::selectDnsProvider,
+                                onSelectSecondaryDns = vm::selectSecondaryDnsProvider,
+                                onSelectCustomDns = vm::selectCustomDns,
+                                onSaveCustomDns = vm::saveCustomDnsEntry,
+                                onDeleteCustomDns = vm::deleteCustomDnsEntry,
+                                onToggleDnsRace = vm::setDnsRaceEnabled,
+                                onRaceDnsNow = vm::raceDnsNow,
+                                onSelectDnsProtocol = vm::setDnsProtocol,
+                                onToggleBlockIpv6Leak = vm::setBlockIpv6DnsLeak,
+                                onMeasureNetwork = vm::measureNetworkNow,
+                                onCancelDiagnostics = vm::cancelDiagnostics,
+                                onTraceDomain = vm::traceDomain,
+                                onCheckLeak = vm::checkDnsLeakNow,
+                                onStartLivePing = vm::startLivePing,
+                                onStopLivePing = vm::stopLivePing,
+                                onRefreshDailyStats = vm::refreshDailyStats,
+                                onToggleDnsLogEnabled = vm::setDnsLogEnabled,
+                                onSelectDnsLogCapacity = vm::setDnsLogCapacity,
+                                onExportDnsLogTxt = { exportDnsLogTxtLauncher.launch("ldp-dns-log.txt") },
+                                onExportDnsLogCsv = { exportDnsLogCsvLauncher.launch("ldp-dns-log.csv") },
+                                onDnsLogDialogOpenChanged = vm::setDnsLogDialogOpen,
+                                onClearDnsLog = vm::clearDnsLog,
+                                onQuickAllowDomain = { vm.addCustomAllowRule(it) },
+                                onQuickBlockDomain = { vm.addCustomBlockRule(it) },
+                                onSelectGameFocusDuration = vm::setGameFocusDuration,
+                                onImportWgFile = { wgFilePicker.launch(arrayOf("*/*")) },
+                                onSaveWgProfile = vm::saveWgProfile,
+                                onSelectWgProfile = vm::selectWgProfile,
+                                onDuplicateWgProfile = vm::duplicateWgProfile,
+                                onDeleteWgProfile = vm::deleteWgProfile,
+                                onQuickProbeWg = vm::quickProbeWgProfile,
+                                onReconnectWg = vm::reconnectWireGuard,
+                                onToggleWgFilterDns = vm::setWgForceFilterDns,
+                                onSelectWgFilterDns = vm::setWgFilterDnsProvider,
+                                onToggleWgKeepAlive = vm::setWgKeepAlive25s,
+                                onSelectWgMtu = vm::setWgMtuMode,
+                                onDismissCaptiveHint = {
+                                    (context.applicationContext as? AegisApplication)?.vpnStateHolder?.setCaptivePortalDetected(false)
+                                },
+                                onRunSelfTest = vm::runDnsSelfTestNow,
+                                onClearSelfTest = vm::clearDnsSelfTest,
+                                onOpenBypassApps = {
+                                    selectedTab = 1
+                                    openAppsSubTabSignal++
+                                }
+                            )
+                            1 -> GameAndFiltersTab(
+                                state = state,
+                                openAppsSubTabSignal = openAppsSubTabSignal,
+                                onApplyHighSecurity = vm::applyHighSecurityPreset,
+                                onVerifyPin = vm::verifyPin,
+                                onToggleAds = vm::setBlockAds,
+                                onToggleGambling = vm::setBlockGambling,
+                                onToggleAdult = vm::setBlockAdult,
+                                onTogglePiracy = vm::setBlockPiracy,
+                                onTogglePhishing = vm::setBlockPhishing,
+                                onToggleSafeSearch = vm::setSafeSearchEnabled,
+                                onToggleAntiRebinding = vm::setAntiRebindingEnabled,
+                                onAddAllowRule = vm::addCustomAllowRule,
+                                onRemoveAllowRule = vm::removeCustomAllowRule,
+                                onAddBlockRule = vm::addCustomBlockRule,
+                                onRemoveBlockRule = vm::removeCustomBlockRule,
+                                onClearCustomRuleError = vm::clearCustomRuleError,
+                                onApplyBulkPaste = vm::applyBulkPasteRules,
+                                onExportCustomRulesTxt = { allow ->
+                                    pendingExportRulesAllowlist = allow
+                                    exportCustomRulesLauncher.launch(if (allow) "ldp-allowlist.txt" else "ldp-blocklist.txt")
+                                },
+                                onImportWhitelistTxt = { whitelistPicker.launch(arrayOf("text/plain", "*/*")) },
+                                onImportBlacklistTxt = { blacklistPicker.launch(arrayOf("text/plain", "*/*")) },
+                                onAddBlocklistSource = vm::addBlocklistSource,
+                                onToggleBlocklistSource = vm::toggleBlocklistSource,
+                                onRemoveBlocklistSource = vm::removeBlocklistSource,
+                                onUpdateBlocklistsNow = vm::updateBlocklistsNow,
+                                onDownloadBigBlocklists = vm::downloadBigBlocklistsNow,
+                                onClearBlocklistCache = vm::clearBlocklistCache,
+                                onSaveFocusSchedule = vm::saveFocusSchedule,
+                                onToggleFocusSchedule = vm::toggleFocusSchedule,
+                                onDeleteFocusSchedule = vm::deleteFocusSchedule,
+                                onSelectGameFocusDuration = vm::setGameFocusDuration,
+                                onToggleBypassApp = vm::toggleVpnBypassApp,
+                                onClearBypassApps = vm::clearVpnBypassApps,
+                                onCheckSplitApp = vm::checkSplitTunnelApp,
+                                onCheckSplitTarget = vm::checkSplitTunnelTarget,
+                                onClearSplitVerdict = vm::clearSplitTunnelVerdict,
+                                onUpsertGameProfile = vm::upsertGameProfile,
+                                onRemoveGameProfile = vm::removeGameProfile,
+                                onLaunchGame = vm::launchGameWithProfile
+                            )
+                            else -> SettingsTab(
+                                state = state,
+                                onSelectDnsProtocol = vm::setDnsProtocol,
+                                onSelectSecondaryDns = vm::selectSecondaryDnsProvider,
+                                onImportWgFile = { wgFilePicker.launch(arrayOf("*/*")) },
+                                onSaveWgProfile = vm::saveWgProfile,
+                                onSelectWgProfile = vm::selectWgProfile,
+                                onDuplicateWgProfile = vm::duplicateWgProfile,
+                                onDeleteWgProfile = vm::deleteWgProfile,
+                                onQuickProbeWg = vm::quickProbeWgProfile,
+                                onToggleWgFilterDns = vm::setWgForceFilterDns,
+                                onToggleWgKeepAlive = vm::setWgKeepAlive25s,
+                                onSelectWgMtu = vm::setWgMtuMode,
+                                onOpenPrivateDnsSettings = vm::openPrivateDnsSettings,
+                                onOpenDndSettings = vm::openDndSettings,
+                                onOpenBatteryOptimization = vm::openBatteryOptimization,
+                                onOpenOemAutoStart = vm::openOemAutoStart,
+                                onRequestNotifPermission = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        notifPermissionOnlyLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                },
+                                onOpenNotificationSettings = vm::openNotificationSettings,
+                                onToggleNotifLiveStats = vm::setNotifShowLiveStats,
+                                onToggleNotifAlerts = vm::setNotifAlertsEnabled,
+                                onToggleNotifDangerous = vm::setNotifDangerousAlertsEnabled,
+                                onToggleStrictFailClosed = vm::setStrictFailClosed,
+                                onToggleDnsLogEnabled = vm::setDnsLogEnabled,
+                                onSelectDnsLogCapacity = vm::setDnsLogCapacity,
+                                onExportDnsLogTxt = { exportDnsLogTxtLauncher.launch("ldp-dns-log.txt") },
+                                onExportDnsLogCsv = { exportDnsLogCsvLauncher.launch("ldp-dns-log.csv") },
+                                onDnsLogDialogOpenChanged = vm::setDnsLogDialogOpen,
+                                onClearDnsLog = vm::clearDnsLog,
+                                onQuickAllowDomain = { vm.addCustomAllowRule(it) },
+                                onQuickBlockDomain = { vm.addCustomBlockRule(it) },
+                                onCheckLeak = vm::checkDnsLeakNow,
+                                onRaceDnsNow = vm::raceDnsNow,
+                                onMeasureNetwork = vm::measureNetworkNow,
+                                onToggleBlockIpv6Leak = vm::setBlockIpv6DnsLeak,
+                                onRequestAddQsTile = { vm.requestAddQsTile(context) },
+                                onExportBackupJson = { exportBackupLauncher.launch("ldp-vpn-backup-v2.json") },
+                                onImportBackupJson = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
+                                onConfirmBackupImport = vm::confirmBackupImport,
+                                onDismissBackupPreview = vm::dismissBackupPreview,
+                                onResetCustomRules = vm::resetCustomRulesOnly,
+                                onResetDnsProtocol = vm::resetDnsAndProtocolOnly,
+                                onResetHistoryStats = vm::resetHistoryAndStatsOnly,
+                                onClearDnsCacheOnly = vm::clearDnsCacheOnly,
+                                onClearBlocklistCacheOnly = vm::clearBlocklistCache,
+                                onRefreshHealth = vm::refreshAppHealth,
+                                onExportDiagnosticReport = { exportDiagReportLauncher.launch("ldp-vpn-diagnostic.txt") },
+                                onEmergencyStopAndClear = vm::emergencyStopVpn
+                            )
+                        }
+                    }
+
+                    if (!useRail) {
+                        FloatingGlassNavBar(
+                            items = MAIN_TABS,
+                            selectedIndex = selectedTab,
+                            accentColor = navAccent,
+                            onSelect = { selectedTab = it },
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                        )
+                    }
                 }
             }
         }

@@ -373,7 +373,7 @@ object WireGuardConfigParser {
             val isV4 = ip.contains('.') && ip.split('.').let { octs ->
                 octs.size == 4 && octs.all { it.toIntOrNull() in 0..255 }
             }
-            val isV6 = ip.contains(':')
+            val isV6 = isValidIpv6Literal(ip)
             val prefixOk = when {
                 prefix == null -> !cidr.contains('/')
                 isV4 -> prefix in 0..32
@@ -381,6 +381,25 @@ object WireGuardConfigParser {
                 else -> false
             }
             (isV4 || isV6) && prefixOk
+        }
+    }
+
+    private fun isValidIpv6Literal(ip: String): Boolean {
+        if (!ip.contains(':') || ip.contains(":::")) return false
+        if (ip.indexOf("::") != ip.lastIndexOf("::")) return false
+        val hasCompression = ip.contains("::")
+        val halves = if (hasCompression) ip.split("::") else listOf(ip)
+        if (halves.size > 2) return false
+        val groups = halves.flatMap { half ->
+            if (half.isEmpty()) emptyList() else half.split(':')
+        }
+        if (hasCompression) {
+            if (groups.size > 7) return false
+        } else if (groups.size != 8) {
+            return false
+        }
+        return groups.all { g ->
+            g.length in 1..4 && g.all { c -> c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F' }
         }
     }
 
@@ -497,7 +516,7 @@ object WireGuardConfigParser {
                 sock = java.net.DatagramSocket()
                 sock.soTimeout = 1000
                 // Zero-byte UDP packet check validates route/address resolution quickly without sending keys
-                val probe = ByteArray(1) { 0 }
+                val probe = ByteArray(1)
                 sock.send(java.net.DatagramPacket(probe, probe.size, addr, parsed.port))
             } catch (_: Throwable) {
                 // UDP send might be blocked locally on some sandboxes; resolution already succeeded

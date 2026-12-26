@@ -56,6 +56,8 @@ data class VpnRuntimeState(
     val wgTxBytes: Long = 0L,
     val wgRxSpeedBps: Long = 0L,
     val wgTxSpeedBps: Long = 0L,
+    val wgPeakRxSpeedBps: Long = 0L,
+    val wgPeakTxSpeedBps: Long = 0L,
     val wgHandshakeWarning: Boolean = false,
     val bypassedAppsCount: Int = 0,
     val gameFocusRemainingSec: Int? = null,
@@ -71,6 +73,9 @@ data class VpnRuntimeState(
     val blockedDynamic: Long = 0L,
     val blockedCustom: Long = 0L,
     val totalQueries: Long = 0L,
+    val receivedDnsPackets: Long = 0L,
+    val droppedBackgroundPackets: Long = 0L,
+    val zeroDnsPacketWarning: Boolean = false,
     val cacheHits: Long = 0L,
     val networkQuality: NetworkQualityResult? = null,
     val diagnosticReport: MultiLayerDiagnosticReport? = null,
@@ -104,6 +109,8 @@ class VpnStateHolder {
     private val dynamicCounter = AtomicLong(0L)
     private val customCounter = AtomicLong(0L)
     private val queryCounter = AtomicLong(0L)
+    private val receivedDnsCounter = AtomicLong(0L)
+    private val droppedBgCounter = AtomicLong(0L)
     private val cacheHitCounter = AtomicLong(0L)
 
     private val techEventLock = Any()
@@ -165,6 +172,8 @@ class VpnStateHolder {
                 wgTxBytes = 0L,
                 wgRxSpeedBps = 0L,
                 wgTxSpeedBps = 0L,
+                wgPeakRxSpeedBps = 0L,
+                wgPeakTxSpeedBps = 0L,
                 wgHandshakeWarning = false,
                 bypassedAppsCount = bypassedCount,
                 gameFocusRemainingSec = null,
@@ -197,6 +206,8 @@ class VpnStateHolder {
                 wgTxBytes = 0L,
                 wgRxSpeedBps = 0L,
                 wgTxSpeedBps = 0L,
+                wgPeakRxSpeedBps = 0L,
+                wgPeakTxSpeedBps = 0L,
                 wgHandshakeWarning = false,
                 bypassedAppsCount = bypassedCount,
                 gameFocusRemainingSec = remainingSec,
@@ -282,6 +293,8 @@ class VpnStateHolder {
                 wgTxBytes = 0L,
                 wgRxSpeedBps = 0L,
                 wgTxSpeedBps = 0L,
+                wgPeakRxSpeedBps = 0L,
+                wgPeakTxSpeedBps = 0L,
                 wgHandshakeWarning = false,
                 bypassedAppsCount = bypassedCount,
                 gameFocusRemainingSec = null,
@@ -319,22 +332,44 @@ class VpnStateHolder {
         rxSpeedBps: Long = 0L,
         txSpeedBps: Long = 0L
     ) {
+        val safeRx = rxSpeedBps.coerceAtLeast(0L)
+        val safeTx = txSpeedBps.coerceAtLeast(0L)
         _state.update {
             it.copy(
                 wgLatestHandshakeMs = latestHandshakeMs,
                 wgRxBytes = rxBytes,
                 wgTxBytes = txBytes,
-                wgRxSpeedBps = rxSpeedBps.coerceAtLeast(0L),
-                wgTxSpeedBps = txSpeedBps.coerceAtLeast(0L),
+                wgRxSpeedBps = safeRx,
+                wgTxSpeedBps = safeTx,
+                wgPeakRxSpeedBps = maxOf(it.wgPeakRxSpeedBps, safeRx),
+                wgPeakTxSpeedBps = maxOf(it.wgPeakTxSpeedBps, safeTx),
                 wgHandshakeWarning = handshakeWarning
             )
         }
     }
 
+    fun recordDnsPacketReceived() {
+        val count = receivedDnsCounter.incrementAndGet()
+        if (count <= 20L || count % 5L == 0L) {
+            _state.update { it.copy(receivedDnsPackets = count, zeroDnsPacketWarning = false) }
+        }
+    }
+
+    fun recordBackgroundPacketDropped() {
+        val count = droppedBgCounter.incrementAndGet()
+        if (count <= 20L || count % 10L == 0L) {
+            _state.update { it.copy(droppedBackgroundPackets = count) }
+        }
+    }
+
+    fun setZeroDnsPacketWarning(show: Boolean) {
+        _state.update { it.copy(zeroDnsPacketWarning = show) }
+    }
+
     fun recordQuery(cacheHit: Boolean = false) {
         val total = queryCounter.incrementAndGet()
         val hits = if (cacheHit) cacheHitCounter.incrementAndGet() else cacheHitCounter.get()
-        if (total == 1L || total % 5L == 0L) {
+        if (total <= 20L || total % 3L == 0L) {
             _state.update { it.copy(totalQueries = total, cacheHits = hits) }
         }
     }
@@ -364,6 +399,8 @@ class VpnStateHolder {
                 blockedDynamic = dynamicCounter.get(),
                 blockedCustom = customCounter.get(),
                 totalQueries = queryCounter.get(),
+                receivedDnsPackets = receivedDnsCounter.get(),
+                droppedBackgroundPackets = droppedBgCounter.get(),
                 cacheHits = cacheHitCounter.get()
             )
         }
@@ -434,6 +471,8 @@ class VpnStateHolder {
                 wgTxBytes = 0L,
                 wgRxSpeedBps = 0L,
                 wgTxSpeedBps = 0L,
+                wgPeakRxSpeedBps = 0L,
+                wgPeakTxSpeedBps = 0L,
                 wgHandshakeWarning = false,
                 bypassedAppsCount = 0,
                 gameFocusRemainingSec = null,
@@ -472,6 +511,8 @@ class VpnStateHolder {
         dynamicCounter.set(0L)
         customCounter.set(0L)
         queryCounter.set(0L)
+        receivedDnsCounter.set(0L)
+        droppedBgCounter.set(0L)
         cacheHitCounter.set(0L)
         _state.update {
             it.copy(
@@ -483,6 +524,9 @@ class VpnStateHolder {
                 blockedDynamic = 0L,
                 blockedCustom = 0L,
                 totalQueries = 0L,
+                receivedDnsPackets = 0L,
+                droppedBackgroundPackets = 0L,
+                zeroDnsPacketWarning = false,
                 cacheHits = 0L
             )
         }

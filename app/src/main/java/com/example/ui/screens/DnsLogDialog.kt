@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -17,19 +18,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Block
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,16 +44,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.theme.AlertCrimson
-import com.example.ui.theme.CyberAmber
-import com.example.ui.theme.CyberEmerald
-import com.example.ui.theme.CyberEmeraldDim
-import com.example.ui.theme.DeepSlateSurface
-import com.example.ui.theme.ElevatedNavySurface
-import com.example.ui.theme.SubtleBorderNavy
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
+import com.example.ui.components.GlassActionButton
+import com.example.ui.components.GlassSwitch
+import com.example.ui.theme.LiquidGlassColors
+import com.example.ui.theme.tabularTextStyle
 import com.example.vpn.DnsLogEntry
 import com.example.vpn.DnsLogFilter
 import com.example.vpn.DnsLogOutcome
@@ -97,129 +89,137 @@ fun DnsLogDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = DeepSlateSurface,
+        containerColor = Color(0xF00C1422),
         title = {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
                         text = "Nhật ký DNS (chỉ RAM)",
-                        color = TextPrimary,
-                        style = MaterialTheme.typography.titleMedium,
+                        color = LiquidGlassColors.TextPrimary,
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Tối đa $capacity truy vấn • Tự xóa khi tắt VPN",
-                        color = TextSecondary,
-                        style = MaterialTheme.typography.labelSmall
+                        text = "Tối đa $capacity · Tự xóa khi tắt VPN",
+                        color = LiquidGlassColors.TextMuted,
+                        fontSize = 13.sp
                     )
                 }
-                Switch(
+                GlassSwitch(
                     checked = enabled,
+                    accentColor = LiquidGlassColors.DnsPrimary,
                     onCheckedChange = onToggleEnabled,
                     modifier = Modifier.testTag("toggle_dns_log_enabled"),
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.Black,
-                        checkedTrackColor = CyberEmerald,
-                        uncheckedThumbColor = TextSecondary,
-                        uncheckedTrackColor = ElevatedNavySurface
-                    )
+                    contentDescriptionText = "Bật nhật ký DNS"
                 )
             }
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                // Capacity chips: 300 / 1000 / 3000 + Top 10 toggle
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     DnsQueryLogBuffer.ALLOWED_CAPACITIES.forEach { cap ->
                         val sel = cap == capacity
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("dns_log_cap_$cap")
                                 .clickable { onSelectCapacity(cap) },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (sel) CyberEmeraldDim else ElevatedNavySurface,
-                            border = BorderStroke(1.dp, if (sel) CyberEmerald else SubtleBorderNavy)
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (sel) LiquidGlassColors.DnsPrimary.copy(alpha = 0.22f) else Color(0x55060C16),
+                            border = BorderStroke(1.dp, if (sel) LiquidGlassColors.DnsPrimary else Color.White.copy(alpha = 0.14f))
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Text("$cap", fontSize = 11.sp, color = if (sel) CyberEmerald else TextSecondary)
+                                Text(
+                                    text = "$cap",
+                                    style = tabularTextStyle(MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp)),
+                                    color = if (sel) LiquidGlassColors.DnsGlow else LiquidGlassColors.TextSecondary
+                                )
                             }
                         }
                     }
                     Surface(
                         modifier = Modifier
                             .weight(1.2f)
-                            .height(48.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("dns_log_top10_toggle")
                             .clickable { showStatsView = !showStatsView },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (showStatsView) CyberAmber.copy(alpha = 0.16f) else ElevatedNavySurface,
-                        border = BorderStroke(1.dp, if (showStatsView) CyberAmber else SubtleBorderNavy)
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (showStatsView) LiquidGlassColors.GamePrimary.copy(alpha = 0.22f) else Color(0x55060C16),
+                        border = BorderStroke(1.dp, if (showStatsView) LiquidGlassColors.GamePrimary else Color.White.copy(alpha = 0.14f))
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Text("Top 10", fontSize = 11.sp, color = if (showStatsView) CyberAmber else TextPrimary)
+                            Text(
+                                text = "Top 10",
+                                fontSize = 13.sp,
+                                color = if (showStatsView) LiquidGlassColors.GameGlow else LiquidGlassColors.TextPrimary
+                            )
                         }
                     }
                 }
 
                 if (showStatsView) {
-                    HorizontalDivider(color = SubtleBorderNavy)
-                    LazyColumn(modifier = Modifier.fillMaxWidth().height(250.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+                    LazyColumn(modifier = Modifier.fillMaxWidth().height(230.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         item {
-                            Text("Top 10 bị chặn nhiều nhất", color = AlertCrimson, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            Text("Top 10 bị chặn", color = LiquidGlassColors.ErrorCoral, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
                         if (topBlocked.isEmpty()) {
-                            item { Text("Chưa có dữ liệu.", color = TextMuted, style = MaterialTheme.typography.labelSmall) }
+                            item { Text("Chưa có dữ liệu.", color = LiquidGlassColors.TextMuted, fontSize = 13.sp) }
                         } else {
                             items(topBlocked) { item ->
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(item.domain, color = TextPrimary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                    Text("${item.count}", color = AlertCrimson, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                                    Text(item.domain, color = LiquidGlassColors.TextPrimary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    Text(
+                                        text = "${item.count}",
+                                        style = tabularTextStyle(MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold)),
+                                        color = LiquidGlassColors.ErrorCoral
+                                    )
                                 }
                             }
                         }
                         item {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text("Top 10 truy vấn nhiều nhất", color = CyberEmerald, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(6.dp))
+                            Text("Top 10 truy vấn", color = LiquidGlassColors.DnsPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
                         if (topQueried.isEmpty()) {
-                            item { Text("Chưa có dữ liệu.", color = TextMuted, style = MaterialTheme.typography.labelSmall) }
+                            item { Text("Chưa có dữ liệu.", color = LiquidGlassColors.TextMuted, fontSize = 13.sp) }
                         } else {
                             items(topQueried) { item ->
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(item.domain, color = TextPrimary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                    Text("${item.count}", color = CyberEmerald, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                                    Text(item.domain, color = LiquidGlassColors.TextPrimary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    Text(
+                                        text = "${item.count}",
+                                        style = tabularTextStyle(MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold)),
+                                        color = LiquidGlassColors.DnsPrimary
+                                    )
                                 }
                             }
                         }
                     }
                 } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         DnsLogFilter.entries.forEach { f ->
                             val selected = f == filter
                             Surface(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("dns_log_filter_${f.name.lowercase()}")
                                     .clickable { filter = f },
                                 shape = RoundedCornerShape(10.dp),
-                                color = if (selected) CyberEmeraldDim else ElevatedNavySurface,
-                                border = BorderStroke(1.dp, if (selected) CyberEmerald else SubtleBorderNavy)
+                                color = if (selected) LiquidGlassColors.DnsPrimary.copy(alpha = 0.22f) else Color(0x55060C16),
+                                border = BorderStroke(1.dp, if (selected) LiquidGlassColors.DnsPrimary else Color.White.copy(alpha = 0.14f))
                             ) {
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 2.dp)) {
                                     Text(
                                         text = f.labelVi,
-                                        color = if (selected) CyberEmerald else TextSecondary,
-                                        fontSize = 10.sp,
+                                        color = if (selected) LiquidGlassColors.DnsGlow else LiquidGlassColors.TextSecondary,
+                                        fontSize = 13.sp,
                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -232,31 +232,33 @@ fun DnsLogDialog(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("Lọc theo tên miền...") },
-                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = "Tìm tên miền trong nhật ký") },
+                        placeholder = { Text("Lọc tên miền...", fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = "Tìm tên miền trong nhật ký", tint = LiquidGlassColors.TextMuted) },
                         singleLine = true,
+                        colors = glassTextFieldColors(LiquidGlassColors.DnsPrimary),
                         modifier = Modifier.fillMaxWidth().testTag("dns_log_search_input")
                     )
 
-                    HorizontalDivider(color = SubtleBorderNavy)
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
 
                     if (!enabled) {
                         Text(
-                            text = "Nhật ký đang TẮT (mặc định) để tiết kiệm RAM. Bật công tắc phía trên để theo dõi truy vấn trực tiếp trong bộ nhớ RAM.",
-                            color = TextSecondary,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(vertical = 12.dp)
+                            text = "Nhật ký đang TẮT (mặc định) để tiết kiệm RAM. Bật công tắc trên để theo dõi truy vấn trực tiếp.",
+                            color = LiquidGlassColors.TextSecondary,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            modifier = Modifier.padding(vertical = 8.dp)
                         )
                     } else if (filtered.isEmpty()) {
                         Text(
                             text = "Chưa có truy vấn phù hợp.",
-                            color = TextMuted,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(vertical = 12.dp)
+                            color = LiquidGlassColors.TextMuted,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(vertical = 8.dp)
                         )
                     } else {
                         LazyColumn(
-                            modifier = Modifier.fillMaxWidth().height(220.dp),
+                            modifier = Modifier.fillMaxWidth().height(210.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             items(filtered, key = { it.id }) { entry ->
@@ -270,23 +272,21 @@ fun DnsLogDialog(
                     }
                 }
 
-                // Manual SAF export buttons
                 if (entries.isNotEmpty()) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(
+                        GlassActionButton(
+                            text = "Xuất .txt",
                             onClick = onExportTxt,
-                            border = BorderStroke(1.dp, SubtleBorderNavy),
-                            modifier = Modifier.weight(1f).height(48.dp).testTag("export_dns_log_txt_button")
-                        ) {
-                            Text("Xuất .txt", color = TextPrimary, fontSize = 11.sp)
-                        }
-                        OutlinedButton(
+                            modifier = Modifier.weight(1f),
+                            testTag = "export_dns_log_txt_button"
+                        )
+                        GlassActionButton(
+                            text = "Xuất .csv",
+                            accentColor = LiquidGlassColors.DnsPrimary,
                             onClick = onExportCsv,
-                            border = BorderStroke(1.dp, CyberEmerald.copy(alpha = 0.5f)),
-                            modifier = Modifier.weight(1f).height(48.dp).testTag("export_dns_log_csv_button")
-                        ) {
-                            Text("Xuất .csv", color = CyberEmerald, fontSize = 11.sp)
-                        }
+                            modifier = Modifier.weight(1f),
+                            testTag = "export_dns_log_csv_button"
+                        )
                     }
                 }
             }
@@ -295,24 +295,24 @@ fun DnsLogDialog(
             TextButton(
                 onClick = onClear,
                 enabled = entries.isNotEmpty(),
-                modifier = Modifier.height(48.dp).testTag("clear_dns_log_button")
+                modifier = Modifier.heightIn(min = 48.dp).testTag("clear_dns_log_button")
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.DeleteOutline,
+                    imageVector = Icons.Rounded.DeleteOutline,
                     contentDescription = "Xóa nhật ký DNS",
-                    tint = if (entries.isNotEmpty()) AlertCrimson else TextMuted,
+                    tint = if (entries.isNotEmpty()) LiquidGlassColors.ErrorCoral else LiquidGlassColors.TextMuted,
                     modifier = Modifier.size(16.dp)
                 )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Xóa", color = if (entries.isNotEmpty()) AlertCrimson else TextMuted)
+                Spacer(Modifier.width(4.dp))
+                Text("Xóa", color = if (entries.isNotEmpty()) LiquidGlassColors.ErrorCoral else LiquidGlassColors.TextMuted, fontSize = 13.sp)
             }
         },
         confirmButton = {
             TextButton(
                 onClick = onDismiss,
-                modifier = Modifier.height(48.dp).testTag("close_dns_log_button")
+                modifier = Modifier.heightIn(min = 48.dp).testTag("close_dns_log_button")
             ) {
-                Text("Đóng", color = CyberEmerald)
+                Text("Đóng", color = LiquidGlassColors.DnsPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     )
@@ -328,26 +328,26 @@ private fun DnsLogEntryRow(
         DnsLogOutcome.BLOCKED_FILTER,
         DnsLogOutcome.BLOCKED_CUSTOM,
         DnsLogOutcome.BLOCKED_CNAME,
-        DnsLogOutcome.BLOCKED_REBINDING -> AlertCrimson
-        DnsLogOutcome.ALLOWED_CUSTOM, DnsLogOutcome.SAFESEARCH -> CyberAmber
-        DnsLogOutcome.CACHE_HIT, DnsLogOutcome.CACHE_STALE -> CyberEmerald
-        DnsLogOutcome.ALLOWED -> TextSecondary
+        DnsLogOutcome.BLOCKED_REBINDING -> LiquidGlassColors.ErrorCoral
+        DnsLogOutcome.ALLOWED_CUSTOM, DnsLogOutcome.SAFESEARCH -> LiquidGlassColors.WarningAmber
+        DnsLogOutcome.CACHE_HIT, DnsLogOutcome.CACHE_STALE -> LiquidGlassColors.DnsPrimary
+        DnsLogOutcome.ALLOWED -> LiquidGlassColors.TextSecondary
     }
     val timeText = remember(entry.timestampMs) {
         SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(entry.timestampMs))
     }
 
     Surface(
-        color = ElevatedNavySurface,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, SubtleBorderNavy),
+        color = Color(0x66060C16),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 text = entry.domain,
-                color = TextPrimary,
-                style = MaterialTheme.typography.bodySmall,
+                color = LiquidGlassColors.TextPrimary,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -358,47 +358,38 @@ private fun DnsLogEntryRow(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "$timeText • ${entry.qTypeName} • ${entry.protocolLabel} • ${entry.latencyMs}ms",
-                    color = TextMuted,
-                    fontSize = 10.sp,
+                    text = "$timeText · ${entry.qTypeName} · ${entry.latencyMs}ms",
+                    style = tabularTextStyle(MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp)),
+                    color = LiquidGlassColors.TextMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(Modifier.width(6.dp))
                 Text(
                     text = entry.detailVi,
                     color = badgeColor,
-                    fontSize = 10.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                OutlinedButton(
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                GlassActionButton(
+                    text = "Cho phép",
+                    icon = Icons.Rounded.Add,
+                    accentColor = LiquidGlassColors.DnsPrimary,
                     onClick = onQuickAllow,
-                    border = BorderStroke(1.dp, CyberEmerald.copy(alpha = 0.5f)),
-                    contentPadding = PaddingValues(horizontal = 8.dp),
-                    modifier = Modifier.weight(1f).height(48.dp)
-                ) {
-                    Icon(Icons.Outlined.Add, contentDescription = "Cho phép tên miền", tint = CyberEmerald, modifier = Modifier.size(14.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("+ Cho phép", color = CyberEmerald, fontSize = 11.sp, maxLines = 1)
-                }
-                OutlinedButton(
+                    modifier = Modifier.weight(1f)
+                )
+                GlassActionButton(
+                    text = "Chặn",
+                    icon = Icons.Rounded.Block,
+                    accentColor = LiquidGlassColors.ErrorCoral,
                     onClick = onQuickBlock,
-                    border = BorderStroke(1.dp, AlertCrimson.copy(alpha = 0.5f)),
-                    contentPadding = PaddingValues(horizontal = 8.dp),
-                    modifier = Modifier.weight(1f).height(48.dp)
-                ) {
-                    Icon(Icons.Outlined.Block, contentDescription = "Chặn tên miền", tint = AlertCrimson, modifier = Modifier.size(14.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("+ Chặn", color = AlertCrimson, fontSize = 11.sp, maxLines = 1)
-                }
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }

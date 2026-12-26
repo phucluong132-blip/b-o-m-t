@@ -3,28 +3,29 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.BatteryAlert
-import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.rounded.BatteryAlert
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -37,18 +38,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.preferences.QuickPreset
-import com.example.ui.theme.AccentDns
-import com.example.ui.theme.AccentGame
-import com.example.ui.theme.DeepSlateSurface
-import com.example.ui.theme.ElevatedNavySurface
-import com.example.ui.theme.SubtleBorderNavy
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
+import com.example.ui.components.GlassActionButton
+import com.example.ui.components.GlassCard
+import com.example.ui.theme.LiquidGlassColors
 
 /**
- * Lightweight 3-step first-launch guide (no splash screen delay, skippable immediately).
+ * Sleek Liquid Glass Bottom Sheet 3-step onboarding (gentle scrim keeps backdrop legible).
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OnboardingDialog(
     onComplete: (QuickPreset?) -> Unit
@@ -56,119 +55,141 @@ fun OnboardingDialog(
     var step by remember { mutableIntStateOf(0) }
     var chosenPreset by remember { mutableStateOf(QuickPreset.DAILY) }
     val presetChoices = remember { listOf(QuickPreset.DAILY, QuickPreset.FAMILY, QuickPreset.GAMING) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    AlertDialog(
+    ModalBottomSheet(
         onDismissRequest = { onComplete(null) },
-        containerColor = DeepSlateSurface,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val icon = when (step) {
-                    0 -> Icons.Outlined.Shield
-                    1 -> Icons.Outlined.BatteryAlert
-                    else -> Icons.Outlined.Tune
+        sheetState = sheetState,
+        containerColor = Color(0xEC0C1422),
+        scrimColor = LiquidGlassColors.GlassScrim
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val icon = when (step) {
+                        0 -> Icons.Rounded.Shield
+                        1 -> Icons.Rounded.BatteryAlert
+                        else -> Icons.Rounded.Tune
+                    }
+                    Icon(icon, contentDescription = null, tint = LiquidGlassColors.DnsPrimary, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = when (step) {
+                            0 -> "Riêng tư & Cục bộ"
+                            1 -> "Pin & Private DNS"
+                            else -> "Cấu hình khởi đầu"
+                        },
+                        color = LiquidGlassColors.TextPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
-                Icon(icon, contentDescription = null, tint = AccentDns, modifier = Modifier.size(22.dp))
-                Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = when (step) {
-                        0 -> "Riêng tư & Cục bộ (1/3)"
-                        1 -> "Pin & Private DNS (2/3)"
-                        else -> "Chọn cấu hình khởi đầu (3/3)"
-                    },
-                    color = TextPrimary,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    text = "${step + 1}/3",
+                    color = LiquidGlassColors.DnsPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                when (step) {
-                    0 -> {
+
+            when (step) {
+                0 -> {
+                    GlassCard(cornerRadius = 18.dp, contentPadding = PaddingValues(14.dp)) {
                         Text(
-                            text = "LDP VPN chạy hoàn toàn cục bộ trên thiết bị, không quảng cáo, không thu thập lịch sử duyệt web và không tự cập nhật ngầm.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
+                            text = "LDP VPN chạy cục bộ trên máy, không quảng cáo, không theo dõi lịch sử web và không tự cập nhật ngầm.",
+                            color = LiquidGlassColors.TextSecondary,
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp
                         )
+                        Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "Mọi ứng dụng đều dùng chung 1 danh sách \"Ứng dụng được bỏ qua\" (addDisallowedApplication) để dễ kiểm soát và không gây nhầm lẫn.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextPrimary
-                        )
-                    }
-                    1 -> {
-                        Text(
-                            text = "• Nên TẮT \"DNS riêng tư (Private DNS)\" trong cài đặt Android 9+ để tránh bỏ qua bộ lọc DNS của LDP VPN.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextPrimary
-                        )
-                        Text(
-                            text = "• Nếu dùng máy Xiaomi/OPPO/vivo/Samsung, hãy cấp quyền \"Không tối ưu pin\" trong tab Cài đặt để tránh bị ngắt VPN khi khóa màn hình.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
+                            text = "Dùng duy nhất 1 danh sách \"Ứng dụng được bỏ qua\" (addDisallowedApplication) cho cả 3 chế độ.",
+                            color = LiquidGlassColors.TextPrimary,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp
                         )
                     }
-                    else -> {
+                }
+                1 -> {
+                    GlassCard(cornerRadius = 18.dp, accentColor = LiquidGlassColors.GamePrimary, contentPadding = PaddingValues(14.dp)) {
                         Text(
-                            text = "Chọn nhanh một chế độ ban đầu (có thể đổi bất cứ lúc nào):",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
+                            text = "• Nên TẮT \"Private DNS\" ép tên máy chủ trong Android 9+ để bộ lọc DNS hoạt động đầy đủ.",
+                            color = LiquidGlassColors.TextPrimary,
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp
                         )
-                        presetChoices.forEach { preset ->
-                            val selected = preset == chosenPreset
-                            val accent = if (preset == QuickPreset.GAMING) AccentGame else AccentDns
-                            Surface(
-                                color = if (selected) accent.copy(alpha = 0.16f) else ElevatedNavySurface,
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, if (selected) accent else SubtleBorderNavy),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("onboarding_preset_${preset.name.lowercase()}")
-                                    .clickable { chosenPreset = preset }
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Text(
-                                        text = preset.labelVi,
-                                        color = if (selected) accent else TextPrimary,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = preset.subtitleVi,
-                                        color = TextSecondary,
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "• Cấp quyền \"Không tối ưu pin\" trong tab Cài đặt để tránh bị hệ điều hành ngắt VPN khi khóa màn hình.",
+                            color = LiquidGlassColors.TextSecondary,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp
+                        )
+                    }
+                }
+                else -> {
+                    presetChoices.forEach { preset ->
+                        val selected = preset == chosenPreset
+                        val accent = if (preset == QuickPreset.GAMING) LiquidGlassColors.GamePrimary else LiquidGlassColors.DnsPrimary
+                        Surface(
+                            color = if (selected) accent.copy(alpha = 0.16f) else LiquidGlassColors.GlassBase,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, if (selected) accent else Color.White.copy(alpha = 0.14f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("onboarding_preset_${preset.name.lowercase()}")
+                                .clickable { chosenPreset = preset }
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Text(
+                                    text = preset.labelVi,
+                                    color = if (selected) accent else LiquidGlassColors.TextPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = preset.subtitleVi,
+                                    color = LiquidGlassColors.TextMuted,
+                                    fontSize = 13.sp
+                                )
                             }
                         }
                     }
                 }
             }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = { onComplete(null) },
-                modifier = Modifier.height(48.dp).testTag("onboarding_skip_button")
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Bỏ qua", color = TextSecondary)
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (step < 2) step++ else onComplete(chosenPreset)
-                },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = AccentDns.copy(alpha = 0.2f),
-                    contentColor = AccentDns
-                ),
-                border = BorderStroke(1.dp, AccentDns.copy(alpha = 0.7f)),
-                modifier = Modifier.height(48.dp).testTag("onboarding_next_button")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(if (step < 2) "Tiếp theo" else "Bắt đầu", color = Color(0xFF4ADE80), fontWeight = FontWeight.SemiBold)
+                TextButton(
+                    onClick = { onComplete(null) },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("onboarding_skip_button")
+                ) {
+                    Text("Bỏ qua", color = LiquidGlassColors.TextSecondary, fontSize = 14.sp)
                 }
+                Spacer(Modifier.weight(1f))
+                GlassActionButton(
+                    text = if (step < 2) "Tiếp theo" else "Bắt đầu",
+                    filled = true,
+                    accentColor = LiquidGlassColors.DnsPrimary,
+                    onClick = { if (step < 2) step++ else onComplete(chosenPreset) },
+                    modifier = Modifier.width(150.dp),
+                    testTag = "onboarding_next_button"
+                )
             }
+            Spacer(Modifier.height(10.dp))
         }
-    )
+    }
 }

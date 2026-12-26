@@ -195,6 +195,7 @@ class VpnNetworkMonitor(
     }
 
     private fun isCaptivePortalCap(caps: NetworkCapabilities): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
     }
 

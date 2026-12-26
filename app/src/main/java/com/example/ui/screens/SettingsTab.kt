@@ -1,49 +1,33 @@
 package com.example.ui.screens
 
-import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.AddToHomeScreen
-import androidx.compose.material.icons.outlined.BatteryAlert
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Dns
-import androidx.compose.material.icons.outlined.DoNotDisturbOn
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.HealthAndSafety
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.PowerSettingsNew
-import androidx.compose.material.icons.outlined.SettingsEthernet
-import androidx.compose.material.icons.outlined.Upload
+import androidx.compose.material.icons.rounded.BatterySaver
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,30 +49,31 @@ import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.data.preferences.DnsProtocol
 import com.example.data.preferences.DnsProvider
+import com.example.data.preferences.WgMtuMode
+import com.example.data.preferences.WireGuardProfile
 import com.example.system.AppHealthHelper
-import com.example.system.OemBatteryHelper
-import com.example.system.PinLockManager
-import com.example.ui.theme.AccentDns
-import com.example.ui.theme.AccentError
-import com.example.ui.theme.AccentGame
-import com.example.ui.theme.AccentWireGuard
-import com.example.ui.theme.DeepSlateSurface
-import com.example.ui.theme.ElevatedNavySurface
-import com.example.ui.theme.SubtleBorderNavy
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
+import com.example.ui.components.GlassActionButton
+import com.example.ui.components.GlassCard
+import com.example.ui.components.GlassCollapsibleCard
+import com.example.ui.components.GlassSegmentedPill
+import com.example.ui.theme.LiquidGlassColors
+import com.example.ui.theme.tabularTextStyle
 import com.example.ui.viewmodel.MainUiState
-
-private enum class PartialResetAction(val title: String, val message: String) {
-    RULES("Xóa quy tắc tên miền riêng?", "Chỉ xóa toàn bộ Luôn cho phép và Luôn chặn. Giữ nguyên DNS, Game và WireGuard."),
-    DNS("Đặt lại DNS & giao thức?", "Đưa DNS chính, DNS dự phòng, Fail-Closed và cấu hình Wi-Fi/4G về mặc định."),
-    PRESET_SCHEDULES("Đặt lại Preset & khung giờ?", "Đặt lại preset Hàng ngày và xóa toàn bộ khung giờ tập trung."),
-    HISTORY_STATS("Xóa lịch sử & thống kê?", "Xóa 10 lần đo chẩn đoán gần nhất và biểu đồ 7/30 ngày.")
-}
 
 @Composable
 fun SettingsTab(
     state: MainUiState,
+    onSelectDnsProtocol: (DnsProtocol) -> Unit,
+    onSelectSecondaryDns: (DnsProvider?) -> Unit,
+    onImportWgFile: () -> Unit,
+    onSaveWgProfile: (String?, String, String, String) -> String?,
+    onSelectWgProfile: (String) -> Unit,
+    onDuplicateWgProfile: (String) -> Unit,
+    onDeleteWgProfile: (String) -> Unit,
+    onQuickProbeWg: (String) -> Unit,
+    onToggleWgFilterDns: (Boolean) -> Unit,
+    onToggleWgKeepAlive: (Boolean) -> Unit,
+    onSelectWgMtu: (WgMtuMode) -> Unit,
     onOpenPrivateDnsSettings: () -> Unit,
     onOpenDndSettings: () -> Unit,
     onOpenBatteryOptimization: () -> Unit,
@@ -98,11 +84,18 @@ fun SettingsTab(
     onToggleNotifAlerts: (Boolean) -> Unit,
     onToggleNotifDangerous: (Boolean) -> Unit,
     onToggleStrictFailClosed: (Boolean) -> Unit,
-    onToggleNetworkProfileOverride: (Boolean) -> Unit,
-    onSetWifiDnsProfile: (DnsProvider, DnsProtocol) -> Unit,
-    onSetCellularDnsProfile: (DnsProvider, DnsProtocol) -> Unit,
-    onSetupPin: (String) -> String?,
-    onDisablePin: (String) -> PinLockManager.VerifyOutcome,
+    onToggleDnsLogEnabled: (Boolean) -> Unit,
+    onSelectDnsLogCapacity: (Int) -> Unit,
+    onExportDnsLogTxt: () -> Unit,
+    onExportDnsLogCsv: () -> Unit,
+    onDnsLogDialogOpenChanged: (Boolean) -> Unit,
+    onClearDnsLog: () -> Unit,
+    onQuickAllowDomain: (String) -> Unit,
+    onQuickBlockDomain: (String) -> Unit,
+    onCheckLeak: () -> Unit,
+    onRaceDnsNow: () -> Unit,
+    onMeasureNetwork: () -> Unit,
+    onToggleBlockIpv6Leak: (Boolean) -> Unit,
     onRequestAddQsTile: () -> Unit,
     onExportBackupJson: () -> Unit,
     onImportBackupJson: () -> Unit,
@@ -110,7 +103,6 @@ fun SettingsTab(
     onDismissBackupPreview: () -> Unit,
     onResetCustomRules: () -> Unit,
     onResetDnsProtocol: () -> Unit,
-    onResetPresetSchedules: () -> Unit,
     onResetHistoryStats: () -> Unit,
     onClearDnsCacheOnly: () -> Unit,
     onClearBlocklistCacheOnly: () -> Unit,
@@ -118,139 +110,78 @@ fun SettingsTab(
     onExportDiagnosticReport: () -> Unit,
     onEmergencyStopAndClear: () -> Unit
 ) {
-    val oemGuide = remember { OemBatteryHelper.getGuide(isVi = true) }
-    var showPinSetupDialog by remember { mutableStateOf(false) }
-    var showPinDisableDialog by remember { mutableStateOf(false) }
-    var pendingReset by remember { mutableStateOf<PartialResetAction?>(null) }
-    var showOssLicenses by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    var advancedExpanded by rememberSaveable { mutableStateOf(false) }
+    var showWgEditor by remember { mutableStateOf(false) }
+    var editingWgProfile by remember { mutableStateOf<WireGuardProfile?>(null) }
+    var showDnsLogDialog by remember { mutableStateOf(false) }
+    var showLicenses by remember { mutableStateOf(false) }
+    var confirmResetAction by remember { mutableStateOf<Triple<String, String, () -> Unit>?>(null) }
+    val apkSha256 = remember { AppHealthHelper.readInstalledApkSha256(context) }
 
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 640.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                .widthIn(max = 600.dp)
+                .align(Alignment.TopCenter),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 112.dp + navBarBottom),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item {
+            item(key = "header") {
                 Text(
                     text = "Cài đặt",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary
+                    color = LiquidGlassColors.TextPrimary,
+                    fontSize = 23.sp,
+                    fontWeight = FontWeight.Bold
                 )
             }
 
-            // Card 1: Giao thức, Fail-Closed & Wi-Fi / 4G tự động
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = DeepSlateSurface),
-                    border = BorderStroke(1.dp, SubtleBorderNavy),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.Dns, contentDescription = "Giao thức và ổn định mạng", tint = AccentDns, modifier = Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Giao thức & Ổn định mạng", style = MaterialTheme.typography.titleSmall, color = TextPrimary, fontWeight = FontWeight.SemiBold)
+            // 1. Giao thức DNS (DoH / DoT / UDP + DNS dự phòng)
+            item(key = "dns_protocol") {
+                GlassCard(cornerRadius = 22.dp, accentColor = LiquidGlassColors.DnsPrimary) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Rounded.Dns, contentDescription = null, tint = LiquidGlassColors.DnsPrimary, modifier = Modifier.size(20.dp))
+                            Text("Giao thức DNS", color = LiquidGlassColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         }
+                        GlassSegmentedPill(
+                            labels = DnsProtocol.entries.map { it.shortLabel },
+                            selectedIndex = DnsProtocol.entries.indexOf(state.prefs.dnsProtocol).coerceAtLeast(0),
+                            accentForIndex = { LiquidGlassColors.DnsPrimary },
+                            testTags = DnsProtocol.entries.map { "settings_proto_${it.name.lowercase()}" },
+                            onSelect = { onSelectDnsProtocol(DnsProtocol.entries[it]) }
+                        )
                         Text(
-                            text = "DNS: ${state.prefs.dnsProvider.label} • ${state.prefs.dnsProtocol.shortLabel} • " +
-                                (if (state.prefs.blockIpv6DnsLeak) "Chặn AAAA bật" else "Chặn AAAA tắt"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
+                            text = "DNS dự phòng (tự chuyển khi lỗi mạng):",
+                            color = LiquidGlassColors.TextMuted,
+                            fontSize = 13.sp
                         )
-                        ToggleSettingRow(
-                            title = "Fail-Closed nghiêm ngặt",
-                            subtitle = "Khi chọn DoH/DoT, KHÔNG tự hạ xuống UDP/53 thường nếu lỗi (chỉ thử máy chủ dự phòng mã hóa)",
-                            checked = state.prefs.strictFailClosed,
-                            testTag = "toggle_strict_fail_closed",
-                            onCheckedChange = onToggleStrictFailClosed
-                        )
-                        HorizontalDivider(color = SubtleBorderNavy)
-                        ToggleSettingRow(
-                            title = "Tách cấu hình DNS riêng Wi-Fi / 4G-5G",
-                            subtitle = "Tự áp dụng máy chủ & giao thức phù hợp khi đổi mạng (không cần quyền Vị trí/SSID)",
-                            checked = state.prefs.networkProfileOverrideEnabled,
-                            testTag = "toggle_network_profile_override",
-                            onCheckedChange = onToggleNetworkProfileOverride
-                        )
-                        if (state.prefs.networkProfileOverrideEnabled) {
-                            NetworkOverrideSection(
-                                title = "Wi-Fi",
-                                provider = state.prefs.wifiDnsProvider,
-                                protocol = state.prefs.wifiDnsProtocol,
-                                onChange = onSetWifiDnsProfile
-                            )
-                            NetworkOverrideSection(
-                                title = "Di động (4G/5G)",
-                                provider = state.prefs.cellularDnsProvider,
-                                protocol = state.prefs.cellularDnsProtocol,
-                                onChange = onSetCellularDnsProfile
-                            )
-                        }
-                        HorizontalDivider(color = SubtleBorderNavy)
-                        val pdnsLabel = when {
-                            !state.privateDns.isSupported -> "Private DNS hệ thống: Không hỗ trợ trên Android dưới 9"
-                            state.privateDns.systemPrivateDnsActive ->
-                                "Private DNS hệ thống: ĐANG BẬT (${state.privateDns.systemPrivateDnsHost.ifBlank { "Tự động" }})"
-                            else -> "Private DNS hệ thống: Đang tắt (Tốt cho bộ lọc DNS)"
-                        }
-                        Text(
-                            text = pdnsLabel,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (state.privateDns.systemPrivateDnsActive) AccentGame else AccentDns
-                        )
-                        OutlinedButton(
-                            onClick = onOpenPrivateDnsSettings,
-                            border = BorderStroke(1.dp, if (state.privateDns.systemPrivateDnsActive) AccentGame.copy(alpha = 0.65f) else SubtleBorderNavy),
-                            modifier = Modifier.height(48.dp).testTag("open_private_dns_button")
-                        ) {
-                            Icon(Icons.Outlined.SettingsEthernet, contentDescription = "Mở cài đặt mạng", tint = if (state.privateDns.systemPrivateDnsActive) AccentGame else TextPrimary, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Mở cài đặt mạng / DNS", color = if (state.privateDns.systemPrivateDnsActive) AccentGame else TextPrimary, fontSize = 12.sp)
-                        }
-                    }
-                }
-            }
-
-            // Card 2: Khóa PIN cục bộ bảo vệ cấu hình lọc
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = DeepSlateSurface),
-                    border = BorderStroke(1.dp, SubtleBorderNavy),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.Lock, contentDescription = "Khóa PIN bảo vệ", tint = if (state.isPinEnabled) AccentDns else TextSecondary, modifier = Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Khóa PIN bảo vệ cài đặt lọc", style = MaterialTheme.typography.titleSmall, color = TextPrimary, fontWeight = FontWeight.SemiBold)
-                        }
-                        Text(
-                            text = if (state.isPinEnabled) "Đang BẬT (SHA-256 + salt ngẫu nhiên). Cần nhập PIN khi sửa bộ lọc, quy tắc, Blocklist, SafeSearch, khung giờ hoặc tắt Family."
-                            else "Đang TẮT. Có thể đặt PIN 4–6 số cục bộ để khóa trẻ em/người khác sửa bộ lọc.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { showPinSetupDialog = true },
-                                colors = ButtonDefaults.buttonColors(containerColor = AccentDns.copy(alpha = 0.16f), contentColor = AccentDns),
-                                border = BorderStroke(1.dp, AccentDns.copy(alpha = 0.6f)),
-                                modifier = Modifier.weight(1f).height(48.dp).testTag("setup_pin_button")
-                            ) {
-                                Text(if (state.isPinEnabled) "Đổi PIN" else "Đặt PIN", fontSize = 12.sp)
-                            }
-                            if (state.isPinEnabled) {
-                                OutlinedButton(
-                                    onClick = { showPinDisableDialog = true },
-                                    border = BorderStroke(1.dp, AccentError.copy(alpha = 0.6f)),
-                                    modifier = Modifier.weight(1f).height(48.dp).testTag("disable_pin_button")
+                        val backupChoices = listOf<DnsProvider?>(null, DnsProvider.CLOUDFLARE, DnsProvider.QUAD9, DnsProvider.GOOGLE)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            backupChoices.forEach { bp ->
+                                val sel = state.prefs.secondaryDnsProvider == bp
+                                val label = bp?.label?.substringBefore(' ') ?: "Tự động"
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .clickable { onSelectSecondaryDns(bp) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (sel) LiquidGlassColors.DnsPrimary.copy(alpha = 0.22f) else Color(0x55060C16),
+                                    border = BorderStroke(1.dp, if (sel) LiquidGlassColors.DnsPrimary else Color.White.copy(alpha = 0.14f))
                                 ) {
-                                    Text("Tắt PIN", color = Color(0xFFFCA5A5), fontSize = 12.sp)
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                                        Text(
+                                            text = label,
+                                            color = if (sel) LiquidGlassColors.DnsGlow else LiquidGlassColors.TextSecondary,
+                                            fontSize = 13.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -258,294 +189,400 @@ fun SettingsTab(
                 }
             }
 
-            // Card 3: Thông báo
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = DeepSlateSurface),
-                    border = BorderStroke(1.dp, SubtleBorderNavy),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.Notifications, contentDescription = "Thông báo", tint = AccentWireGuard, modifier = Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Thông báo", style = MaterialTheme.typography.titleSmall, color = TextPrimary, fontWeight = FontWeight.SemiBold)
+            // 2. Quản lý hồ sơ WireGuard
+            item(key = "wg_profiles") {
+                GlassCard(cornerRadius = 22.dp, accentColor = LiquidGlassColors.WgPrimary) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Rounded.VpnKey, contentDescription = null, tint = LiquidGlassColors.WgPrimary, modifier = Modifier.size(20.dp))
+                            Text("Quản lý hồ sơ WireGuard", color = LiquidGlassColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         }
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            Text(
-                                text = if (state.hasNotifPermission) "Quyền thông báo (Android 13+): Đã cấp"
-                                else "Quyền thông báo (Android 13+): Chưa cấp (VPN vẫn chạy bình thường)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (state.hasNotifPermission) AccentDns else AccentGame
+                        WireGuardProfilesList(
+                            profilesState = state.wgProfiles,
+                            activeFilterDnsIp = if (state.prefs.wgForceFilterDns) state.prefs.wgFilterDnsProvider.primaryIp else null,
+                            isProbing = state.isProbingWg,
+                            probeMessage = state.wgProbeMessage,
+                            onSelectProfile = onSelectWgProfile,
+                            onAddProfile = { editingWgProfile = null; showWgEditor = true },
+                            onImportFile = onImportWgFile,
+                            onEditProfile = { editingWgProfile = it; showWgEditor = true },
+                            onDuplicateProfile = onDuplicateWgProfile,
+                            onDeleteProfile = onDeleteWgProfile,
+                            onQuickProbe = onQuickProbeWg
+                        )
+                        if (state.wgProfiles.profiles.isNotEmpty()) {
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                            ToggleSettingRow(
+                                title = "Giữ kết nối 4G (Keepalive 25s)",
+                                subtitle = "Chống rớt hầm qua CGNAT",
+                                checked = state.prefs.wgKeepAlive25s,
+                                accentColor = LiquidGlassColors.WgPrimary,
+                                testTag = "toggle_wg_keepalive_25s",
+                                onCheckedChange = onToggleWgKeepAlive
+                            )
+                            ToggleSettingRow(
+                                title = "Ép DNS lọc trong WireGuard",
+                                subtitle = "Dùng ${state.prefs.wgFilterDnsProvider.label}",
+                                checked = state.prefs.wgForceFilterDns,
+                                accentColor = LiquidGlassColors.WgPrimary,
+                                testTag = "toggle_wg_filter_dns",
+                                onCheckedChange = onToggleWgFilterDns
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                WgMtuMode.entries.forEach { m ->
+                                    val sel = state.prefs.wgMtuMode == m
+                                    Surface(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .clickable { onSelectWgMtu(m) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (sel) LiquidGlassColors.WgPrimary.copy(alpha = 0.22f) else Color(0x55060C16),
+                                        border = BorderStroke(1.dp, if (sel) LiquidGlassColors.WgPrimary else Color.White.copy(alpha = 0.14f))
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = m.labelVi,
+                                                color = if (sel) LiquidGlassColors.WgGlow else LiquidGlassColors.TextSecondary,
+                                                fontSize = 13.sp,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Thông báo phiên (3 kênh gọn, Đầy đủ / Siêu gọn)
+            item(key = "notifications") {
+                GlassCard(cornerRadius = 22.dp, accentColor = LiquidGlassColors.DnsPrimary) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Rounded.Notifications, contentDescription = null, tint = LiquidGlassColors.DnsPrimary, modifier = Modifier.size(20.dp))
+                            Text("Thông báo phiên", color = LiquidGlassColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        if (!state.hasNotifPermission) {
+                            GlassActionButton(
+                                text = "Cấp quyền thông báo VPN",
+                                accentColor = LiquidGlassColors.WarningAmber,
+                                onClick = onRequestNotifPermission,
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !state.hasNotifPermission) {
-                                Button(
-                                    onClick = onRequestNotifPermission,
-                                    colors = ButtonDefaults.buttonColors(containerColor = AccentDns.copy(alpha = 0.18f), contentColor = AccentDns),
-                                    border = BorderStroke(1.dp, AccentDns.copy(alpha = 0.65f)),
-                                    contentPadding = PaddingValues(horizontal = 10.dp),
-                                    modifier = Modifier.weight(1f).height(48.dp).testTag("grant_notif_permission_button")
-                                ) { Text("Cấp quyền", fontSize = 12.sp, maxLines = 1) }
-                            }
-                            OutlinedButton(
-                                onClick = onOpenNotificationSettings,
-                                border = BorderStroke(1.dp, SubtleBorderNavy),
-                                contentPadding = PaddingValues(horizontal = 10.dp),
-                                modifier = Modifier.weight(1f).height(48.dp).testTag("open_notif_settings_button")
-                            ) { Text("Kênh thông báo", color = TextPrimary, fontSize = 12.sp, maxLines = 1) }
-                        }
-                        HorizontalDivider(color = SubtleBorderNavy)
-                        ToggleSettingRow("Hiện số liệu trực tiếp trên thông báo VPN", "Kênh im lặng, riêng tư trên màn khóa", state.prefs.notifShowLiveStats, "toggle_notif_live_stats", onToggleNotifLiveStats)
-                        HorizontalDivider(color = SubtleBorderNavy)
-                        ToggleSettingRow("Cảnh báo sự cố & hẹn giờ", "Private DNS, Captive Portal, mất kết nối >18s", state.prefs.notifAlertsEnabled, "toggle_notif_alerts", onToggleNotifAlerts)
-                        HorizontalDivider(color = SubtleBorderNavy)
-                        ToggleSettingRow("Cảnh báo gộp khi chặn Lừa đảo / Cá cược", "Mặc định tắt • Tối đa 1 lần/phút (không báo QC)", state.prefs.notifDangerousAlertsEnabled, "toggle_notif_dangerous", onToggleNotifDangerous)
-                    }
-                }
-            }
-
-            // Card 4: Lối tắt hệ thống
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = DeepSlateSurface),
-                    border = BorderStroke(1.dp, SubtleBorderNavy),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Lối tắt hệ thống", style = MaterialTheme.typography.titleSmall, color = TextPrimary, fontWeight = FontWeight.SemiBold)
-                        OutlinedButton(
-                            onClick = onRequestAddQsTile,
-                            border = BorderStroke(1.dp, AccentDns.copy(alpha = 0.6f)),
-                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("add_qs_tile_button")
-                        ) {
-                            Icon(Icons.AutoMirrored.Outlined.AddToHomeScreen, contentDescription = "Thêm ô nhanh", tint = AccentDns, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Thêm ô vào thanh thông báo (Quick Tile)", color = AccentDns, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = onOpenDndSettings, border = BorderStroke(1.dp, SubtleBorderNavy), modifier = Modifier.weight(1f).height(48.dp).testTag("open_dnd_button")) {
-                                Icon(Icons.Outlined.DoNotDisturbOn, contentDescription = "Không làm phiền", tint = TextPrimary, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Không làm phiền", color = TextPrimary, fontSize = 12.sp, maxLines = 1)
-                            }
-                            OutlinedButton(onClick = onOpenPrivateDnsSettings, border = BorderStroke(1.dp, SubtleBorderNavy), modifier = Modifier.weight(1f).height(48.dp).testTag("open_network_shortcut_button")) {
-                                Icon(Icons.Outlined.SettingsEthernet, contentDescription = "Mạng / DNS", tint = TextPrimary, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Mạng / DNS", color = TextPrimary, fontSize = 12.sp, maxLines = 1)
-                            }
+                        GlassSegmentedPill(
+                            labels = listOf("Đầy đủ", "Siêu gọn"),
+                            selectedIndex = if (state.prefs.notifShowLiveStats) 0 else 1,
+                            accentForIndex = { LiquidGlassColors.DnsPrimary },
+                            onSelect = { onToggleNotifLiveStats(it == 0) },
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                        ToggleSettingRow(
+                            title = "Cảnh báo sự cố & hẹn giờ",
+                            subtitle = "Private DNS, Captive Portal, mất mạng",
+                            checked = state.prefs.notifAlertsEnabled,
+                            testTag = "toggle_notif_alerts",
+                            onCheckedChange = onToggleNotifAlerts
+                        )
+                        ToggleSettingRow(
+                            title = "Cảnh báo Lừa đảo / Cá cược",
+                            subtitle = "Tối đa 1 lần/phút (không báo QC)",
+                            checked = state.prefs.notifDangerousAlertsEnabled,
+                            testTag = "toggle_notif_dangerous",
+                            onCheckedChange = onToggleNotifDangerous
+                        )
+                        TextButton(onClick = onOpenNotificationSettings, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text("Mở cài đặt thông báo hệ thống", color = LiquidGlassColors.DnsPrimary, fontSize = 13.sp)
                         }
                     }
                 }
             }
 
-            // Card 5: Sức khỏe ứng dụng & Báo cáo chẩn đoán ẩn danh
-            item {
-                val health = state.appHealth
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = DeepSlateSurface),
-                    border = BorderStroke(1.dp, SubtleBorderNavy),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Outlined.HealthAndSafety, contentDescription = "Sức khỏe ứng dụng", tint = AccentDns, modifier = Modifier.size(20.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Sức khỏe ứng dụng", style = MaterialTheme.typography.titleSmall, color = TextPrimary, fontWeight = FontWeight.SemiBold)
-                            }
-                            TextButton(onClick = onRefreshHealth, modifier = Modifier.height(48.dp)) {
-                                Text("Làm mới", color = AccentDns, fontSize = 12.sp)
-                            }
-                        }
-                        if (health != null) {
-                            Text("RAM thực tế: JVM ${health.jvmUsedMb} MB • Native ${health.nativeHeapMb} MB", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
-                            Text("Dung lượng: Dữ liệu ${AppHealthHelper.formatBytes(health.filesDirBytes)} • Cache ${AppHealthHelper.formatBytes(health.cacheDirBytes)} • Blocklist ${AppHealthHelper.formatBytes(health.blocklistDiskBytes)}", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                            Text("Cache DNS: ${health.dnsCacheEntries} mục • NetworkCallback: ${if (health.networkCallbackActive) "Hoạt động" else "Chờ"} • WireGuard ${health.wireGuardVersion}", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = onClearDnsCacheOnly, border = BorderStroke(1.dp, SubtleBorderNavy), modifier = Modifier.weight(1f).height(48.dp).testTag("clear_dns_cache_only_button")) {
-                                Text("Xóa cache DNS", color = TextPrimary, fontSize = 11.sp, maxLines = 1)
-                            }
-                            OutlinedButton(onClick = onClearBlocklistCacheOnly, border = BorderStroke(1.dp, SubtleBorderNavy), modifier = Modifier.weight(1f).height(48.dp).testTag("clear_blocklist_cache_only_button")) {
-                                Text("Xóa Blocklist", color = TextPrimary, fontSize = 11.sp, maxLines = 1)
-                            }
-                        }
-                        OutlinedButton(
-                            onClick = onExportDiagnosticReport,
-                            border = BorderStroke(1.dp, AccentWireGuard.copy(alpha = 0.6f)),
-                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("export_diag_report_button")
-                        ) {
-                            Icon(Icons.Outlined.Description, contentDescription = "Xuất báo cáo chẩn đoán", tint = AccentWireGuard, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Xuất báo cáo chẩn đoán ẩn danh (.txt)", color = AccentWireGuard, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
+            // 4. Miễn trừ pin OEM & Private DNS
+            item(key = "battery_private_dns") {
+                val pDnsLabel = when {
+                    state.privateDns.isStrictMode -> "ĐANG ÉP (${state.privateDns.systemPrivateDnsHost}) — nên tắt"
+                    state.privateDns.isAutoMode -> "Tự động (bình thường)"
+                    else -> "Đã tắt (tốt)"
                 }
-            }
-
-            // Card 6: Pin, Sao lưu v2, Đặt lại từng phần & Thông tin
-            item {
-                val context = LocalContext.current
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = DeepSlateSurface),
-                    border = BorderStroke(1.dp, SubtleBorderNavy),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.BatteryAlert, contentDescription = "Pin và chạy nền", tint = if (state.isIgnoringBattery) AccentDns else AccentGame, modifier = Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Pin, Sao lưu v2 & Đặt lại (${oemGuide.vendorName})", style = MaterialTheme.typography.titleSmall, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Text(state.batteryStatusLabel.ifBlank { OemBatteryHelper.batteryStatusLabelVi(context) }, style = MaterialTheme.typography.bodySmall, color = if (state.isIgnoringBattery) AccentDns else AccentGame)
-                        Text(oemGuide.batteryStep, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                        Text(oemGuide.autoStartStep, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                        Text(OemBatteryHelper.ALWAYS_ON_VPN_NOTE_VI, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = onOpenBatteryOptimization, border = BorderStroke(1.dp, AccentDns.copy(alpha = 0.55f)), modifier = Modifier.weight(1f).height(48.dp).testTag("open_battery_button")) {
-                                Text("Cài đặt pin", color = AccentDns, fontSize = 12.sp, maxLines = 1)
-                            }
-                            OutlinedButton(onClick = onOpenOemAutoStart, border = BorderStroke(1.dp, SubtleBorderNavy), modifier = Modifier.weight(1f).height(48.dp).testTag("open_autostart_button")) {
-                                Text("Tự khởi chạy", color = TextPrimary, fontSize = 12.sp, maxLines = 1)
-                            }
-                        }
-
-                        HorizontalDivider(color = SubtleBorderNavy)
-                        Text("Sao lưu JSON v2 (tương thích v1 • KHÔNG chứa khóa bí mật hay PIN)", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = onExportBackupJson, border = BorderStroke(1.dp, AccentWireGuard.copy(alpha = 0.6f)), modifier = Modifier.weight(1f).height(48.dp).testTag("export_backup_json_button")) {
-                                Icon(Icons.Outlined.Upload, contentDescription = "Xuất JSON", tint = AccentWireGuard, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Xuất JSON", color = AccentWireGuard, fontSize = 12.sp, maxLines = 1)
-                            }
-                            OutlinedButton(onClick = onImportBackupJson, border = BorderStroke(1.dp, SubtleBorderNavy), modifier = Modifier.weight(1f).height(48.dp).testTag("import_backup_json_button")) {
-                                Icon(Icons.Outlined.Download, contentDescription = "Nhập JSON", tint = TextPrimary, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Nhập JSON", color = TextPrimary, fontSize = 12.sp, maxLines = 1)
-                            }
-                        }
-
-                        HorizontalDivider(color = SubtleBorderNavy)
-                        Text("Đặt lại từng phần (xác nhận 2 bước)", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(onClick = { pendingReset = PartialResetAction.RULES }, border = BorderStroke(1.dp, AccentError.copy(alpha = 0.45f)), contentPadding = PaddingValues(horizontal = 6.dp), modifier = Modifier.weight(1f).height(48.dp).testTag("reset_rules_button")) {
-                                Text("Quy tắc", color = Color(0xFFFCA5A5), fontSize = 11.sp, maxLines = 1)
-                            }
-                            OutlinedButton(onClick = { pendingReset = PartialResetAction.DNS }, border = BorderStroke(1.dp, AccentError.copy(alpha = 0.45f)), contentPadding = PaddingValues(horizontal = 6.dp), modifier = Modifier.weight(1f).height(48.dp).testTag("reset_dns_button")) {
-                                Text("DNS/Giao thức", color = Color(0xFFFCA5A5), fontSize = 11.sp, maxLines = 1)
-                            }
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(onClick = { pendingReset = PartialResetAction.PRESET_SCHEDULES }, border = BorderStroke(1.dp, AccentError.copy(alpha = 0.45f)), contentPadding = PaddingValues(horizontal = 6.dp), modifier = Modifier.weight(1f).height(48.dp).testTag("reset_preset_button")) {
-                                Text("Preset & Lịch", color = Color(0xFFFCA5A5), fontSize = 11.sp, maxLines = 1)
-                            }
-                            OutlinedButton(onClick = { pendingReset = PartialResetAction.HISTORY_STATS }, border = BorderStroke(1.dp, AccentError.copy(alpha = 0.45f)), contentPadding = PaddingValues(horizontal = 6.dp), modifier = Modifier.weight(1f).height(48.dp).testTag("reset_history_button")) {
-                                Text("Lịch sử/Thống kê", color = Color(0xFFFCA5A5), fontSize = 11.sp, maxLines = 1)
-                            }
-                        }
-
-                        HorizontalDivider(color = SubtleBorderNavy)
-                        Button(
-                            onClick = onEmergencyStopAndClear,
-                            colors = ButtonDefaults.buttonColors(containerColor = AccentError.copy(alpha = 0.18f), contentColor = Color(0xFFFCA5A5)),
-                            border = BorderStroke(1.dp, AccentError.copy(alpha = 0.65f)),
-                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_emergency_stop_button")
-                        ) {
-                            Icon(Icons.Outlined.PowerSettingsNew, contentDescription = "Ngắt VPN khẩn cấp", modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Khẩn cấp: Ngắt VPN & Xóa sạch cache", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-
-                        HorizontalDivider(color = SubtleBorderNavy)
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Outlined.Info, contentDescription = "Thông tin phiên bản", tint = TextSecondary, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "LDP VPN ${BuildConfig.VERSION_NAME} (b${BuildConfig.VERSION_CODE})",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = TextPrimary,
-                                    modifier = Modifier.testTag("app_version_text")
-                                )
-                            }
-                            TextButton(onClick = { showOssLicenses = true }, modifier = Modifier.height(48.dp)) {
-                                Text("Giấy phép OSS", color = AccentDns, fontSize = 11.sp)
-                            }
-                        }
-                        state.appHealth?.apkCertSha256?.let { sha ->
-                            Text("Chứng chỉ APK SHA-256: $sha", style = MaterialTheme.typography.labelSmall, color = TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val pDnsColor = when {
+                    state.privateDns.isStrictMode -> LiquidGlassColors.WarningAmber
+                    state.privateDns.isAutoMode -> LiquidGlassColors.InfoCyan
+                    else -> LiquidGlassColors.DnsPrimary
+                }
+                GlassCard(cornerRadius = 22.dp, accentColor = LiquidGlassColors.GamePrimary) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Rounded.BatterySaver, contentDescription = null, tint = LiquidGlassColors.GamePrimary, modifier = Modifier.size(20.dp))
+                            Text("Miễn trừ pin OEM & Private DNS", color = LiquidGlassColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         }
                         Text(
-                            text = "Không quảng cáo • Không tự cập nhật • Không ghi lịch sử tên miền xuống máy • Không dùng quyền CAMERA / QUERY_ALL_PACKAGES.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
+                            text = "Private DNS: $pDnsLabel",
+                            color = pDnsColor,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
                         )
+                        Text(
+                            text = "Tối ưu pin: ${state.batteryStatusLabel}",
+                            color = LiquidGlassColors.TextSecondary,
+                            fontSize = 13.sp
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            GlassActionButton(
+                                text = "Private DNS",
+                                accentColor = if (state.privateDns.isStrictMode) LiquidGlassColors.WarningAmber else LiquidGlassColors.DnsPrimary,
+                                onClick = onOpenPrivateDnsSettings,
+                                modifier = Modifier.weight(1f),
+                                testTag = "settings_private_dns"
+                            )
+                            GlassActionButton(
+                                text = "Miễn trừ pin",
+                                accentColor = LiquidGlassColors.GamePrimary,
+                                onClick = onOpenBatteryOptimization,
+                                modifier = Modifier.weight(1f),
+                                testTag = "settings_battery_opt"
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            GlassActionButton(text = "Tự khởi chạy", onClick = onOpenOemAutoStart, modifier = Modifier.weight(1f))
+                            GlassActionButton(text = "Không làm phiền", onClick = onOpenDndSettings, modifier = Modifier.weight(1f))
+                        }
+                        TextButton(onClick = onRequestAddQsTile, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text("Thêm nút bật nhanh vào thanh kéo xuống", color = LiquidGlassColors.DnsPrimary, fontSize = 13.sp)
+                        }
                     }
                 }
             }
 
-            item { Spacer(modifier = Modifier.height(8.dp)) }
+            // 5. CLOSED-BY-DEFAULT ACCORDION: Tùy chọn nâng cao
+            item(key = "acc_advanced_all") {
+                GlassCollapsibleCard(
+                    title = "Tùy chọn nâng cao",
+                    subtitle = "Nhật ký RAM, Kiểm tra rò rỉ / Đua DNS, Sao lưu JSON, Giới thiệu & SHA-256",
+                    expanded = advancedExpanded,
+                    accentColor = LiquidGlassColors.InfoCyan,
+                    testTag = "settings_acc_advanced",
+                    onToggle = {
+                        advancedExpanded = !advancedExpanded
+                        if (advancedExpanded) onRefreshHealth()
+                    }
+                ) {
+                    // Nhật ký DNS trên RAM (mặc định TẮT)
+                    ToggleSettingRow(
+                        title = "Nhật ký DNS trên RAM",
+                        subtitle = "Mặc định TẮT · Tự xóa khi tắt VPN",
+                        checked = state.prefs.dnsLogEnabled,
+                        accentColor = LiquidGlassColors.InfoCyan,
+                        testTag = "settings_toggle_dns_log",
+                        onCheckedChange = onToggleDnsLogEnabled
+                    )
+                    GlassActionButton(
+                        text = "Mở Nhật ký DNS (${state.dnsLogEntries.size})",
+                        icon = Icons.Rounded.Dns,
+                        accentColor = LiquidGlassColors.InfoCyan,
+                        onClick = { showDnsLogDialog = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "btn_open_dns_log"
+                    )
+
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+
+                    // Kiểm tra rò rỉ / Đua DNS / Đo mạng
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        GlassActionButton(
+                            text = if (state.isCheckingLeak) "Đang kiểm..." else "Kiểm tra rò DNS",
+                            accentColor = LiquidGlassColors.InfoCyan,
+                            isLoading = state.isCheckingLeak,
+                            onClick = onCheckLeak,
+                            modifier = Modifier.weight(1f)
+                        )
+                        GlassActionButton(
+                            text = if (state.runtime.isRacingDns) "Đang đua..." else "Đua DNS",
+                            icon = Icons.Rounded.Speed,
+                            accentColor = LiquidGlassColors.DnsPrimary,
+                            isLoading = state.runtime.isRacingDns,
+                            onClick = onRaceDnsNow,
+                            modifier = Modifier.weight(1f),
+                            testTag = "btn_race_dns"
+                        )
+                    }
+                    state.runtime.lastDnsRaceSummary?.let {
+                        Text(it, color = LiquidGlassColors.TextSecondary, fontSize = 13.sp)
+                    }
+                    state.dnsLeakResult?.let { leak ->
+                        Text(
+                            text = leak.summaryVi,
+                            color = if (leak.ipv6LeakDetected) LiquidGlassColors.WarningAmber else LiquidGlassColors.DnsPrimary,
+                            fontSize = 13.sp
+                        )
+                    }
+                    GlassActionButton(
+                        text = if (state.runtime.isMeasuringNetwork) "Đang đo mạng..." else "Đo mạng đa tầng",
+                        isLoading = state.runtime.isMeasuringNetwork,
+                        onClick = onMeasureNetwork,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    state.runtime.networkQuality?.let { nq ->
+                        if (nq.verdictVi.isNotBlank()) {
+                            Text(
+                                text = "${nq.verdictVi} (${nq.avgLatencyMs ?: "--"} ms · loss ${nq.packetLossPercent}%)",
+                                style = tabularTextStyle(MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp)),
+                                color = LiquidGlassColors.TextSecondary
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+
+                    ToggleSettingRow(
+                        title = "Chống rò rỉ DNS IPv6 (AAAA)",
+                        subtitle = "Trả NODATA cho AAAA tránh treo mạng IPv4",
+                        checked = state.prefs.blockIpv6DnsLeak,
+                        testTag = "toggle_block_ipv6_leak",
+                        onCheckedChange = onToggleBlockIpv6Leak
+                    )
+                    ToggleSettingRow(
+                        title = "Fail-Closed nghiêm ngặt",
+                        subtitle = "Không hạ về UDP/53 khi DoH/DoT lỗi",
+                        checked = state.prefs.strictFailClosed,
+                        testTag = "toggle_fail_closed",
+                        onCheckedChange = onToggleStrictFailClosed
+                    )
+
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+
+                    // Sao lưu JSON & Khẩn cấp: Ngắt VPN
+                    Text("Sao lưu JSON & Khẩn cấp", color = LiquidGlassColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        GlassActionButton(
+                            text = "Xuất JSON",
+                            filled = true,
+                            accentColor = LiquidGlassColors.DnsPrimary,
+                            onClick = onExportBackupJson,
+                            modifier = Modifier.weight(1f)
+                        )
+                        GlassActionButton(
+                            text = "Nhập JSON",
+                            onClick = onImportBackupJson,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        GlassActionButton(text = "Xóa cache DNS", onClick = onClearDnsCacheOnly, modifier = Modifier.weight(1f))
+                        GlassActionButton(text = "Xóa Blocklist", onClick = onClearBlocklistCacheOnly, modifier = Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        GlassActionButton(
+                            text = "Đặt lại quy tắc",
+                            accentColor = LiquidGlassColors.ErrorCoral,
+                            onClick = { confirmResetAction = Triple("Xóa quy tắc riêng?", "Xóa toàn bộ Cho phép / Luôn chặn.", onResetCustomRules) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        GlassActionButton(
+                            text = "Đặt lại DNS",
+                            accentColor = LiquidGlassColors.ErrorCoral,
+                            onClick = { confirmResetAction = Triple("Đặt lại DNS?", "Khôi phục DNS và giao thức mặc định.", onResetDnsProtocol) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    GlassActionButton(
+                        text = "Ngắt VPN khẩn cấp & xóa cache",
+                        accentColor = LiquidGlassColors.ErrorCoral,
+                        onClick = onEmergencyStopAndClear,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "btn_emergency_stop"
+                    )
+
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+
+                    // Giới thiệu & SHA-256 chữ ký APK
+                    Text("Giới thiệu & Chữ ký APK", color = LiquidGlassColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "LDP VPN v${BuildConfig.VERSION_NAME} (b${BuildConfig.VERSION_CODE}) · WireGuard ${AppHealthHelper.WIREGUARD_LIB_VERSION}",
+                        color = LiquidGlassColors.TextSecondary,
+                        fontSize = 13.sp
+                    )
+                    state.appHealth?.let { h ->
+                        Text(
+                            text = "Dữ liệu: ${AppHealthHelper.formatBytes(h.filesDirBytes)} · Cache: ${AppHealthHelper.formatBytes(h.cacheDirBytes)} · Blocklist: ${AppHealthHelper.formatBytes(h.blocklistDiskBytes)}",
+                            style = tabularTextStyle(MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp)),
+                            color = LiquidGlassColors.TextMuted
+                        )
+                    }
+                    GlassCard(
+                        cornerRadius = 14.dp,
+                        fillColor = Color(0x66060C16),
+                        contentPadding = PaddingValues(10.dp)
+                    ) {
+                        Text("SHA-256 chữ ký APK:", color = LiquidGlassColors.TextMuted, fontSize = 13.sp)
+                        Text(
+                            text = apkSha256,
+                            style = tabularTextStyle(MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp)),
+                            color = LiquidGlassColors.TextSecondary,
+                            lineHeight = 18.sp
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        GlassActionButton(text = "Xuất báo cáo .txt", onClick = onExportDiagnosticReport, modifier = Modifier.weight(1f))
+                        GlassActionButton(text = "Giấy phép OSS", accentColor = LiquidGlassColors.DnsPrimary, onClick = { showLicenses = true }, modifier = Modifier.weight(1f))
+                    }
+                    TextButton(
+                        onClick = { confirmResetAction = Triple("Xóa lịch sử?", "Xóa lịch sử chẩn đoán & thống kê đã lưu.", onResetHistoryStats) },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("Xóa lịch sử chẩn đoán", color = LiquidGlassColors.TextMuted, fontSize = 13.sp)
+                    }
+                }
+            }
         }
     }
 
-    if (showPinSetupDialog) {
-        PinPromptDialog(
-            title = if (state.isPinEnabled) "Đổi mã PIN bảo vệ" else "Đặt mã PIN bảo vệ",
-            isSetupMode = true,
-            onSetup = onSetupPin,
-            onSuccess = { showPinSetupDialog = false },
-            onDismiss = { showPinSetupDialog = false }
+    if (showDnsLogDialog) {
+        DnsLogDialog(
+            enabled = state.prefs.dnsLogEnabled,
+            capacity = state.prefs.dnsLogCapacity,
+            entries = state.dnsLogEntries,
+            topBlocked = state.dnsTopBlocked,
+            topQueried = state.dnsTopQueried,
+            onDialogOpenChanged = onDnsLogDialogOpenChanged,
+            onToggleEnabled = onToggleDnsLogEnabled,
+            onSelectCapacity = onSelectDnsLogCapacity,
+            onExportTxt = onExportDnsLogTxt,
+            onExportCsv = onExportDnsLogCsv,
+            onClear = onClearDnsLog,
+            onQuickAllow = onQuickAllowDomain,
+            onQuickBlock = onQuickBlockDomain,
+            onDismiss = { showDnsLogDialog = false }
         )
     }
 
-    if (showPinDisableDialog) {
-        PinPromptDialog(
-            title = "Nhập PIN hiện tại để tắt",
-            onVerify = onDisablePin,
-            onSuccess = { showPinDisableDialog = false },
-            onDismiss = { showPinDisableDialog = false }
+    if (showWgEditor) {
+        WireGuardProfileEditorDialog(
+            existing = editingWgProfile,
+            onDismiss = { showWgEditor = false; editingWgProfile = null },
+            onSave = { name, region, cfg -> onSaveWgProfile(editingWgProfile?.id, name, region, cfg) }
         )
     }
 
-    pendingReset?.let { action ->
-        ConfirmDestructiveDialog(
-            title = action.title,
-            message = action.message,
-            confirmLabel = "Xác nhận xóa",
-            onConfirm = {
-                when (action) {
-                    PartialResetAction.RULES -> onResetCustomRules()
-                    PartialResetAction.DNS -> onResetDnsProtocol()
-                    PartialResetAction.PRESET_SCHEDULES -> onResetPresetSchedules()
-                    PartialResetAction.HISTORY_STATS -> onResetHistoryStats()
-                }
-            },
-            onDismiss = { pendingReset = null }
-        )
-    }
-
-    if (showOssLicenses) {
+    confirmResetAction?.let { (title, message, action) ->
         AlertDialog(
-            onDismissRequest = { showOssLicenses = false },
-            containerColor = DeepSlateSurface,
-            title = { Text("Giấy phép mã nguồn mở", color = TextPrimary, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("• WireGuard Android Tunnel (1.0.20250531) — Apache-2.0", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                    Text("• OkHttp / Okio — Apache-2.0", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                    Text("• AndroidX Jetpack Compose & DataStore — Apache-2.0", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                    Text("• Kotlin Coroutines — Apache-2.0", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                }
-            },
+            onDismissRequest = { confirmResetAction = null },
+            containerColor = Color(0xF00E1626),
+            title = { Text(title, color = LiquidGlassColors.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
+            text = { Text(message, color = LiquidGlassColors.TextSecondary, fontSize = 14.sp) },
             confirmButton = {
-                TextButton(onClick = { showOssLicenses = false }, modifier = Modifier.height(48.dp)) {
-                    Text("Đóng", color = AccentDns)
+                GlassActionButton(
+                    text = "Xác nhận",
+                    filled = true,
+                    accentColor = LiquidGlassColors.ErrorCoral,
+                    onClick = { action(); confirmResetAction = null }
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmResetAction = null }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Hủy", color = LiquidGlassColors.TextSecondary, fontSize = 14.sp)
                 }
             }
         )
@@ -554,61 +591,49 @@ fun SettingsTab(
     state.backupPreview?.let { preview ->
         AlertDialog(
             onDismissRequest = onDismissBackupPreview,
-            containerColor = DeepSlateSurface,
-            title = { Text("Xác nhận khôi phục sao lưu", color = TextPrimary) },
-            text = { Text(preview.summaryVi, style = MaterialTheme.typography.bodySmall, color = TextSecondary) },
+            containerColor = Color(0xF00E1626),
+            title = { Text("Khôi phục sao lưu JSON?", color = LiquidGlassColors.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Text(
+                    text = "Schema v${preview.payload.schemaVersion}\n• ${preview.payload.customWhitelist.size} cho phép / ${preview.payload.customBlacklist.size} luôn chặn\n• ${preview.payload.focusSchedules.size} khung giờ tập trung",
+                    color = LiquidGlassColors.TextSecondary,
+                    fontSize = 14.sp
+                )
+            },
             confirmButton = {
-                TextButton(onClick = onConfirmBackupImport, modifier = Modifier.height(48.dp).testTag("confirm_backup_import_button")) {
-                    Text("Khôi phục", color = AccentDns, fontWeight = FontWeight.SemiBold)
-                }
+                GlassActionButton(
+                    text = "Khôi phục",
+                    filled = true,
+                    accentColor = LiquidGlassColors.DnsPrimary,
+                    onClick = onConfirmBackupImport
+                )
             },
             dismissButton = {
-                TextButton(onClick = onDismissBackupPreview, modifier = Modifier.height(48.dp)) {
-                    Text("Hủy", color = TextSecondary)
+                TextButton(onClick = onDismissBackupPreview, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Hủy", color = LiquidGlassColors.TextSecondary, fontSize = 14.sp)
                 }
             }
         )
     }
-}
 
-@Composable
-private fun NetworkOverrideSection(
-    title: String,
-    provider: DnsProvider,
-    protocol: DnsProtocol,
-    onChange: (DnsProvider, DnsProtocol) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("$title: ${provider.label} • ${protocol.shortLabel}", style = MaterialTheme.typography.labelSmall, color = AccentDns)
-        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(DnsProvider.ADGUARD_FAMILY, DnsProvider.CLOUDFLARE, DnsProvider.QUAD9, DnsProvider.ADGUARD).forEach { p ->
-                val sel = p == provider
-                Surface(
-                    color = if (sel) AccentDns.copy(alpha = 0.16f) else ElevatedNavySurface,
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, if (sel) AccentDns else SubtleBorderNavy),
-                    modifier = Modifier.height(48.dp).clickable { onChange(p, protocol) }
-                ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
-                        Text(p.label.substringBefore(' '), fontSize = 11.sp, color = if (sel) AccentDns else TextPrimary, maxLines = 1)
-                    }
+    if (showLicenses) {
+        AlertDialog(
+            onDismissRequest = { showLicenses = false },
+            containerColor = Color(0xF00E1626),
+            title = { Text("Giấy phép mã nguồn mở", color = LiquidGlassColors.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Text(
+                    text = "• WireGuard Android Tunnel (Apache 2.0)\n• OkHttp (Apache 2.0)\n• Kotlin Coroutines & AndroidX (Apache 2.0)\n• Jetpack Compose Material 3 (Apache 2.0)",
+                    color = LiquidGlassColors.TextSecondary,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showLicenses = false }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Đóng", color = LiquidGlassColors.DnsPrimary, fontSize = 14.sp)
                 }
             }
-        }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            DnsProtocol.entries.forEach { pr ->
-                val sel = pr == protocol
-                Surface(
-                    color = if (sel) AccentWireGuard.copy(alpha = 0.16f) else ElevatedNavySurface,
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, if (sel) AccentWireGuard else SubtleBorderNavy),
-                    modifier = Modifier.weight(1f).height(48.dp).clickable { onChange(provider, pr) }
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(pr.shortLabel, fontSize = 11.sp, color = if (sel) AccentWireGuard else TextSecondary, maxLines = 1)
-                    }
-                }
-            }
-        }
+        )
     }
 }

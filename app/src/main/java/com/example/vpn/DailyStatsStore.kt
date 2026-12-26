@@ -1,6 +1,7 @@
 package com.example.vpn
 
 import android.content.Context
+import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -68,7 +69,7 @@ class DailyStatsStore(
 
     fun flush() {
         synchronized(lock) {
-            prefs?.edit()?.putString(KEY_STATS, encodeJson(byDay.values.toList()))?.apply()
+            prefs?.edit { putString(KEY_STATS, encodeJson(byDay.values.toList())) }
             lastFlushMs = nowMsProvider()
         }
     }
@@ -91,7 +92,7 @@ class DailyStatsStore(
     fun clear() {
         synchronized(lock) {
             byDay.clear()
-            prefs?.edit()?.remove(KEY_STATS)?.apply()
+            prefs?.edit { remove(KEY_STATS) }
         }
     }
 
@@ -108,7 +109,7 @@ class DailyStatsStore(
     private fun maybeFlushLocked(force: Boolean) {
         val now = nowMsProvider()
         if (force || (now - lastFlushMs) >= FLUSH_INTERVAL_MS) {
-            prefs?.edit()?.putString(KEY_STATS, encodeJson(byDay.values.toList()))?.apply()
+            prefs?.edit { putString(KEY_STATS, encodeJson(byDay.values.toList())) }
             lastFlushMs = now
         }
     }

@@ -1,9 +1,11 @@
 package com.example.vpn
 
 import android.content.Context
+import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
+import java.util.Locale
 import java.util.UUID
 
 data class FocusSchedule(
@@ -24,7 +26,7 @@ data class FocusSchedule(
     companion object {
         fun formatMin(minuteOfDay: Int): String {
             val clamped = minuteOfDay.coerceIn(0, 1439)
-            return String.format("%02d:%02d", clamped / 60, clamped % 60)
+            return String.format(Locale.US, "%02d:%02d", clamped / 60, clamped % 60)
         }
     }
 }
@@ -53,7 +55,7 @@ class FocusScheduleStore(context: Context) {
     fun saveAll(list: List<FocusSchedule>) {
         val bounded = list.take(MAX_SCHEDULES)
         cached = bounded
-        prefs.edit().putString(KEY_SCHEDULES, encodeJson(bounded)).apply()
+        prefs.edit { putString(KEY_SCHEDULES, encodeJson(bounded)) }
     }
 
     @Synchronized
@@ -92,7 +94,7 @@ class FocusScheduleStore(context: Context) {
     @Synchronized
     fun clear() {
         cached = emptyList()
-        prefs.edit().remove(KEY_SCHEDULES).apply()
+        prefs.edit { remove(KEY_SCHEDULES) }
     }
 
     fun evaluateNow(nowMs: Long = System.currentTimeMillis()): ActiveFocusRules {

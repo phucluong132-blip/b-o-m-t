@@ -1,57 +1,52 @@
 package com.example.ui.screens
 
-import android.os.SystemClock
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
-import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.Dns
-import androidx.compose.material.icons.outlined.NetworkCheck
-import androidx.compose.material.icons.outlined.PauseCircleOutline
-import androidx.compose.material.icons.outlined.PlayCircleOutline
-import androidx.compose.material.icons.outlined.PowerSettingsNew
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.SportsEsports
-import androidx.compose.material.icons.outlined.Speed
-import androidx.compose.material.icons.outlined.VpnKey
-import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,12 +56,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -74,29 +67,30 @@ import com.example.data.preferences.DnsProtocol
 import com.example.data.preferences.DnsProvider
 import com.example.data.preferences.GameFocusDuration
 import com.example.data.preferences.QuickPreset
-import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.preferences.VpnMode
 import com.example.data.preferences.WgMtuMode
 import com.example.data.preferences.WireGuardProfile
-import com.example.ui.theme.AccentDns
-import com.example.ui.theme.AccentError
-import com.example.ui.theme.AccentGame
-import com.example.ui.theme.AccentWireGuard
-import com.example.ui.theme.DeepSlateSurface
-import com.example.ui.theme.ElevatedNavySurface
-import com.example.ui.theme.SubtleBorderNavy
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.modeAccentColor
+import com.example.ui.components.BannerTone
+import com.example.ui.components.GlassActionButton
+import com.example.ui.components.GlassCard
+import com.example.ui.components.GlassSegmentedPill
+import com.example.ui.components.GlassStatusPill
+import com.example.ui.components.GlassSwitch
+import com.example.ui.components.GlassWarningBanner
+import com.example.ui.components.LiquidPowerOrb
+import com.example.ui.theme.LiquidGlassColors
+import com.example.ui.theme.resolveGlassPalette
+import com.example.ui.theme.tabularTextStyle
 import com.example.ui.viewmodel.MainUiState
-import com.example.vpn.DnsTransport
-import com.example.vpn.Ipv6Status
-import com.example.vpn.PauseTimerController
+import com.example.vpn.AegisVpnService
+import com.example.vpn.SelfTestReport
 import com.example.vpn.VpnStatus
 import kotlinx.coroutines.delay
 import java.util.Locale
 
+internal val HomeCardSurface = Color(0xFF0E1624)
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VpnHomeTab(
     state: MainUiState,
@@ -107,25 +101,26 @@ fun VpnHomeTab(
     onOpenPrivateDnsSettings: () -> Unit,
     onOpenVpnSettingsDirect: () -> Unit,
     onSelectMode: (VpnMode) -> Unit,
-    onApplyQuickPreset: (QuickPreset) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onApplyQuickPreset: (QuickPreset) -> Unit,
     onPauseDns: (Int) -> Unit,
     onResumeDns: () -> Unit,
+    onExtendGameFocus30m: () -> Unit,
     onSelectDnsProvider: (DnsProvider) -> Unit,
-    onSelectSecondaryDns: (DnsProvider?) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onSelectSecondaryDns: (DnsProvider?) -> Unit,
     onSelectCustomDns: (String?) -> Unit,
-    onSaveCustomDns: (existingId: String?, label: String, ipv4: String, dohUrl: String, dotHost: String) -> String?,
+    onSaveCustomDns: (String?, String, String, String, String) -> String?,
     onDeleteCustomDns: (String) -> Unit,
-    onToggleDnsRace: (Boolean) -> Unit,
-    onRaceDnsNow: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onToggleDnsRace: (Boolean) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onRaceDnsNow: () -> Unit,
     onSelectDnsProtocol: (DnsProtocol) -> Unit,
-    onToggleBlockIpv6Leak: (Boolean) -> Unit,
-    onMeasureNetwork: () -> Unit,
-    onCancelDiagnostics: () -> Unit,
-    onTraceDomain: (String) -> Unit,
-    onCheckLeak: () -> Unit,
-    onStartLivePing: (Int) -> Unit,
-    onStopLivePing: () -> Unit,
-    onRefreshDailyStats: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onToggleBlockIpv6Leak: (Boolean) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onMeasureNetwork: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onCancelDiagnostics: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onTraceDomain: (String) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onCheckLeak: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onStartLivePing: (Int) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onStopLivePing: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onRefreshDailyStats: () -> Unit,
     onToggleDnsLogEnabled: (Boolean) -> Unit,
     onSelectDnsLogCapacity: (Int) -> Unit,
     onExportDnsLogTxt: () -> Unit,
@@ -134,230 +129,543 @@ fun VpnHomeTab(
     onClearDnsLog: () -> Unit,
     onQuickAllowDomain: (String) -> Unit,
     onQuickBlockDomain: (String) -> Unit,
-    onSelectGameFocusDuration: (GameFocusDuration) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onSelectGameFocusDuration: (GameFocusDuration) -> Unit,
     onImportWgFile: () -> Unit,
-    onSaveWgProfile: (existingId: String?, name: String, regionTag: String, configText: String) -> String?,
+    onSaveWgProfile: (String?, String, String, String) -> String?,
     onSelectWgProfile: (String) -> Unit,
     onDuplicateWgProfile: (String) -> Unit,
     onDeleteWgProfile: (String) -> Unit,
     onQuickProbeWg: (String) -> Unit,
     onReconnectWg: () -> Unit,
-    onToggleWgFilterDns: (Boolean) -> Unit,
-    onSelectWgFilterDns: (DnsProvider) -> Unit,
-    onToggleWgKeepAlive: (Boolean) -> Unit,
-    onSelectWgMtu: (WgMtuMode) -> Unit,
-    onDismissCaptiveHint: () -> Unit
+    @Suppress("UNUSED_PARAMETER") onToggleWgFilterDns: (Boolean) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onSelectWgFilterDns: (DnsProvider) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onToggleWgKeepAlive: (Boolean) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onSelectWgMtu: (WgMtuMode) -> Unit,
+    onDismissCaptiveHint: () -> Unit,
+    onRunSelfTest: () -> Unit,
+    onClearSelfTest: () -> Unit,
+    onOpenBypassApps: () -> Unit
 ) {
-    var editingWgProfile by remember { mutableStateOf<WireGuardProfile?>(null) }
-    var showAddWgDialog by remember { mutableStateOf(false) }
+    val runtime = state.runtime
+    val selectedMode = state.prefs.vpnMode
+    val activeMode = runtime.activeMode ?: selectedMode
+    val palette = resolveGlassPalette(activeMode, runtime.status)
+    val accent = palette.primary
+
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var showDnsLogDialog by remember { mutableStateOf(false) }
+    var showDnsPickerSheet by remember { mutableStateOf(false) }
+    var showWgProfilesSheet by remember { mutableStateOf(false) }
     var showCustomDnsDialog by remember { mutableStateOf(false) }
-    var showTraceDialog by remember { mutableStateOf(false) }
+    var editingWgProfile by remember { mutableStateOf<WireGuardProfile?>(null) }
+    var showWgEditor by remember { mutableStateOf(false) }
 
     LaunchedEffect(openDnsLogSignal) {
         if (openDnsLogSignal > 0) showDnsLogDialog = true
     }
 
-    val activeAccent = modeAccentColor(state.runtime.activeMode ?: state.prefs.vpnMode, isDark = true)
-    var nowElapsedMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    LaunchedEffect(state.runtime.status, state.runtime.sessionStartElapsedMs) {
-        if (state.runtime.status == VpnStatus.CONNECTED && state.runtime.sessionStartElapsedMs > 0L) {
+    LaunchedEffect(runtime.status, runtime.connectedSinceMs) {
+        if (runtime.status == VpnStatus.CONNECTED && runtime.connectedSinceMs > 0L) {
             while (true) {
-                nowElapsedMs = SystemClock.elapsedRealtime()
+                nowMs = System.currentTimeMillis()
                 delay(1000L)
             }
         }
     }
-    val sessionClockText = if (state.runtime.status == VpnStatus.CONNECTED && state.runtime.sessionStartElapsedMs > 0L) {
-        val sec = ((nowElapsedMs - state.runtime.sessionStartElapsedMs) / 1000L).coerceAtLeast(0L).toInt()
-        formatSessionClock(sec)
-    } else null
-    val matchedPreset = remember(state.prefs) { UserPreferencesRepository.matchingPreset(state.prefs) }
 
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().widthIn(max = 640.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+    val isConnected = runtime.status == VpnStatus.CONNECTED
+    val isConnecting = runtime.status == VpnStatus.CONNECTING
+
+    val uptimeText = if (isConnected && runtime.connectedSinceMs > 0L) {
+        formatUptime((nowMs - runtime.connectedSinceMs).coerceAtLeast(0L) / 1000L)
+    } else "00:00"
+
+    val statusPill = when {
+        isConnected -> "Đang bật" to accent
+        isConnecting -> "Đang nối..." to LiquidGlassColors.GamePrimary
+        runtime.status == VpnStatus.ERROR || !runtime.errorMessage.isNullOrBlank() -> "Lỗi" to LiquidGlassColors.ErrorCoral
+        else -> "Đang tắt" to LiquidGlassColors.OffGlow
+    }
+
+    val activeDnsName = remember(state.prefs.activeCustomDnsId, state.prefs.dnsProvider, state.customDnsEntries) {
+        state.prefs.activeCustomDnsId?.let { id ->
+            state.customDnsEntries.firstOrNull { it.id == id }?.label
+        } ?: state.prefs.dnsProvider.label
+    }
+
+    val subtitleText = when {
+        !runtime.errorMessage.isNullOrBlank() -> runtime.errorMessage
+        isConnecting -> "Đang thiết lập đường hầm ${activeMode.labelVi}..."
+        isConnected && activeMode == VpnMode.DNS_FILTER -> {
+            if (runtime.isDnsPaused) {
+                val rem = runtime.dnsPausedRemainingSec?.let { formatUptime(it.toLong()) } ?: ""
+                "Đang tạm dừng lọc DNS $rem".trim()
+            } else {
+                "$activeDnsName · ${state.prefs.dnsProtocol.shortLabel}"
+            }
+        }
+        isConnected && activeMode == VpnMode.GAME_FOCUS ->
+            "Chặn app nền · ${state.prefs.vpnBypassApps.size} app bỏ qua"
+        isConnected && activeMode == VpnMode.WIREGUARD ->
+            state.wgProfiles.activeProfile?.name ?: "Đường hầm WireGuard đang chạy"
+        selectedMode == VpnMode.DNS_FILTER ->
+            "$activeDnsName · ${state.prefs.dnsProtocol.shortLabel} · Sẵn sàng"
+        selectedMode == VpnMode.GAME_FOCUS ->
+            if (state.prefs.vpnBypassApps.isEmpty()) "Chưa chọn game bỏ qua" else "${state.prefs.vpnBypassApps.size} app bỏ qua · Sẵn sàng"
+        else ->
+            state.wgProfiles.activeProfile?.let { "Hồ sơ: ${it.name}" } ?: "Chưa nhập tệp WireGuard (.conf)"
+    }
+
+    // Strict vs Auto Private DNS detection (max 1 banner shown!)
+    val strictHost = runtime.privateDnsConflictHost.ifBlank { state.privateDns.systemPrivateDnsHost }
+    val isStrictPrivateDns = state.privateDns.isStrictMode || (runtime.privateDnsConflictActive && strictHost.isNotBlank())
+    val isAutoPrivateDns = !isStrictPrivateDns && (state.privateDns.isAutoMode || runtime.privateDnsConflictActive)
+
+    val bannerSpec: Triple<String, BannerTone, Pair<String, () -> Unit>?>? = when {
+        !runtime.errorMessage.isNullOrBlank() ->
+            Triple(runtime.errorMessage, BannerTone.ERROR, if (isConnected) "Ngắt VPN" to onEmergencyStop else null)
+        runtime.zeroDnsPacketWarning && activeMode == VpnMode.DNS_FILTER && isConnected ->
+            Triple(AegisVpnService.ZERO_DNS_WARNING_TEXT, BannerTone.WARNING, "Cài đặt" to onOpenPrivateDnsSettings)
+        isStrictPrivateDns ->
+            Triple(
+                "Private DNS đang ép (${strictHost.ifBlank { "Strict" }}) — có thể bỏ qua bộ lọc DNS.",
+                BannerTone.WARNING,
+                "Tắt ngay" to onOpenPrivateDnsSettings
+            )
+        runtime.captivePortalDetected ->
+            Triple("Wi-Fi yêu cầu đăng nhập trình duyệt (Captive Portal).", BannerTone.WARNING, "Đã hiểu" to onDismissCaptiveHint)
+        runtime.lockdownVpnDetected ->
+            Triple("Android đang bật Chặn kết nối không qua VPN.", BannerTone.WARNING, "Mở" to onOpenVpnSettingsDirect)
+        runtime.isSystemVpnStuck ->
+            Triple("Có VPN khác đang giữ kết nối hệ thống.", BannerTone.WARNING, "Mở" to onOpenSystemVpnSettings)
+        isAutoPrivateDns ->
+            Triple(
+                "Private DNS ở chế độ Tự động — hoạt động bình thường nhưng có thể bỏ qua lọc trên một số mạng.",
+                BannerTone.INFO,
+                "Xem" to onOpenPrivateDnsSettings
+            )
+        else -> null
+    }
+
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 600.dp)
+                .align(Alignment.TopCenter)
         ) {
-            item {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("LDP VPN", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TextPrimary)
-                        val netLabel = when {
-                            state.runtime.isWaitingForNetwork && state.runtime.isActive -> "Đang chờ mạng nền..."
-                            state.runtime.networkTransportLabel.isNotBlank() -> state.runtime.networkTransportLabel
-                            else -> "Sẵn sàng"
-                        }
-                        val sub = buildString {
-                            append(netLabel)
-                            if (sessionClockText != null) append(" • $sessionClockText")
-                            if (state.activeFocusNames.isNotEmpty()) append(" • Lịch bật")
-                        }
-                        Text(sub, style = MaterialTheme.typography.bodySmall, color = if (state.runtime.isWaitingForNetwork && state.runtime.isActive) AccentGame else TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // 1. Pinned 1-line Glass Header (always clearly below status bar clock)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "LDP VPN",
+                    color = LiquidGlassColors.TextPrimary,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.3).sp
+                )
+                GlassStatusPill(
+                    label = statusPill.first,
+                    dotColor = statusPill.second,
+                    pulseDot = isConnected || isConnecting,
+                    isReducedMotion = state.isReducedMotion
+                )
+            }
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 4.dp,
+                    bottom = 112.dp + navBarBottom
+                ),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // 2. Horizontal Glass Segmented Pill (3 modes, NO stacked cards!)
+                item(key = "mode_pill") {
+                    val modes = listOf(VpnMode.DNS_FILTER, VpnMode.GAME_FOCUS, VpnMode.WIREGUARD)
+                    val selectedIdx = modes.indexOf(selectedMode).coerceAtLeast(0)
+                    GlassSegmentedPill(
+                        labels = listOf("DNS & Lọc", "Game", "WireGuard"),
+                        selectedIndex = selectedIdx,
+                        accentForIndex = { idx ->
+                            when (modes[idx]) {
+                                VpnMode.DNS_FILTER -> LiquidGlassColors.DnsPrimary
+                                VpnMode.GAME_FOCUS -> LiquidGlassColors.GamePrimary
+                                VpnMode.WIREGUARD -> LiquidGlassColors.WgPrimary
+                            }
+                        },
+                        testTags = listOf("mode_dns_filter", "mode_game_focus", "mode_wireguard"),
+                        onSelect = { idx -> onSelectMode(modes[idx]) }
+                    )
+                }
+
+                // 3. Hero Liquid Power Orb + tabular clock + 1-line real status
+                item(key = "hero_orb") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        LiquidPowerOrb(
+                            status = runtime.status,
+                            palette = palette,
+                            isReducedMotion = state.isReducedMotion,
+                            onClick = onTogglePower
+                        )
+                        Text(
+                            text = uptimeText,
+                            style = tabularTextStyle(
+                                MaterialTheme.typography.headlineMedium.copy(
+                                    fontSize = 26.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.sp
+                                )
+                            ),
+                            color = if (isConnected) LiquidGlassColors.TextPrimary else LiquidGlassColors.TextMuted
+                        )
+                        Text(
+                            text = subtitleText,
+                            color = if (!runtime.errorMessage.isNullOrBlank()) LiquidGlassColors.ErrorCoral else LiquidGlassColors.TextSecondary,
+                            fontSize = 13.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
                     }
-                    StatusPill(status = state.runtime.status, isDnsPaused = state.runtime.isDnsPaused, accent = activeAccent)
+                }
+
+            // 4. Max 1 compact Glass Warning / Info Banner
+            if (bannerSpec != null) {
+                item(key = "banner") {
+                    GlassWarningBanner(
+                        message = bannerSpec.first,
+                        tone = bannerSpec.second,
+                        actionLabel = bannerSpec.third?.first,
+                        onAction = bannerSpec.third?.second
+                    )
                 }
             }
 
-            if (state.runtime.lockdownVpnDetected) {
-                item { LockdownVpnBanner(onOpenVpnSettings = onOpenVpnSettingsDirect) }
-            }
-            if (state.runtime.captivePortalDetected) {
-                item { CaptivePortalBanner(onOpenBrowserHint = onDismissCaptiveHint) }
-            }
-            if (state.runtime.strictFailClosedBlocked) {
-                item { FailClosedWarningBanner() }
-            }
-            if (state.runtime.isSystemVpnStuck && !state.runtime.isActive) {
-                item { StuckVpnWarningBanner(onEmergencyStop = onEmergencyStop, onOpenSystemVpnSettings = onOpenSystemVpnSettings) }
-            }
-            if (state.runtime.privateDnsConflictActive) {
-                item { PrivateDnsConflictBanner(host = state.runtime.privateDnsConflictHost, onOpenSettings = onOpenPrivateDnsSettings) }
+            // 5. Dynamic KPI GlassCard per mode
+            item(key = "kpi_card") {
+                when (selectedMode) {
+                    VpnMode.DNS_FILTER -> DnsKpiGlassCard(
+                        received = runtime.receivedDnsPackets,
+                        blocked = runtime.totalBlocked,
+                        cacheHits = runtime.cacheHits,
+                        blockedAds = runtime.blockedAds,
+                        blockedGambling = runtime.blockedGambling,
+                        blockedAdult = runtime.blockedAdult,
+                        blockedPiracy = runtime.blockedPiracy,
+                        blockedPhishing = runtime.blockedPhishing,
+                        blockedOther = runtime.blockedDynamic + runtime.blockedCustom,
+                        accent = LiquidGlassColors.DnsPrimary
+                    )
+                    VpnMode.GAME_FOCUS -> GameKpiGlassCard(
+                        droppedPackets = runtime.droppedBackgroundPackets,
+                        bypassedCount = state.prefs.vpnBypassApps.size,
+                        remainingSec = runtime.gameFocusRemainingSec,
+                        isRunning = isConnected && activeMode == VpnMode.GAME_FOCUS,
+                        accent = LiquidGlassColors.GamePrimary,
+                        onPickApps = onOpenBypassApps,
+                        onExtendOrStop = {
+                            if (isConnected && activeMode == VpnMode.GAME_FOCUS) onExtendGameFocus30m()
+                            else onTogglePower()
+                        },
+                        onStop = onTogglePower
+                    )
+                    VpnMode.WIREGUARD -> WireGuardKpiGlassCard(
+                        rxBytes = runtime.wgRxBytes,
+                        txBytes = runtime.wgTxBytes,
+                        peakRxBps = runtime.wgPeakRxSpeedBps,
+                        latestHandshakeMs = runtime.wgLatestHandshakeMs,
+                        handshakeWarning = runtime.wgHandshakeWarning,
+                        hasProfile = state.wgProfiles.activeProfile != null || state.prefs.wireGuardConfigText.isNotBlank(),
+                        isConnectedWg = isConnected && activeMode == VpnMode.WIREGUARD,
+                        accent = LiquidGlassColors.WgPrimary,
+                        onOpenProfiles = { showWgProfilesSheet = true },
+                        onReconnect = onReconnectWg
+                    )
+                }
             }
 
-            item {
-                PowerHeroSection(
-                    status = state.runtime.status,
-                    selectedMode = state.prefs.vpnMode,
-                    isDnsPaused = state.runtime.isDnsPaused,
-                    reducedMotion = state.isReducedMotion,
-                    accent = activeAccent,
-                    onClick = onTogglePower
+            // 6. 1 row of quick-action glass buttons
+            item(key = "quick_actions") {
+                when (selectedMode) {
+                    VpnMode.DNS_FILTER -> Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        GlassActionButton(
+                            text = activeDnsName.substringBefore(' '),
+                            icon = Icons.Rounded.Dns,
+                            accentColor = accent,
+                            onClick = { showDnsPickerSheet = true },
+                            modifier = Modifier.weight(1f),
+                            testTag = "btn_open_dns_picker"
+                        )
+                        GlassActionButton(
+                            text = if (state.isRunningSelfTest) "Đang thử" else "Kiểm tra chặn",
+                            icon = Icons.Rounded.Shield,
+                            accentColor = accent,
+                            filled = true,
+                            isLoading = state.isRunningSelfTest,
+                            onClick = onRunSelfTest,
+                            modifier = Modifier.weight(1.2f),
+                            testTag = "btn_live_self_test"
+                        )
+                        if (runtime.isActive && activeMode == VpnMode.DNS_FILTER) {
+                            GlassActionButton(
+                                text = if (runtime.isDnsPaused) "Bật lọc" else "Tạm 15p",
+                                icon = if (runtime.isDnsPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                                accentColor = if (runtime.isDnsPaused) accent else LiquidGlassColors.WarningAmber,
+                                onClick = { if (runtime.isDnsPaused) onResumeDns() else onPauseDns(15) },
+                                modifier = Modifier.weight(0.95f),
+                                testTag = "btn_pause_resume_dns"
+                            )
+                        }
+                    }
+                    VpnMode.GAME_FOCUS -> Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        GlassActionButton(
+                            text = "Chọn game bỏ qua",
+                            icon = Icons.Rounded.Apps,
+                            accentColor = LiquidGlassColors.GamePrimary,
+                            filled = state.prefs.vpnBypassApps.isEmpty(),
+                            onClick = onOpenBypassApps,
+                            modifier = Modifier.weight(1f),
+                            testTag = "open_bypass_apps_button"
+                        )
+                        GlassActionButton(
+                            text = if (isConnected && activeMode == VpnMode.GAME_FOCUS) "Kết thúc" else "Chơi ngay",
+                            icon = if (isConnected && activeMode == VpnMode.GAME_FOCUS) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                            accentColor = if (isConnected && activeMode == VpnMode.GAME_FOCUS) LiquidGlassColors.ErrorCoral else LiquidGlassColors.GamePrimary,
+                            onClick = onTogglePower,
+                            modifier = Modifier.weight(1f),
+                            testTag = "btn_game_quick_toggle"
+                        )
+                    }
+                    VpnMode.WIREGUARD -> Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        GlassActionButton(
+                            text = "Nhập .conf",
+                            icon = Icons.Rounded.UploadFile,
+                            accentColor = LiquidGlassColors.WgPrimary,
+                            filled = state.wgProfiles.activeProfile == null && state.prefs.wireGuardConfigText.isBlank(),
+                            onClick = onImportWgFile,
+                            modifier = Modifier.weight(1f),
+                            testTag = "wg_empty_import_file"
+                        )
+                        GlassActionButton(
+                            text = if (state.wgProfiles.profiles.isEmpty()) "Dán cấu hình" else "Đổi hồ sơ (${state.wgProfiles.profiles.size})",
+                            icon = Icons.Rounded.FolderOpen,
+                            accentColor = LiquidGlassColors.WgPrimary,
+                            onClick = {
+                                if (state.wgProfiles.profiles.isEmpty()) {
+                                    editingWgProfile = null
+                                    showWgEditor = true
+                                } else {
+                                    showWgProfilesSheet = true
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            testTag = "wg_empty_paste_config"
+                        )
+                    }
+                }
+            }
+
+            // Inline honest self-test report when triggered
+            state.dnsSelfTestResult?.let { report ->
+                item(key = "self_test_report") {
+                    SelfTestResultGlassCard(report = report, onDismiss = onClearSelfTest)
+                }
+            }
+            }
+        }
+    }
+
+    // Glass DNS Server Picker Sheet
+    if (showDnsPickerSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showDnsPickerSheet = false },
+            sheetState = sheetState,
+            containerColor = Color(0xEC0D1524),
+            scrimColor = LiquidGlassColors.GlassScrim
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Chọn máy chủ DNS",
+                    color = LiquidGlassColors.TextPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
                 )
-            }
-
-            item {
-                TelemetryStripCard(
-                    state = state,
-                    accent = activeAccent,
-                    onPauseDns = onPauseDns,
-                    onResumeDns = onResumeDns,
-                    onOpenDnsLog = { showDnsLogDialog = true }
+                GlassSegmentedPill(
+                    labels = DnsProtocol.entries.map { it.shortLabel },
+                    selectedIndex = DnsProtocol.entries.indexOf(state.prefs.dnsProtocol).coerceAtLeast(0),
+                    accentForIndex = { LiquidGlassColors.DnsPrimary },
+                    onSelect = { onSelectDnsProtocol(DnsProtocol.entries[it]) }
                 )
-            }
-
-            item { ModeSelectorRow(selectedMode = state.prefs.vpnMode, onSelectMode = onSelectMode) }
-
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Cấu hình nhanh (1 chạm)", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
-                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        QuickPreset.entries.forEach { preset ->
-                            val isSelected = matchedPreset == preset
-                            val chipAccent = if (preset == QuickPreset.GAMING) AccentGame else AccentDns
-                            Surface(
-                                color = if (isSelected) chipAccent.copy(alpha = 0.16f) else DeepSlateSurface,
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, if (isSelected) chipAccent else SubtleBorderNavy),
-                                modifier = Modifier.height(48.dp).testTag("preset_chip_${preset.name.lowercase()}").clickable { onApplyQuickPreset(preset) }
+                DnsProvider.entries.forEach { provider ->
+                    val selected = state.prefs.activeCustomDnsId == null && state.prefs.dnsProvider == provider
+                    GlassCard(
+                        cornerRadius = 16.dp,
+                        accentColor = LiquidGlassColors.DnsPrimary,
+                        highlighted = selected,
+                        fillColor = if (selected) LiquidGlassColors.DnsPrimary.copy(alpha = 0.14f) else LiquidGlassColors.GlassBase,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onSelectDnsProvider(provider)
+                                showDnsPickerSheet = false
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = provider.label,
+                                    color = LiquidGlassColors.TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "${provider.primaryIp} · ${provider.noteVi}",
+                                    color = LiquidGlassColors.TextMuted,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (selected) {
+                                Icon(Icons.Rounded.CheckCircle, contentDescription = "Đang chọn", tint = LiquidGlassColors.DnsPrimary)
+                            }
+                        }
+                    }
+                }
+                if (state.customDnsEntries.isNotEmpty()) {
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+                    Text("DNS riêng đã lưu", color = LiquidGlassColors.TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    state.customDnsEntries.forEach { entry ->
+                        val selected = state.prefs.activeCustomDnsId == entry.id
+                        GlassCard(
+                            cornerRadius = 16.dp,
+                            accentColor = LiquidGlassColors.InfoCyan,
+                            highlighted = selected,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onSelectCustomDns(entry.id)
+                                    showDnsPickerSheet = false
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
-                                    Text(preset.labelVi, color = if (isSelected) chipAccent else TextPrimary, fontSize = 12.sp, fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(entry.label, color = LiquidGlassColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                    Text(entry.ipv4, color = LiquidGlassColors.TextMuted, fontSize = 13.sp)
+                                }
+                                TextButton(onClick = { onDeleteCustomDns(entry.id) }) {
+                                    Text("Xóa", color = LiquidGlassColors.ErrorCoral, fontSize = 13.sp)
                                 }
                             }
                         }
                     }
                 }
-            }
-
-            if (state.runtime.activeMode == VpnMode.WIREGUARD && state.runtime.status == VpnStatus.CONNECTED && state.runtime.wgHandshakeWarning) {
-                item {
-                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF281B08)), border = BorderStroke(1.dp, AccentGame.copy(alpha = 0.6f)), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().testTag("wg_handshake_warning_banner")) {
-                        Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                            Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Outlined.WarningAmber, contentDescription = "Cảnh báo bắt tay WireGuard", tint = AccentGame, modifier = Modifier.size(20.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Chưa bắt tay với máy chủ — kiểm tra hồ sơ hoặc mạng.", color = Color(0xFFFCD34D), style = MaterialTheme.typography.bodySmall)
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            OutlinedButton(onClick = onReconnectWg, border = BorderStroke(1.dp, AccentGame.copy(alpha = 0.7f)), contentPadding = PaddingValues(horizontal = 10.dp), modifier = Modifier.height(48.dp).testTag("wg_reconnect_button")) {
-                                Icon(Icons.Outlined.Refresh, contentDescription = "Kết nối lại", tint = AccentGame, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Kết nối lại", color = AccentGame, fontSize = 12.sp, maxLines = 1)
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (!state.runtime.errorMessage.isNullOrBlank()) {
-                item {
-                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF2A1215)), border = BorderStroke(1.dp, AccentError.copy(alpha = 0.55f)), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                        Text(state.runtime.errorMessage, color = Color(0xFFFCA5A5), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(14.dp))
-                    }
-                }
-            }
-
-            item {
-                when (state.prefs.vpnMode) {
-                    VpnMode.DNS_FILTER -> DnsQuickControlsCard(
-                        state = state,
-                        onSelectDns = onSelectDnsProvider,
-                        onSelectProtocol = onSelectDnsProtocol,
-                        onToggleRace = onToggleDnsRace,
-                        onRaceDnsNow = onRaceDnsNow,
-                        onToggleBlockIpv6Leak = onToggleBlockIpv6Leak,
-                        onSelectCustomDns = onSelectCustomDns,
-                        onAddCustomDns = { showCustomDnsDialog = true },
-                        onDeleteCustomDns = onDeleteCustomDns,
-                        onSelectSecondary = onSelectSecondaryDns
-                    )
-                    VpnMode.GAME_FOCUS -> GameFocusControlsCard(
-                        selectedBypassCount = state.prefs.vpnBypassApps.size,
-                        selectedDuration = state.prefs.gameFocusDuration,
-                        remainingSec = state.runtime.gameFocusRemainingSec,
-                        isGameFocusActive = state.runtime.activeMode == VpnMode.GAME_FOCUS && state.runtime.status == VpnStatus.CONNECTED,
-                        onSelectDuration = onSelectGameFocusDuration
-                    )
-                    VpnMode.WIREGUARD -> WireGuardControlsCard(
-                        state = state,
-                        onImportFile = onImportWgFile,
-                        onAddProfile = { showAddWgDialog = true },
-                        onEditProfile = { editingWgProfile = it },
-                        onSelectProfile = onSelectWgProfile,
-                        onDuplicateProfile = onDuplicateWgProfile,
-                        onDeleteProfile = onDeleteWgProfile,
-                        onQuickProbe = onQuickProbeWg,
-                        onToggleFilterDns = onToggleWgFilterDns,
-                        onSelectFilterDns = onSelectWgFilterDns,
-                        onToggleKeepAlive = onToggleWgKeepAlive,
-                        onSelectMtu = onSelectWgMtu
-                    )
-                }
-            }
-
-            item { CompactDiagnosticsCard(state = state, accent = activeAccent, onMeasureNetwork = onMeasureNetwork, onCancelDiagnostics = onCancelDiagnostics) }
-
-            item {
-                ToolsTraceLeakAndLivePingCard(
-                    state = state,
-                    accent = activeAccent,
-                    onOpenTraceDialog = { showTraceDialog = true },
-                    onCheckLeak = onCheckLeak,
-                    onStartLivePing = onStartLivePing,
-                    onStopLivePing = onStopLivePing
+                GlassActionButton(
+                    text = "Thêm máy chủ DNS riêng",
+                    icon = Icons.Rounded.Add,
+                    accentColor = LiquidGlassColors.DnsPrimary,
+                    onClick = { showCustomDnsDialog = true },
+                    modifier = Modifier.fillMaxWidth()
                 )
+                Spacer(Modifier.height(8.dp))
             }
-
-            item { DailyStatsCard(state = state, onRefresh = onRefreshDailyStats) }
-
-            item { Spacer(modifier = Modifier.height(8.dp)) }
         }
     }
 
-    if (showAddWgDialog) {
-        WireGuardProfileEditorDialog(existing = null, onDismiss = { showAddWgDialog = false }, onSave = { name, region, text -> onSaveWgProfile(null, name, region, text) })
+    // Glass WireGuard Profiles Sheet
+    if (showWgProfilesSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showWgProfilesSheet = false },
+            sheetState = sheetState,
+            containerColor = Color(0xEC0D1524),
+            scrimColor = LiquidGlassColors.GlassScrim
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Hồ sơ WireGuard",
+                    color = LiquidGlassColors.TextPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                WireGuardProfilesList(
+                    profilesState = state.wgProfiles,
+                    activeFilterDnsIp = if (state.prefs.wgForceFilterDns) state.prefs.wgFilterDnsProvider.primaryIp else null,
+                    isProbing = state.isProbingWg,
+                    probeMessage = state.wgProbeMessage,
+                    onSelectProfile = {
+                        onSelectWgProfile(it)
+                        showWgProfilesSheet = false
+                    },
+                    onAddProfile = {
+                        editingWgProfile = null
+                        showWgEditor = true
+                    },
+                    onImportFile = onImportWgFile,
+                    onEditProfile = {
+                        editingWgProfile = it
+                        showWgEditor = true
+                    },
+                    onDuplicateProfile = onDuplicateWgProfile,
+                    onDeleteProfile = onDeleteWgProfile,
+                    onQuickProbe = onQuickProbeWg
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+        }
     }
-    editingWgProfile?.let { profile ->
-        WireGuardProfileEditorDialog(existing = profile, onDismiss = { editingWgProfile = null }, onSave = { name, region, text -> onSaveWgProfile(profile.id, name, region, text) })
-    }
-    if (showCustomDnsDialog) {
-        CustomDnsEditorDialog(existing = null, onSave = { n, ip, doh, dot -> onSaveCustomDns(null, n, ip, doh, dot) }, onDismiss = { showCustomDnsDialog = false })
-    }
-    if (showTraceDialog) {
-        DomainTraceDialog(isTracing = state.isTracingDomain, result = state.domainTraceResult, onTrace = onTraceDomain, onDismiss = { showTraceDialog = false })
-    }
+
     if (showDnsLogDialog) {
         DnsLogDialog(
             enabled = state.prefs.dnsLogEnabled,
@@ -376,377 +684,310 @@ fun VpnHomeTab(
             onDismiss = { showDnsLogDialog = false }
         )
     }
-}
 
-@Composable
-private fun PrivateDnsConflictBanner(host: String, onOpenSettings: () -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF281B08)), border = BorderStroke(1.dp, AccentGame.copy(alpha = 0.65f)), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().testTag("private_dns_conflict_banner")) {
-        Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(Icons.Outlined.Dns, contentDescription = "Xung đột Private DNS", tint = AccentGame, modifier = Modifier.size(20.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text("DNS riêng hệ thống đang bật", color = AccentGame, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                Text("${host.ifBlank { "Tự động" }} có thể bỏ qua bộ lọc LDP VPN.", color = TextSecondary, style = MaterialTheme.typography.labelSmall, maxLines = 2)
-            }
-            OutlinedButton(onClick = onOpenSettings, border = BorderStroke(1.dp, AccentGame.copy(alpha = 0.65f)), contentPadding = PaddingValues(horizontal = 10.dp), modifier = Modifier.height(48.dp).testTag("banner_open_private_dns_button")) {
-                Text("Mở", color = AccentGame, fontSize = 12.sp, maxLines = 1)
-            }
-        }
+    if (showWgEditor) {
+        WireGuardProfileEditorDialog(
+            existing = editingWgProfile,
+            onDismiss = { showWgEditor = false; editingWgProfile = null },
+            onSave = { name, region, cfg -> onSaveWgProfile(editingWgProfile?.id, name, region, cfg) }
+        )
     }
-}
 
-@Composable
-private fun StuckVpnWarningBanner(onEmergencyStop: () -> Unit, onOpenSystemVpnSettings: () -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF281B08)), border = BorderStroke(1.dp, AccentGame.copy(alpha = 0.65f)), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().testTag("stuck_vpn_warning_banner")) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.WarningAmber, contentDescription = "Cảnh báo VPN kẹt", tint = AccentGame, modifier = Modifier.size(20.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Phát hiện VPN hệ thống đang kẹt", color = AccentGame, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            }
-            Text("App đang tắt nhưng Android vẫn giữ giao diện VPN. Hãy ngắt khẩn cấp hoặc tắt trong Cài đặt VPN hệ thống.", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onEmergencyStop, colors = ButtonDefaults.buttonColors(containerColor = AccentError.copy(alpha = 0.22f), contentColor = Color(0xFFFCA5A5)), border = BorderStroke(1.dp, AccentError.copy(alpha = 0.65f)), contentPadding = PaddingValues(horizontal = 10.dp), modifier = Modifier.weight(1f).height(48.dp).testTag("emergency_stop_vpn_button")) {
-                    Text("Ngắt khẩn cấp VPN", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                OutlinedButton(onClick = onOpenSystemVpnSettings, border = BorderStroke(1.dp, AccentGame.copy(alpha = 0.65f)), contentPadding = PaddingValues(horizontal = 10.dp), modifier = Modifier.weight(1f).height(48.dp).testTag("open_system_vpn_settings_button")) {
-                    Text("Cài đặt VPN", color = AccentGame, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StatusPill(status: VpnStatus, isDnsPaused: Boolean, accent: Color) {
-    val (bg, fg, label) = when {
-        status == VpnStatus.CONNECTED && isDnsPaused -> Triple(AccentGame.copy(alpha = 0.16f), AccentGame, "Tạm dừng")
-        status == VpnStatus.CONNECTED -> Triple(accent.copy(alpha = 0.16f), accent, "Đang bật")
-        status == VpnStatus.CONNECTING -> Triple(AccentGame.copy(alpha = 0.16f), AccentGame, "Đang kết nối")
-        status == VpnStatus.ERROR -> Triple(AccentError.copy(alpha = 0.18f), AccentError, "Lỗi")
-        else -> Triple(ElevatedNavySurface, TextSecondary, "Đã tắt")
-    }
-    Surface(color = bg, shape = RoundedCornerShape(999.dp), border = BorderStroke(1.dp, fg.copy(alpha = 0.45f))) {
-        Text(label, color = fg, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-    }
-}
-
-@Composable
-private fun PowerHeroSection(status: VpnStatus, selectedMode: VpnMode, isDnsPaused: Boolean, reducedMotion: Boolean, accent: Color, onClick: () -> Unit) {
-    val isConnected = status == VpnStatus.CONNECTED
-    val isConnecting = status == VpnStatus.CONNECTING
-    val isError = status == VpnStatus.ERROR
-    val pulseScale = if (isConnecting && !reducedMotion) {
-        rememberInfiniteTransition(label = "connecting_pulse").animateFloat(
-            initialValue = 0.96f, targetValue = 1.05f,
-            animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "scale"
-        ).value
-    } else 1f
-    val ringColor = when { isError -> AccentError; isConnecting -> AccentGame; isConnected && isDnsPaused -> AccentGame; isConnected -> accent; else -> TextSecondary }
-    val fill = when { isError -> AccentError.copy(alpha = 0.14f); isConnecting -> AccentGame.copy(alpha = 0.14f); isConnected && isDnsPaused -> AccentGame.copy(alpha = 0.14f); isConnected -> accent.copy(alpha = 0.16f); else -> DeepSlateSurface }
-    val actionDesc = if (isConnected || isConnecting) "Tắt VPN" else "Bật ${selectedMode.labelVi}"
-
-    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Surface(
-            modifier = Modifier.size(126.dp).scale(pulseScale).testTag("vpn_power_button").semantics { contentDescription = actionDesc }.clickable(onClick = onClick),
-            shape = CircleShape, color = fill,
-            border = BorderStroke(2.5.dp, ringColor.copy(alpha = if (isConnected || isError) 0.9f else 0.45f))
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                if (isConnecting) CircularProgressIndicator(color = AccentGame, strokeWidth = 3.dp, modifier = Modifier.size(48.dp))
-                else Icon(Icons.Outlined.PowerSettingsNew, contentDescription = actionDesc, tint = ringColor, modifier = Modifier.size(52.dp))
-            }
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = when {
-                isConnected && isDnsPaused -> "Đang tạm dừng lọc • Chạm để tắt hẳn"
-                isConnected -> "Chạm để tắt & trả về mạng gốc"
-                isConnecting -> "Đang thiết lập..."
-                isError -> "Lỗi kết nối — chạm để thử lại"
-                else -> "Chạm để bật ${selectedMode.labelVi}"
-            },
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (isConnected || isError) ringColor else TextSecondary,
-            fontWeight = FontWeight.Medium
+    if (showCustomDnsDialog) {
+        CustomDnsEditorDialog(
+            existing = null,
+            onSave = { name, ipv4, doh, dot -> onSaveCustomDns(null, name, ipv4, doh, dot) },
+            onDismiss = { showCustomDnsDialog = false }
         )
     }
 }
 
 @Composable
-private fun TelemetryStripCard(state: MainUiState, accent: Color, onPauseDns: (Int) -> Unit, onResumeDns: () -> Unit, onOpenDnsLog: () -> Unit) {
-    val runtime = state.runtime
-    val displayMode = runtime.activeMode ?: state.prefs.vpnMode
-    Card(colors = CardDefaults.cardColors(containerColor = DeepSlateSurface), border = BorderStroke(1.dp, SubtleBorderNavy), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Số liệu trực tiếp", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-                OutlinedButton(onClick = onOpenDnsLog, border = BorderStroke(1.dp, if (state.prefs.dnsLogEnabled) accent.copy(alpha = 0.65f) else SubtleBorderNavy), contentPadding = PaddingValues(horizontal = 10.dp), modifier = Modifier.height(48.dp).testTag("open_dns_log_button")) {
-                    Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = "Mở Nhật ký DNS", tint = if (state.prefs.dnsLogEnabled) accent else TextSecondary, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Nhật ký DNS", color = if (state.prefs.dnsLogEnabled) accent else TextPrimary, fontSize = 12.sp, maxLines = 1)
-                }
-            }
-            if (runtime.isWaitingForNetwork && runtime.isActive) {
-                Surface(color = Color(0xFF281B08), shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, AccentGame.copy(alpha = 0.6f)), modifier = Modifier.fillMaxWidth().testTag("waiting_network_banner")) {
-                    Text("Đang chờ mạng nền... Sẽ tự chuyển mượt khi có Wi-Fi/4G.", color = Color(0xFFFCD34D), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(10.dp))
-                }
-            }
-            when (displayMode) {
-                VpnMode.DNS_FILTER -> {
-                    val transportText = when (runtime.activeTransport) { DnsTransport.DOH -> "DoH"; DnsTransport.DOT -> "DoT"; DnsTransport.UDP_53 -> "UDP/53"; DnsTransport.TCP_53 -> "TCP/53"; DnsTransport.NONE -> state.prefs.dnsProtocol.shortLabel }
-                    val dnsSuffix = if (runtime.failoverActive) " (Dự phòng)" else ""
-                    InfoRow("DNS", "${runtime.activeDnsLabel.ifBlank { state.prefs.dnsProvider.label }}$dnsSuffix • $transportText")
-                    InfoRow("Chặn phiên / Cache", "${runtime.totalBlocked} chặn • ${runtime.cacheHits}/${runtime.totalQueries} RAM")
-                    BlockCounterGrid(runtime.blockedAds, runtime.blockedGambling, runtime.blockedAdult, runtime.blockedPiracy, runtime.blockedPhishing, runtime.blockedDynamic, runtime.blockedCustom, accent)
-                    if (runtime.status == VpnStatus.CONNECTED && runtime.activeMode == VpnMode.DNS_FILTER) {
-                        HorizontalDivider(color = SubtleBorderNavy)
-                        if (runtime.isDnsPaused) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("Tạm dừng — còn ${PauseTimerController.formatMmSs(runtime.dnsPausedRemainingSec ?: 0)}", color = AccentGame, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.testTag("dns_pause_countdown_text"))
-                                Button(onClick = onResumeDns, colors = ButtonDefaults.buttonColors(containerColor = AccentDns.copy(alpha = 0.2f), contentColor = AccentDns), border = BorderStroke(1.dp, AccentDns.copy(alpha = 0.65f)), contentPadding = PaddingValues(horizontal = 12.dp), modifier = Modifier.height(48.dp).testTag("resume_dns_now_button")) {
-                                    Icon(Icons.Outlined.PlayCircleOutline, contentDescription = "Bật lại ngay", modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Bật lại", fontSize = 12.sp, maxLines = 1)
-                                }
-                            }
-                        } else {
-                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Icon(Icons.Outlined.PauseCircleOutline, contentDescription = "Tạm dừng lọc DNS", tint = TextSecondary, modifier = Modifier.size(16.dp))
-                                Text("Tạm dừng:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                                listOf(5, 15, 30).forEach { min ->
-                                    OutlinedButton(onClick = { onPauseDns(min) }, border = BorderStroke(1.dp, SubtleBorderNavy), contentPadding = PaddingValues(horizontal = 10.dp), modifier = Modifier.height(48.dp).testTag("pause_dns_${min}m_button")) {
-                                        Text("${min}p", color = TextPrimary, fontSize = 12.sp, maxLines = 1)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                VpnMode.GAME_FOCUS -> {
-                    val bypassCount = if (runtime.status == VpnStatus.CONNECTED) runtime.bypassedAppsCount else state.prefs.vpnBypassApps.size
-                    InfoRow("Ứng dụng bỏ qua", "$bypassCount app (các app khác bị chặn)")
-                    runtime.gameFocusRemainingSec?.let { InfoRow("Hẹn giờ còn lại", PauseTimerController.formatMmSs(it)) }
-                }
-                VpnMode.WIREGUARD -> {
-                    InfoRow("Hồ sơ", runtime.wgProfileName.ifBlank { state.wgProfiles.activeProfile?.name ?: "Chưa chọn" })
-                    InfoRow("Tốc độ (↓ / ↑)", "${formatSpeed(runtime.wgRxSpeedBps)} / ${formatSpeed(runtime.wgTxSpeedBps)}")
-                    InfoRow("Tổng (Rx / Tx)", "${formatBytes(runtime.wgRxBytes)} / ${formatBytes(runtime.wgTxBytes)}")
-                    InfoRow("Bắt tay gần nhất", formatHandshake(runtime.wgLatestHandshakeMs))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ModeSelectorRow(selectedMode: VpnMode, onSelectMode: (VpnMode) -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        VpnMode.entries.forEach { mode ->
-            val selected = mode == selectedMode
-            val accent = modeAccentColor(mode, isDark = true)
-            val icon = when (mode) { VpnMode.DNS_FILTER -> Icons.Outlined.Dns; VpnMode.GAME_FOCUS -> Icons.Outlined.SportsEsports; VpnMode.WIREGUARD -> Icons.Outlined.VpnKey }
-            Surface(
-                modifier = Modifier.weight(1f).height(54.dp).testTag("mode_chip_${mode.name.lowercase()}").clickable { onSelectMode(mode) },
-                shape = RoundedCornerShape(14.dp),
-                color = if (selected) accent.copy(alpha = 0.16f) else DeepSlateSurface,
-                border = BorderStroke(1.dp, if (selected) accent else SubtleBorderNavy)
+private fun DnsKpiGlassCard(
+    received: Long,
+    blocked: Long,
+    cacheHits: Long,
+    blockedAds: Long,
+    blockedGambling: Long,
+    blockedAdult: Long,
+    blockedPiracy: Long,
+    blockedPhishing: Long,
+    blockedOther: Long,
+    accent: Color
+) {
+    GlassCard(
+        cornerRadius = 24.dp,
+        accentColor = accent,
+        highlighted = blocked > 0L
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(icon, contentDescription = mode.labelVi, tint = if (selected) accent else TextSecondary, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(mode.labelVi, color = if (selected) accent else TextPrimary, fontSize = 11.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                KpiMetricHeader("Đã nhận", received.toString(), LiquidGlassColors.TextPrimary, Modifier.weight(1f))
+                KpiMetricHeader("Đã chặn", blocked.toString(), accent, Modifier.weight(1f))
+                KpiMetricHeader("Cache", cacheHits.toString(), LiquidGlassColors.InfoCyan, Modifier.weight(1f))
+            }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                StatGridCell("QC", blockedAds, LiquidGlassColors.DnsPrimary, Modifier.weight(1f))
+                StatGridCell("Cá cược", blockedGambling, LiquidGlassColors.GamePrimary, Modifier.weight(1f))
+                StatGridCell("18+", blockedAdult, LiquidGlassColors.ErrorCoral, Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                StatGridCell("Lậu/Rác", blockedPiracy, LiquidGlassColors.GameSecondary, Modifier.weight(1f))
+                StatGridCell("Lừa đảo", blockedPhishing, Color(0xFFFB7185), Modifier.weight(1f))
+                StatGridCell("Khác", blockedOther, LiquidGlassColors.InfoCyan, Modifier.weight(1f))
             }
         }
     }
 }
 
 @Composable
-private fun BlockCounterGrid(ads: Long, gambling: Long, adult: Long, piracy: Long, phishing: Long, dynamicCount: Long, custom: Long, accent: Color) {
-    val cells = buildList {
-        add("QC" to ads); add("Cá cược" to gambling); add("18+" to adult)
-        add("Lậu/Rác" to piracy); add("Lừa đảo" to phishing)
-        if (dynamicCount > 0L) add("Động" to dynamicCount)
-        if (custom > 0L) add("Tự chặn" to custom)
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().testTag("block_counter_grid")) {
-        cells.chunked(3).forEach { rowItems ->
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                rowItems.forEach { (label, count) ->
-                    Surface(color = ElevatedNavySurface, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, SubtleBorderNavy), modifier = Modifier.weight(1f)) {
-                        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(count.toString(), color = if (count > 0L) accent else TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                            Text(label, color = TextSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-                repeat(3 - rowItems.size) { Spacer(modifier = Modifier.weight(1f)) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DnsQuickControlsCard(
-    state: MainUiState,
-    onSelectDns: (DnsProvider) -> Unit,
-    onSelectProtocol: (DnsProtocol) -> Unit,
-    onToggleRace: (Boolean) -> Unit,
-    onRaceDnsNow: () -> Unit,
-    onToggleBlockIpv6Leak: (Boolean) -> Unit,
-    onSelectCustomDns: (String?) -> Unit,
-    onAddCustomDns: () -> Unit,
-    onDeleteCustomDns: (String) -> Unit,
-    onSelectSecondary: (DnsProvider?) -> Unit
+private fun GameKpiGlassCard(
+    droppedPackets: Long,
+    bypassedCount: Int,
+    remainingSec: Int?,
+    isRunning: Boolean,
+    accent: Color,
+    onPickApps: () -> Unit,
+    onExtendOrStop: () -> Unit,
+    onStop: () -> Unit
 ) {
-    Card(colors = CardDefaults.cardColors(containerColor = DeepSlateSurface), border = BorderStroke(1.dp, SubtleBorderNavy), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Giao thức & Máy chủ DNS", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-                OutlinedButton(onClick = onRaceDnsNow, enabled = !state.runtime.isRacingDns, border = BorderStroke(1.dp, AccentDns.copy(alpha = 0.6f)), contentPadding = PaddingValues(horizontal = 10.dp), modifier = Modifier.height(48.dp).testTag("race_dns_button")) {
-                    if (state.runtime.isRacingDns) CircularProgressIndicator(color = AccentDns, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                    else Icon(Icons.Outlined.Speed, contentDescription = "Đua DNS", tint = AccentDns, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (state.runtime.isRacingDns) "Đang đo..." else "Đua DNS", color = AccentDns, fontSize = 12.sp, maxLines = 1)
-                }
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                DnsProtocol.entries.forEach { proto ->
-                    val selected = proto == state.prefs.dnsProtocol
-                    Surface(modifier = Modifier.weight(1f).height(48.dp).testTag("dns_protocol_${proto.name.lowercase()}").clickable { onSelectProtocol(proto) }, shape = RoundedCornerShape(10.dp), color = if (selected) AccentDns.copy(alpha = 0.16f) else ElevatedNavySurface, border = BorderStroke(1.dp, if (selected) AccentDns else SubtleBorderNavy)) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
-                            Text(proto.labelVi, color = if (selected) AccentDns else TextPrimary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-            }
-            if (!state.runtime.lastDnsRaceSummary.isNullOrBlank()) {
-                Text(state.runtime.lastDnsRaceSummary, style = MaterialTheme.typography.labelSmall, color = AccentDns)
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                DnsProvider.entries.chunked(2).forEach { pair ->
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        pair.forEach { provider ->
-                            val selected = state.prefs.activeCustomDnsId == null && provider == state.prefs.dnsProvider
-                            Surface(modifier = Modifier.weight(1f).height(56.dp).testTag("dns_provider_${provider.name.lowercase()}").clickable { onSelectDns(provider) }, shape = RoundedCornerShape(12.dp), color = if (selected) AccentDns.copy(alpha = 0.16f) else ElevatedNavySurface, border = BorderStroke(1.dp, if (selected) AccentDns else SubtleBorderNavy)) {
-                                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.Center) {
-                                    Text(provider.label, color = if (selected) AccentDns else TextPrimary, style = MaterialTheme.typography.labelMedium, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(provider.primaryIp + if (provider.isFamilySafe) " • Family" else "", color = TextSecondary, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-                        if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
-                    }
-                }
-            }
-            CustomAndBackupDnsSection(
-                customEntries = state.customDnsEntries,
-                activeCustomDnsId = state.prefs.activeCustomDnsId,
-                secondaryProvider = state.prefs.secondaryDnsProvider,
-                onSelectCustomDns = onSelectCustomDns,
-                onAddCustomDns = onAddCustomDns,
-                onDeleteCustomDns = onDeleteCustomDns,
-                onSelectSecondary = onSelectSecondary
-            )
-            HorizontalDivider(color = SubtleBorderNavy)
-            ToggleSettingRow("Chống rò rỉ DNS IPv6 (AAAA)", "Trả NODATA tức thì cho AAAA tránh treo hoặc rò DNS", state.prefs.blockIpv6DnsLeak, "toggle_block_ipv6_leak", onToggleBlockIpv6Leak)
-            ToggleSettingRow("Tự chọn DNS nhanh nhất (DNS Race)", "Ghi nhớ riêng theo Wi-Fi và 4G/5G", state.prefs.dnsRaceEnabled, "toggle_dns_race", onToggleRace)
-        }
+    val timerLabel = when {
+        remainingSec != null && remainingSec > 0 -> formatUptime(remainingSec.toLong())
+        isRunning -> "Vô hạn"
+        else -> "--:--"
     }
-}
-
-@Composable
-private fun GameFocusControlsCard(selectedBypassCount: Int, selectedDuration: GameFocusDuration, remainingSec: Int?, isGameFocusActive: Boolean, onSelectDuration: (GameFocusDuration) -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = DeepSlateSurface), border = BorderStroke(1.dp, SubtleBorderNavy), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Bolt, contentDescription = "Tập trung Game", tint = AccentGame, modifier = Modifier.size(20.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Bỏ qua $selectedBypassCount app — các app còn lại bị chặn mạng", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+    GlassCard(
+        cornerRadius = 24.dp,
+        accentColor = accent,
+        highlighted = isRunning
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                KpiMetricHeader("Gói nền chặn", droppedPackets.toString(), accent, Modifier.weight(1.2f))
+                KpiMetricHeader("App bỏ qua", bypassedCount.toString(), LiquidGlassColors.TextPrimary, Modifier.weight(1f))
+                KpiMetricHeader("Hẹn giờ", timerLabel, LiquidGlassColors.GameGlow, Modifier.weight(1f))
             }
-            if (selectedBypassCount == 0 && !isGameFocusActive) {
-                Surface(color = Color(0xFF281B08), shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, AccentGame.copy(alpha = 0.55f)), modifier = Modifier.fillMaxWidth()) {
-                    Text("Hãy chọn ít nhất 1 game/ứng dụng để bỏ qua trước khi bật Tập trung Game.", style = MaterialTheme.typography.bodySmall, color = Color(0xFFFCD34D), modifier = Modifier.padding(10.dp))
-                }
-            }
-            Text("Hẹn giờ tự mở lại mạng cho toàn máy:", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                GameFocusDuration.entries.forEach { d ->
-                    val selected = d == selectedDuration
-                    Surface(modifier = Modifier.weight(1f).height(48.dp).testTag("game_timer_${d.minutes}").clickable { onSelectDuration(d) }, shape = RoundedCornerShape(10.dp), color = if (selected) AccentGame.copy(alpha = 0.16f) else ElevatedNavySurface, border = BorderStroke(1.dp, if (selected) AccentGame else SubtleBorderNavy)) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
-                            Text(if (d.minutes == 0) "Vô hạn" else "${d.minutes}p", color = if (selected) AccentGame else TextPrimary, fontSize = 11.sp, maxLines = 1)
-                        }
-                    }
-                }
-            }
-            if (remainingSec != null && remainingSec > 0) {
-                Text("Còn ${PauseTimerController.formatMmSs(remainingSec)} trước khi tự mở lại mạng.", style = MaterialTheme.typography.labelSmall, color = AccentGame)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                GlassActionButton(
+                    text = "Chọn app",
+                    icon = Icons.Rounded.Apps,
+                    accentColor = accent,
+                    onClick = onPickApps,
+                    modifier = Modifier.weight(1f)
+                )
+                GlassActionButton(
+                    text = if (isRunning && remainingSec != null) "+30p" else if (isRunning) "Kết thúc" else "Bắt đầu",
+                    icon = if (isRunning && remainingSec != null) Icons.Rounded.Timer else Icons.Rounded.PlayArrow,
+                    accentColor = if (isRunning && remainingSec == null) LiquidGlassColors.ErrorCoral else accent,
+                    onClick = if (isRunning && remainingSec == null) onStop else onExtendOrStop,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }
 }
 
 @Composable
-private fun WireGuardControlsCard(
-    state: MainUiState,
-    onImportFile: () -> Unit,
-    onAddProfile: () -> Unit,
-    onEditProfile: (WireGuardProfile) -> Unit,
-    onSelectProfile: (String) -> Unit,
-    onDuplicateProfile: (String) -> Unit,
-    onDeleteProfile: (String) -> Unit,
-    onQuickProbe: (String) -> Unit,
-    onToggleFilterDns: (Boolean) -> Unit,
-    onSelectFilterDns: (DnsProvider) -> Unit,
-    onToggleKeepAlive: (Boolean) -> Unit,
-    onSelectMtu: (WgMtuMode) -> Unit
+private fun WireGuardKpiGlassCard(
+    rxBytes: Long,
+    txBytes: Long,
+    peakRxBps: Long,
+    latestHandshakeMs: Long,
+    handshakeWarning: Boolean,
+    hasProfile: Boolean,
+    isConnectedWg: Boolean,
+    accent: Color,
+    onOpenProfiles: () -> Unit,
+    onReconnect: () -> Unit
 ) {
-    Card(colors = CardDefaults.cardColors(containerColor = DeepSlateSurface), border = BorderStroke(1.dp, SubtleBorderNavy), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Hồ sơ WireGuard (${state.wgProfiles.profiles.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-            WireGuardProfilesList(
-                profilesState = state.wgProfiles,
-                activeFilterDnsIp = state.prefs.dnsProvider.primaryIp,
-                isProbing = state.isProbingWg,
-                probeMessage = state.wgProbeMessage,
-                onSelectProfile = onSelectProfile,
-                onAddProfile = onAddProfile,
-                onImportFile = onImportFile,
-                onEditProfile = onEditProfile,
-                onDuplicateProfile = onDuplicateProfile,
-                onDeleteProfile = onDeleteProfile,
-                onQuickProbe = onQuickProbe
+    val hsText = when {
+        !isConnectedWg -> "Chưa nối"
+        latestHandshakeMs > 0L -> "Đã bắt tay"
+        else -> "Đang chờ"
+    }
+    GlassCard(
+        cornerRadius = 24.dp,
+        accentColor = accent,
+        highlighted = isConnectedWg
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                KpiMetricHeader("Rx / Tx", "${formatBytesCompact(rxBytes)}/${formatBytesCompact(txBytes)}", accent, Modifier.weight(1.25f))
+                KpiMetricHeader("Peak", "${formatBytesCompact(peakRxBps)}/s", LiquidGlassColors.WgGlow, Modifier.weight(1f))
+                KpiMetricHeader(
+                    "Handshake",
+                    hsText,
+                    if (handshakeWarning) LiquidGlassColors.WarningAmber else LiquidGlassColors.TextPrimary,
+                    Modifier.weight(1f)
+                )
+            }
+            if (!hasProfile) {
+                Text(
+                    text = "Ứng dụng không kèm máy chủ VPN miễn phí. Hãy nhập tệp .conf của riêng bạn.",
+                    color = LiquidGlassColors.TextMuted,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                GlassActionButton(
+                    text = "Hồ sơ",
+                    icon = Icons.Rounded.FolderOpen,
+                    accentColor = accent,
+                    onClick = onOpenProfiles,
+                    modifier = Modifier.weight(1f)
+                )
+                GlassActionButton(
+                    text = "Kết nối lại",
+                    icon = Icons.Rounded.Refresh,
+                    accentColor = accent,
+                    enabled = isConnectedWg,
+                    onClick = onReconnect,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun KpiMetricHeader(
+    label: String,
+    value: String,
+    valueColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = value,
+            style = tabularTextStyle(
+                MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            ),
+            color = valueColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = label,
+            color = LiquidGlassColors.TextMuted,
+            fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun StatGridCell(
+    label: String,
+    count: Long,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0x66060C16),
+        border = BorderStroke(1.dp, if (count > 0L) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.10f))
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = count.toString(),
+                style = tabularTextStyle(
+                    MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                ),
+                color = if (count > 0L) accent else LiquidGlassColors.TextPrimary
             )
-            HorizontalDivider(color = SubtleBorderNavy)
-            ToggleSettingRow("Ép DNS lọc trong WireGuard", "Chặn quảng cáo/18+/cá cược/mã độc qua Family DNS hoặc Quad9", state.prefs.wgForceFilterDns, "toggle_wg_filter_dns", onToggleFilterDns)
-            if (state.prefs.wgForceFilterDns) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    UserPreferencesRepository.WG_FILTER_DNS_OPTIONS.chunked(2).forEach { pair ->
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            pair.forEach { p ->
-                                val selected = p == state.prefs.wgFilterDnsProvider
-                                Surface(modifier = Modifier.weight(1f).height(48.dp).clickable { onSelectFilterDns(p) }, shape = RoundedCornerShape(10.dp), color = if (selected) AccentWireGuard.copy(alpha = 0.16f) else ElevatedNavySurface, border = BorderStroke(1.dp, if (selected) AccentWireGuard else SubtleBorderNavy)) {
-                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
-                                        Text(p.label, color = if (selected) AccentWireGuard else TextPrimary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
-                            }
-                            if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
-                        }
-                    }
+            Text(
+                text = label,
+                color = LiquidGlassColors.TextMuted,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun SelfTestResultGlassCard(
+    report: SelfTestReport,
+    onDismiss: () -> Unit
+) {
+    val allOk = report.passedCount == report.totalCount
+    val tint = if (allOk) LiquidGlassColors.DnsPrimary else LiquidGlassColors.WarningAmber
+    GlassCard(
+        modifier = Modifier.fillMaxWidth().testTag("self_test_result_card"),
+        cornerRadius = 20.dp,
+        accentColor = tint,
+        highlighted = true
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Tự kiểm tra: ${report.passedCount}/${report.totalCount} đạt",
+                    style = tabularTextStyle(MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold)),
+                    color = tint
+                )
+                TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Đóng", color = LiquidGlassColors.TextSecondary, fontSize = 13.sp)
                 }
             }
-            ToggleSettingRow("Tự chèn PersistentKeepalive = 25s", "Chống rớt mạng qua 4G CGNAT khi đổi mạng hoặc tắt màn", state.prefs.wgKeepAlive25s, "toggle_wg_keepalive_25s", onToggleKeepAlive)
-            Text("MTU WireGuard", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                WgMtuMode.entries.forEach { m ->
-                    val selected = m == state.prefs.wgMtuMode
-                    Surface(modifier = Modifier.weight(1f).height(48.dp).testTag("wg_mtu_${m.name.lowercase()}").clickable { onSelectMtu(m) }, shape = RoundedCornerShape(10.dp), color = if (selected) AccentWireGuard.copy(alpha = 0.16f) else ElevatedNavySurface, border = BorderStroke(1.dp, if (selected) AccentWireGuard else SubtleBorderNavy)) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
-                            Text(m.labelVi, color = if (selected) AccentWireGuard else TextPrimary, fontSize = 11.sp, maxLines = 1)
-                        }
-                    }
+            Text(
+                text = "Gói DNS thật đã nhận trong phiên: ${report.receivedDnsPackets}",
+                color = LiquidGlassColors.TextMuted,
+                fontSize = 13.sp
+            )
+            report.items.forEach { item ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${item.categoryLabel}: ${item.domain}",
+                        color = LiquidGlassColors.TextPrimary,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = item.statusVi,
+                        color = if (item.passed) LiquidGlassColors.DnsPrimary else LiquidGlassColors.ErrorCoral,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }
@@ -754,96 +995,51 @@ private fun WireGuardControlsCard(
 }
 
 @Composable
-private fun CompactDiagnosticsCard(state: MainUiState, accent: Color, onMeasureNetwork: () -> Unit, onCancelDiagnostics: () -> Unit) {
-    val runtime = state.runtime
-    val report = runtime.diagnosticReport
-    val quality = runtime.networkQuality
-    Card(colors = CardDefaults.cardColors(containerColor = DeepSlateSurface), border = BorderStroke(1.dp, SubtleBorderNavy), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Chẩn đoán mạng đa tầng (${report?.targetDnsIp ?: quality?.targetDns ?: state.prefs.dnsProvider.primaryIp})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val summary = when {
-                        runtime.isMeasuringNetwork -> "Đang đo đa tầng (≤ 6 giây)..."
-                        report != null && !report.responded -> "Không phản hồi (mất gói 100%)"
-                        report != null -> "${report.avgLatencyMs} ms • Jitter ${report.jitterMs} ms • Mất ${report.packetLossPercent}%"
-                        quality == null -> "Chưa đo"
-                        !quality.responded -> "Không phản hồi (mất gói 100%)"
-                        else -> "${quality.avgLatencyMs} ms • Jitter ${quality.jitterMs} ms • Mất ${quality.packetLossPercent}%"
-                    }
-                    Text(summary, style = MaterialTheme.typography.bodySmall, color = if (report == null && quality == null) TextMuted else AccentDns)
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                if (runtime.isMeasuringNetwork) {
-                    OutlinedButton(onClick = onCancelDiagnostics, border = BorderStroke(1.dp, AccentError.copy(alpha = 0.65f)), contentPadding = PaddingValues(horizontal = 12.dp), modifier = Modifier.height(48.dp).testTag("cancel_diagnostics_button")) {
-                        Text("Hủy", color = AccentError, maxLines = 1)
-                    }
-                } else {
-                    OutlinedButton(onClick = onMeasureNetwork, border = BorderStroke(1.dp, accent.copy(alpha = 0.65f)), contentPadding = PaddingValues(horizontal = 12.dp), modifier = Modifier.height(48.dp).testTag("measure_network_button")) {
-                        Icon(Icons.Outlined.NetworkCheck, contentDescription = "Chẩn đoán mạng", tint = accent, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Đo", color = accent, maxLines = 1)
-                    }
-                }
-            }
-            if (report != null && !runtime.isMeasuringNetwork) {
-                Surface(color = ElevatedNavySurface, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, SubtleBorderNavy), modifier = Modifier.fillMaxWidth().testTag("diagnostic_report_card")) {
-                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        InfoRow("Mạng nền", "${report.networkTypeLabel} • ${report.linkInfoLabel}")
-                        InfoRow("Gateway", report.gatewayLabel)
-                        InfoRow("Giao thức", "UDP ${report.udpLatencyMs?.let { "${it}ms" } ?: "lỗi"} • DoH ${report.dohLatencyMs?.let { "${it}ms" } ?: "lỗi"} • DoT ${report.dotLatencyMs?.let { "${it}ms" } ?: "lỗi"}")
-                        val ipv6Color = when (report.ipv6Status) { Ipv6Status.GOOD -> AccentDns; Ipv6Status.BROKEN_ROUTE -> AccentGame; Ipv6Status.IPV4_ONLY -> TextSecondary }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("IPv6", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                            Text(report.ipv6Status.labelVi, style = MaterialTheme.typography.bodySmall, color = ipv6Color, fontWeight = FontWeight.Medium)
-                        }
-                        Text(report.verdictVi, style = MaterialTheme.typography.labelSmall, color = TextPrimary)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun ToggleSettingRow(title: String, subtitle: String, checked: Boolean, testTag: String, onCheckedChange: (Boolean) -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth().clickable { onCheckedChange(!checked) }.padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+fun ToggleSettingRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    testTag: String,
+    accentColor: Color = LiquidGlassColors.DnsPrimary,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 58.dp)
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 4.dp)
+            .testTag(testTag),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, color = TextPrimary, fontWeight = FontWeight.Medium)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            Text(text = title, color = LiquidGlassColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            if (subtitle.isNotBlank()) {
+                Text(text = subtitle, color = LiquidGlassColors.TextMuted, fontSize = 13.sp, lineHeight = 18.sp)
+            }
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange, modifier = Modifier.testTag(testTag), colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = AccentDns, uncheckedThumbColor = TextSecondary, uncheckedTrackColor = ElevatedNavySurface))
+        GlassSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            accentColor = accentColor,
+            contentDescriptionText = title
+        )
     }
 }
 
-@Composable
-private fun InfoRow(label: String, value: String) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(value, style = MaterialTheme.typography.bodySmall, color = TextPrimary, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
+internal fun formatUptime(totalSec: Long): String {
+    val h = totalSec / 3600L
+    val m = (totalSec % 3600L) / 60L
+    val s = totalSec % 60L
+    return if (h > 0L) String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+    else String.format(Locale.US, "%02d:%02d", m, s)
 }
 
-private fun formatSessionClock(totalSeconds: Int): String {
-    val s = totalSeconds.coerceAtLeast(0)
-    val h = s / 3600; val m = (s % 3600) / 60; val sec = s % 60
-    return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, sec) else String.format(Locale.US, "%02d:%02d", m, sec)
-}
-
-private fun formatHandshake(epochMs: Long): String {
-    if (epochMs <= 0L) return "Chưa bắt tay"
-    val agoSec = ((System.currentTimeMillis() - epochMs) / 1000L).coerceAtLeast(0L)
-    return when { agoSec < 60 -> "$agoSec giây trước"; agoSec < 3600 -> "${agoSec / 60} phút trước"; else -> "${agoSec / 3600} giờ trước" }
-}
-
-private fun formatBytes(bytes: Long): String {
-    if (bytes <= 0L) return "0 B"
+private fun formatBytesCompact(bytes: Long): String {
+    if (bytes < 1024L) return "${bytes}B"
     val kb = bytes / 1024.0
-    if (kb < 1024) return String.format(Locale.US, "%.1f KB", kb)
+    if (kb < 1024.0) return String.format(Locale.US, "%.0fK", kb)
     val mb = kb / 1024.0
-    if (mb < 1024) return String.format(Locale.US, "%.2f MB", mb)
-    return String.format(Locale.US, "%.2f GB", mb / 1024.0)
+    return String.format(Locale.US, "%.1fM", mb)
 }
-
-private fun formatSpeed(bps: Long): String = if (bps <= 0L) "0 B/s" else "${formatBytes(bps)}/s"

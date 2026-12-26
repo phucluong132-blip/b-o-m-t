@@ -1,6 +1,6 @@
 {
   "name": "LDP VPN",
-  "description": "LDP VPN: Lá chắn DNS chặn quảng cáo & cờ bạc, Hotspot Proxy cục bộ, Tăng tốc mạng, Fake GPS 3 chế độ và biểu đồ Mạng/RAM thời gian thực.",
+  "description": "LDP VPN: Ứng dụng WireGuard VPN, lọc DNS 5 nhóm (Quảng cáo, Cá cược, 18+, Lậu/Rác, Lừa đảo) và Tập trung Game siêu nhẹ, giao diện AMOLED đen tuyền 3 tab.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

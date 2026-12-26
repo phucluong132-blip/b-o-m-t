@@ -45,11 +45,13 @@ import com.example.vpn.DiagnosticHistoryEntry
 import com.example.vpn.DnsLeakAndTraceHelper
 import com.example.vpn.DnsLeakCheckResult
 import com.example.vpn.DnsLogEntry
+import com.example.vpn.DnsSelfTestRunner
 import com.example.vpn.DomainCount
 import com.example.vpn.DomainFilterEngine
 import com.example.vpn.DomainTraceResult
 import com.example.vpn.DynamicBlocklistSnapshot
 import com.example.vpn.FastDnsProbe
+import com.example.vpn.SelfTestReport
 import com.example.vpn.FocusSchedule
 import com.example.vpn.LdpNotificationHelper
 import com.example.vpn.NetworkDiagnostics
@@ -136,6 +138,10 @@ data class MainUiState(
     val customRuleError: String? = null,
     val lastBulkPasteSummary: String? = null,
     val backupPreview: BackupImportPreview? = null,
+    val isRunningSelfTest: Boolean = false,
+    val dnsSelfTestResult: SelfTestReport? = null,
+    val openBypassAppsSignal: Int = 0,
+    val openWgEditorSignal: Int = 0,
     val messageBanner: String? = null
 )
 
@@ -346,6 +352,16 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             if (_uiState.value.runtime.isActive) {
                 app.stopAllVpn()
             } else {
+                val mode = _uiState.value.prefs.vpnMode
+                if (mode == VpnMode.GAME_FOCUS && _uiState.value.prefs.vpnBypassApps.isEmpty()) {
+                    _uiState.update { it.copy(openBypassAppsSignal = it.openBypassAppsSignal + 1) }
+                    setBanner("Chưa chọn game/app nào được bỏ qua. Hãy tích chọn ít nhất 1 ứng dụng rồi bật Tập trung Game.")
+                    return@launch
+                }
+                if (mode == VpnMode.WIREGUARD && _uiState.value.wgProfiles.activeProfile?.configText.isNullOrBlank() && _uiState.value.prefs.wireGuardConfigText.isBlank()) {
+                    setBanner("Chưa có cấu hình WireGuard (.conf). Hãy nhập file .conf hoặc dán cấu hình trước.")
+                    return@launch
+                }
                 app.startPreferredVpnMode()
             }
         }
@@ -355,6 +371,42 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             app.startPreferredVpnMode(overrideMode = mode)
         }
+    }
+
+    fun runDnsSelfTestNow() {
+        if (_uiState.value.isRunningSelfTest) return
+        _uiState.update { it.copy(isRunningSelfTest = true, dnsSelfTestResult = null) }
+        viewModelScope.launch {
+            val report = withContext(Dispatchers.IO) {
+                app.domainFilterEngine.loadAssetsIfNeeded(app)
+                val prefs = _uiState.value.prefs
+                app.domainFilterEngine.updateRules(
+                    blockAds = prefs.blockAdsTrackers,
+                    blockGambling = prefs.blockGambling,
+                    blockAdult = prefs.blockAdultNsfw,
+                    blockPiracy = prefs.blockPiracySpam,
+                    blockPhishing = prefs.blockPhishingMalware,
+                    whitelist = prefs.customWhitelist,
+                    blacklist = prefs.customBlacklist
+                )
+                val focus = app.focusScheduleStore.evaluateNow()
+                DnsSelfTestRunner.run(
+                    engine = app.domainFilterEngine,
+                    receivedDnsPackets = app.vpnStateHolder.state.value.receivedDnsPackets,
+                    extraCategories = focus.extraCategories,
+                    extraBlockedDomains = focus.extraBlockedDomains
+                )
+            }
+            _uiState.update { it.copy(isRunningSelfTest = false, dnsSelfTestResult = report) }
+        }
+    }
+
+    fun clearDnsSelfTest() {
+        _uiState.update { it.copy(dnsSelfTestResult = null) }
+    }
+
+    fun requestOpenBypassApps() {
+        _uiState.update { it.copy(openBypassAppsSignal = it.openBypassAppsSignal + 1) }
     }
 
     fun emergencyStopVpn() {
@@ -386,6 +438,11 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     fun resumeDnsNow() {
         AegisVpnService.resumeDns(app)
         setBanner("Đã bật lại bộ lọc DNS.")
+    }
+
+    fun extendGameFocus30m() {
+        AegisVpnService.extendGameFocus30m(app)
+        setBanner("Đã cộng thêm 30 phút Tập trung Game.")
     }
 
     fun reconnectWireGuard() {
@@ -465,6 +522,12 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectMode(mode: VpnMode) {
         viewModelScope.launch {
+            if (mode == VpnMode.GAME_FOCUS && _uiState.value.prefs.vpnBypassApps.isEmpty()) {
+                prefsRepo.setVpnMode(mode)
+                _uiState.update { it.copy(openBypassAppsSignal = it.openBypassAppsSignal + 1) }
+                setBanner("Chưa có ứng dụng bỏ qua — đã mở mục Ứng dụng để bạn tích chọn game.")
+                return@launch
+            }
             prefsRepo.setVpnMode(mode)
             if (_uiState.value.runtime.isActive) {
                 app.startPreferredVpnMode(overrideMode = mode)
@@ -511,12 +574,13 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         if (validated.isFailure) {
             return validated.exceptionOrNull()?.message ?: "Thông tin DNS không hợp lệ."
         }
-        val res = app.customDnsStore.upsert(validated.getOrThrow())
+        val entry = validated.getOrThrow()
+        val res = app.customDnsStore.upsert(entry)
         if (res.isFailure) {
             return res.exceptionOrNull()?.message ?: "Không thể lưu DNS riêng."
         }
         val updated = res.getOrThrow()
-        val saved = updated.firstOrNull { it.label == label.trim().take(40) && it.ipv4 == ipv4.trim() }
+        val saved = updated.firstOrNull { it.id == entry.id }
         _uiState.update { it.copy(customDnsEntries = updated) }
         if (saved != null && existingId == null) {
             viewModelScope.launch { prefsRepo.setActiveCustomDnsId(saved.id) }
@@ -689,6 +753,26 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun downloadBigBlocklistsNow() {
+        if (_uiState.value.isUpdatingBlocklists) return
+        _uiState.update { it.copy(isUpdatingBlocklists = true) }
+        viewModelScope.launch {
+            val res = app.dynamicBlocklistManager.enableDefaultsAndUpdateAll()
+            val snap = app.dynamicBlocklistManager.getSnapshot()
+            _uiState.update { it.copy(isUpdatingBlocklists = false, blocklistSnapshot = snap) }
+            if (res.isSuccess) {
+                AegisVpnService.clearCache(app)
+                val okSources = snap.sources.count { it.enabled && it.domainCount > 0 }
+                val errSources = snap.sources.count { it.enabled && it.lastError != null }
+                val extra = if (errSources > 0) " ($errSources nguồn lỗi)" else ""
+                setBanner("Đã nạp ${snap.totalDomains} tên miền động từ $okSources nguồn$extra.")
+            } else {
+                setBanner(res.exceptionOrNull()?.message ?: "Tải danh sách thất bại — kiểm tra mạng và thử lại.")
+            }
+            refreshAppHealth()
+        }
+    }
+
     fun clearBlocklistCache() {
         viewModelScope.launch(Dispatchers.IO) {
             app.dynamicBlocklistManager.clearCache()
@@ -749,23 +833,38 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setBlockAds(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setBlockAdsTrackers(enabled) }
+        viewModelScope.launch {
+            prefsRepo.setBlockAdsTrackers(enabled)
+            AegisVpnService.clearCache(app)
+        }
     }
 
     fun setBlockGambling(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setBlockGambling(enabled) }
+        viewModelScope.launch {
+            prefsRepo.setBlockGambling(enabled)
+            AegisVpnService.clearCache(app)
+        }
     }
 
     fun setBlockAdult(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setBlockAdultNsfw(enabled) }
+        viewModelScope.launch {
+            prefsRepo.setBlockAdultNsfw(enabled)
+            AegisVpnService.clearCache(app)
+        }
     }
 
     fun setBlockPiracy(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setBlockPiracySpam(enabled) }
+        viewModelScope.launch {
+            prefsRepo.setBlockPiracySpam(enabled)
+            AegisVpnService.clearCache(app)
+        }
     }
 
     fun setBlockPhishing(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setBlockPhishingMalware(enabled) }
+        viewModelScope.launch {
+            prefsRepo.setBlockPhishingMalware(enabled)
+            AegisVpnService.clearCache(app)
+        }
     }
 
     fun setNotifShowLiveStats(enabled: Boolean) {

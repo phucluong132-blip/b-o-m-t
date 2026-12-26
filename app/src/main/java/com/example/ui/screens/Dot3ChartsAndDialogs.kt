@@ -614,14 +614,14 @@ fun FocusScheduleEditorDialog(
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Tên lịch") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Bắt đầu: ${String.format("%02d:00", startHour)}", color = TextPrimary, style = MaterialTheme.typography.bodySmall)
+                    Text("Bắt đầu: ${String.format(java.util.Locale.US, "%02d:00", startHour)}", color = TextPrimary, style = MaterialTheme.typography.bodySmall)
                     Row {
                         TextButton(onClick = { startHour = (startHour + 23) % 24 }, modifier = Modifier.size(48.dp)) { Text("-", color = AccentDns) }
                         TextButton(onClick = { startHour = (startHour + 1) % 24 }, modifier = Modifier.size(48.dp)) { Text("+", color = AccentDns) }
                     }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Kết thúc: ${String.format("%02d:00", endHour)}", color = TextPrimary, style = MaterialTheme.typography.bodySmall)
+                    Text("Kết thúc: ${String.format(java.util.Locale.US, "%02d:00", endHour)}", color = TextPrimary, style = MaterialTheme.typography.bodySmall)
                     Row {
                         TextButton(onClick = { endHour = (endHour + 23) % 24 }, modifier = Modifier.size(48.dp)) { Text("-", color = AccentDns) }
                         TextButton(onClick = { endHour = (endHour + 1) % 24 }, modifier = Modifier.size(48.dp)) { Text("+", color = AccentDns) }

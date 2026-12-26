@@ -2,6 +2,7 @@ package com.example.data.preferences
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -158,10 +159,10 @@ class WireGuardProfileStore(context: Context) {
     }
 
     private fun persist(next: WireGuardProfilesState) {
-        prefs.edit()
-            .putString(KEY_PROFILES_JSON, encodeProfilesJson(next.profiles))
-            .putString(KEY_ACTIVE_ID, next.activeProfileId)
-            .apply()
+        prefs.edit {
+            putString(KEY_PROFILES_JSON, encodeProfilesJson(next.profiles))
+            putString(KEY_ACTIVE_ID, next.activeProfileId)
+        }
         _state.value = next
     }
 

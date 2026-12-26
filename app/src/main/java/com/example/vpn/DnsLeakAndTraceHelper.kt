@@ -12,6 +12,7 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.Socket
 import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
 
 data class DomainTraceResult(
     val domain: String,
@@ -185,8 +186,23 @@ object DnsLeakAndTraceHelper {
                 .retryOnConnectionFailure(false)
                 .dns(object : okhttp3.Dns {
                     override fun lookup(hostname: String): List<InetAddress> =
-                        if (target.dohUrl.contains(hostname)) listOf(InetAddress.getByName(target.primaryIp))
-                        else okhttp3.Dns.SYSTEM.lookup(hostname)
+                        if (com.example.data.preferences.CustomDnsStore.matchesDohHost(target.dohUrl, hostname)) {
+                            listOf(InetAddress.getByName(target.primaryIp))
+                        } else {
+                            okhttp3.Dns.SYSTEM.lookup(hostname)
+                        }
+                })
+                .socketFactory(object : SocketFactory() {
+                    private val delegate = getDefault()
+                    override fun createSocket(): Socket = delegate.createSocket().also { protectTcp(it) }
+                    override fun createSocket(host: String?, port: Int): Socket =
+                        delegate.createSocket(host, port).also { protectTcp(it) }
+                    override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int): Socket =
+                        delegate.createSocket(host, port, localHost, localPort).also { protectTcp(it) }
+                    override fun createSocket(host: InetAddress?, port: Int): Socket =
+                        delegate.createSocket(host, port).also { protectTcp(it) }
+                    override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int): Socket =
+                        delegate.createSocket(address, port, localAddress, localPort).also { protectTcp(it) }
                 })
                 .build()
             try {
@@ -206,6 +222,7 @@ object DnsLeakAndTraceHelper {
             } catch (_: Throwable) {
             } finally {
                 runCatching { client.connectionPool.evictAll() }
+                runCatching { client.dispatcher.executorService.shutdown() }
             }
         }
         if (protocol == DnsProtocol.DOT && target.dotHost.isNotBlank()) {

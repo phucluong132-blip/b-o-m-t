@@ -122,8 +122,7 @@ class AegisApplication : Application() {
 
         // Non-blocking background sync of preferences & 5-category asset lists (never blocks Frame 1)
         appScope.launch {
-            var prevAllow: Set<String>? = null
-            var prevBlock: Set<String>? = null
+            var prevRuleSignature: String? = null
             var legacyMigrated = false
             preferencesRepository.preferencesFlow.collectLatest { prefs ->
                 latestPreferences = prefs
@@ -148,10 +147,20 @@ class AegisApplication : Application() {
                     whitelist = prefs.customWhitelist,
                     blacklist = prefs.customBlacklist
                 )
-                val rulesChanged = (prevAllow != null && prevAllow != prefs.customWhitelist) ||
-                    (prevBlock != null && prevBlock != prefs.customBlacklist)
-                prevAllow = prefs.customWhitelist
-                prevBlock = prefs.customBlacklist
+                val sig = buildString {
+                    append(prefs.blockAdsTrackers).append('|')
+                    append(prefs.blockGambling).append('|')
+                    append(prefs.blockAdultNsfw).append('|')
+                    append(prefs.blockPiracySpam).append('|')
+                    append(prefs.blockPhishingMalware).append('|')
+                    append(prefs.safeSearchEnabled).append('|')
+                    append(prefs.antiRebindingEnabled).append('|')
+                    append(prefs.blockIpv6DnsLeak).append('|')
+                    append(prefs.customWhitelist.sorted().joinToString(",")).append('|')
+                    append(prefs.customBlacklist.sorted().joinToString(","))
+                }
+                val rulesChanged = prevRuleSignature != null && prevRuleSignature != sig
+                prevRuleSignature = sig
                 if (rulesChanged && vpnStateHolder.state.value.isActive) {
                     AegisVpnService.clearCache(this@AegisApplication)
                 }

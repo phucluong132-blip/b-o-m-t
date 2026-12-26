@@ -1,6 +1,7 @@
 package com.example.vpn
 
 import android.content.Context
+import androidx.core.content.edit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -127,7 +128,7 @@ class DynamicBlocklistManager(
                 }
             )
         }
-        p.edit().putString(KEY_SOURCES, arr.toString()).apply()
+        p.edit { putString(KEY_SOURCES, arr.toString()) }
     }
 
     fun addSource(name: String, rawUrl: String): Result<List<BlocklistSource>> {
@@ -135,7 +136,7 @@ class DynamicBlocklistManager(
         if (!url.startsWith("https://")) {
             return Result.failure(IllegalArgumentException("Chỉ chấp nhận URL HTTPS (https://...)."))
         }
-        if (url.contains(' ') || url.length < 12) {
+        if (url.contains(' ') || url.any { it.code < 0x20 || it.code == 0x7F } || url.length < 12) {
             return Result.failure(IllegalArgumentException("URL Blocklist không hợp lệ."))
         }
         val cleanName = name.trim().ifBlank { url.removePrefix("https://").substringBefore('/') }
@@ -232,6 +233,24 @@ class DynamicBlocklistManager(
     }
 
     /**
+     * Ensures curated HTTPS sources (AdGuard DNS Filter, StevenBlack, OISD Small) are present
+     * and enabled, then downloads all enabled lists sequentially.
+     */
+    suspend fun enableDefaultsAndUpdateAll(): Result<DynamicBlocklistSnapshot> = withContext(Dispatchers.IO) {
+        val current = loadSources().toMutableList()
+        for (def in defaultSuggestedSources()) {
+            val existingIdx = current.indexOfFirst { it.url.equals(def.url, ignoreCase = true) }
+            if (existingIdx >= 0) {
+                current[existingIdx] = current[existingIdx].copy(enabled = true)
+            } else if (current.size < MAX_SOURCES) {
+                current.add(def.copy(enabled = true))
+            }
+        }
+        saveSources(current)
+        updateAllEnabled()
+    }
+
+    /**
      * Fetches all enabled HTTPS sources sequentially via streaming IO (max 100 MB total).
      * Never overwrites an existing source cache or merged index if a fetch fails or returns 0 domains.
      */
@@ -296,6 +315,7 @@ class DynamicBlocklistManager(
             }
         } finally {
             runCatching { client.connectionPool.evictAll() }
+            runCatching { client.dispatcher.executorService.shutdown() }
         }
 
         saveSources(updatedSources)
@@ -358,6 +378,7 @@ class DynamicBlocklistManager(
                     return Result.failure(IllegalStateException("Danh sách rỗng hoặc sai định dạng Hosts/Adblock."))
                 }
                 val sorted = sortUnsigned(hashes.toLongArray())
+                if (!baseDir.exists()) baseDir.mkdirs()
                 writeHashFile(tmpFile, sorted)
                 if (!tmpFile.renameTo(targetFile)) {
                     tmpFile.copyTo(targetFile, overwrite = true)
@@ -536,17 +557,24 @@ class DynamicBlocklistManager(
 
         fun defaultSuggestedSources(): List<BlocklistSource> = listOf(
             BlocklistSource(
-                id = "preset_oisd_small",
-                name = "OISD Small (Adblock)",
-                url = "https://small.oisd.nl/abp",
-                enabled = false
+                id = "preset_adguard_dns",
+                name = "AdGuard DNS Filter",
+                url = "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt",
+                enabled = true
             ),
             BlocklistSource(
                 id = "preset_stevenblack",
-                name = "StevenBlack Hosts",
+                name = "StevenBlack Hosts (QC + Độc hại)",
                 url = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
-                enabled = false
+                enabled = true
+            ),
+            BlocklistSource(
+                id = "preset_oisd_small",
+                name = "OISD Small (Adblock)",
+                url = "https://small.oisd.nl/abp",
+                enabled = true
             )
         )
     }
 }
+

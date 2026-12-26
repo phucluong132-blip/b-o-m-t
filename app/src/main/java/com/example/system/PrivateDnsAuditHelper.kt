@@ -11,7 +11,10 @@ data class PrivateDnsStatusSnapshot(
     val isSupported: Boolean = false,
     val systemPrivateDnsActive: Boolean = false,
     val systemPrivateDnsHost: String = ""
-)
+) {
+    val isStrictMode: Boolean get() = systemPrivateDnsActive && systemPrivateDnsHost.isNotBlank()
+    val isAutoMode: Boolean get() = systemPrivateDnsActive && systemPrivateDnsHost.isBlank()
+}
 
 /**
  * Safely checks Android 9+ (API 28+) Private DNS status on the underlying non-VPN network
@@ -46,8 +49,12 @@ object PrivateDnsAuditHelper {
     }
 
     fun openVpnSettings(context: Context) {
-        val intent = Intent(Settings.ACTION_VPN_SETTINGS).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            Intent(Settings.ACTION_VPN_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        } else {
+            buildNetworkSettingsIntent()
         }
         if (runCatching { context.startActivity(intent) }.isFailure) {
             runCatching { context.startActivity(buildFallbackSettingsIntent()) }

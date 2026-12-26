@@ -61,6 +61,16 @@ class DomainFilterEngine {
     val piracyCount: Int get() = piracySet.size
     val phishingCount: Int get() = phishingSet.size
 
+    fun sampleDomainFor(category: BlockCategory): String? = when (category) {
+        BlockCategory.ADS_TRACKERS -> adsSet.firstOrNull()
+        BlockCategory.GAMBLING -> gamblingSet.firstOrNull()
+        BlockCategory.ADULT_NSFW -> adultSet.firstOrNull()
+        BlockCategory.PIRACY_SPAM -> piracySet.firstOrNull()
+        BlockCategory.PHISHING_MALWARE -> phishingSet.firstOrNull()
+        BlockCategory.CUSTOM -> customBlacklist.firstOrNull()
+        else -> null
+    }
+
     fun attachDynamicBlocklistMatcher(matcher: ((String) -> Boolean)?) {
         dynamicMatcher = matcher
     }

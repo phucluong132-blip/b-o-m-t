@@ -70,7 +70,7 @@ class PauseTimerController(
             val safe = totalSeconds.coerceAtLeast(0)
             val m = safe / 60
             val s = safe % 60
-            return String.format("%02d:%02d", m, s)
+            return String.format(java.util.Locale.US, "%02d:%02d", m, s)
         }
     }
 }

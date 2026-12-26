@@ -1,8 +1,10 @@
 package com.example.data.preferences
 
 import android.content.Context
+import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URI
 import java.util.UUID
 
 data class CustomDnsEntry(
@@ -60,7 +62,7 @@ class CustomDnsStore(context: Context) {
 
     @Synchronized
     fun saveAll(entries: List<CustomDnsEntry>) {
-        prefs.edit().putString(KEY_LIST, encodeJson(entries.take(MAX_ENTRIES))).apply()
+        prefs.edit { putString(KEY_LIST, encodeJson(entries.take(MAX_ENTRIES))) }
     }
 
     @Synchronized
@@ -90,7 +92,7 @@ class CustomDnsStore(context: Context) {
 
     @Synchronized
     fun clear() {
-        prefs.edit().remove(KEY_LIST).apply()
+        prefs.edit { remove(KEY_LIST) }
     }
 
     companion object {
@@ -160,6 +162,15 @@ class CustomDnsStore(context: Context) {
                     !lbl.startsWith('-') && !lbl.endsWith('-') &&
                     lbl.all { (it in 'a'..'z') || (it in '0'..'9') || it == '-' }
             }
+        }
+
+        /** Strict DoH hostname match via parsed URI host (prevents substring spoofing). */
+        fun matchesDohHost(dohUrl: String, hostname: String): Boolean {
+            if (dohUrl.isBlank() || hostname.isBlank()) return false
+            return runCatching {
+                val host = URI(dohUrl.trim()).host ?: return false
+                host.equals(hostname.trim(), ignoreCase = true)
+            }.getOrDefault(false)
         }
 
         fun encodeJson(entries: List<CustomDnsEntry>): String {

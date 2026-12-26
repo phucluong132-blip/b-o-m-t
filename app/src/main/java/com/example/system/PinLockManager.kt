@@ -2,6 +2,7 @@ package com.example.system
 
 import android.content.Context
 import android.util.Base64
+import androidx.core.content.edit
 import java.security.MessageDigest
 import java.security.SecureRandom
 
@@ -46,12 +47,12 @@ class PinLockManager(
             memHashB64 = hashB64
             memFailedCount = 0
             memLockedUntilMs = 0L
-            prefs?.edit()
-                ?.putString(KEY_SALT, saltB64)
-                ?.putString(KEY_HASH, hashB64)
-                ?.putInt(KEY_FAILED_COUNT, 0)
-                ?.putLong(KEY_LOCKED_UNTIL, 0L)
-                ?.apply()
+            prefs?.edit {
+                putString(KEY_SALT, saltB64)
+                putString(KEY_HASH, hashB64)
+                putInt(KEY_FAILED_COUNT, 0)
+                putLong(KEY_LOCKED_UNTIL, 0L)
+            }
         }
         return Result.success(Unit)
     }
@@ -79,20 +80,23 @@ class PinLockManager(
         if (MessageDigest.isEqual(expected, actual)) {
             memFailedCount = 0
             memLockedUntilMs = 0L
-            prefs?.edit()?.putInt(KEY_FAILED_COUNT, 0)?.putLong(KEY_LOCKED_UNTIL, 0L)?.apply()
+            prefs?.edit {
+                putInt(KEY_FAILED_COUNT, 0)
+                putLong(KEY_LOCKED_UNTIL, 0L)
+            }
             return VerifyOutcome.Success
         }
         memFailedCount++
         if (memFailedCount >= MAX_ATTEMPTS) {
             memLockedUntilMs = now + LOCKOUT_MS
             memFailedCount = 0
-            prefs?.edit()
-                ?.putInt(KEY_FAILED_COUNT, 0)
-                ?.putLong(KEY_LOCKED_UNTIL, memLockedUntilMs)
-                ?.apply()
+            prefs?.edit {
+                putInt(KEY_FAILED_COUNT, 0)
+                putLong(KEY_LOCKED_UNTIL, memLockedUntilMs)
+            }
             return VerifyOutcome.LockedOut((LOCKOUT_MS / 1000L).toInt())
         }
-        prefs?.edit()?.putInt(KEY_FAILED_COUNT, memFailedCount)?.apply()
+        prefs?.edit { putInt(KEY_FAILED_COUNT, memFailedCount) }
         return VerifyOutcome.WrongPin(MAX_ATTEMPTS - memFailedCount)
     }
 
@@ -101,7 +105,7 @@ class PinLockManager(
         memHashB64 = null
         memFailedCount = 0
         memLockedUntilMs = 0L
-        prefs?.edit()?.clear()?.apply()
+        prefs?.edit { clear() }
     }
 
     companion object {

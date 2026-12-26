@@ -1,6 +1,7 @@
 package com.example.vpn
 
 import android.content.Context
+import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -35,13 +36,13 @@ class DiagnosticHistoryStore(context: Context) {
             ipv6StatusLabel = report.ipv6Status.labelVi
         )
         val updated = (listOf(entry) + loadAll()).take(MAX_ENTRIES)
-        prefs.edit().putString(KEY_HISTORY, encodeJson(updated)).apply()
+        prefs.edit { putString(KEY_HISTORY, encodeJson(updated)) }
         return updated
     }
 
     @Synchronized
     fun clear() {
-        prefs.edit().remove(KEY_HISTORY).apply()
+        prefs.edit { remove(KEY_HISTORY) }
     }
 
     companion object {

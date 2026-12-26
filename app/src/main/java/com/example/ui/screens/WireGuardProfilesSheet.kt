@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -17,25 +17,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.ContentPaste
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.Speed
-import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -56,21 +52,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.preferences.WireGuardProfile
 import com.example.data.preferences.WireGuardProfilesState
-import com.example.ui.theme.AccentDns
-import com.example.ui.theme.AccentError
-import com.example.ui.theme.AccentGame
-import com.example.ui.theme.AccentWireGuard
-import com.example.ui.theme.DeepSlateSurface
-import com.example.ui.theme.ElevatedNavySurface
-import com.example.ui.theme.SubtleBorderNavy
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
+import com.example.ui.components.GlassActionButton
+import com.example.ui.components.GlassCard
+import com.example.ui.theme.LiquidGlassColors
 import com.example.vpn.WireGuardConfigParser
 
 /**
- * Multi-profile WireGuard manager section & editor dialogs.
+ * Multi-profile WireGuard manager section & editor dialog styled in Liquid Glass.
  * Strictly NO QR scanning / CAMERA permission; supports .conf file import & clipboard paste.
- * Adds Quick Probe, AllowedIPs IPv4-only/exclude-LAN toggles, smart warnings, and 2-step delete confirm.
  */
 @Composable
 fun WireGuardProfilesList(
@@ -93,44 +82,36 @@ fun WireGuardProfilesList(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Button(
+            GlassActionButton(
+                text = "Chọn .conf",
+                icon = Icons.Rounded.FolderOpen,
+                accentColor = LiquidGlassColors.WgPrimary,
+                filled = profilesState.profiles.isEmpty(),
                 onClick = onImportFile,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = AccentWireGuard.copy(alpha = 0.16f),
-                    contentColor = AccentWireGuard
-                ),
-                border = BorderStroke(1.dp, AccentWireGuard.copy(alpha = 0.6f)),
-                contentPadding = PaddingValues(horizontal = 10.dp),
-                modifier = Modifier.weight(1f).height(48.dp).testTag("wg_import_file_button")
-            ) {
-                Icon(Icons.Outlined.FolderOpen, contentDescription = "Nhập tệp .conf", modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Chọn .conf", maxLines = 1, fontSize = 12.sp)
-            }
-            OutlinedButton(
+                modifier = Modifier.weight(1f),
+                testTag = "wg_import_file_button"
+            )
+            GlassActionButton(
+                text = "Thêm / Dán",
+                icon = Icons.Rounded.Add,
+                accentColor = LiquidGlassColors.WgPrimary,
                 onClick = onAddProfile,
-                border = BorderStroke(1.dp, AccentWireGuard.copy(alpha = 0.55f)),
-                contentPadding = PaddingValues(horizontal = 10.dp),
-                modifier = Modifier.weight(1f).height(48.dp).testTag("wg_paste_button")
-            ) {
-                Icon(Icons.Outlined.Add, contentDescription = "Thêm hồ sơ", tint = AccentWireGuard, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Thêm / Dán", color = AccentWireGuard, maxLines = 1, fontSize = 12.sp)
-            }
+                modifier = Modifier.weight(1f),
+                testTag = "wg_paste_button"
+            )
         }
 
         if (profilesState.profiles.isEmpty()) {
-            Surface(
-                color = ElevatedNavySurface,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, SubtleBorderNavy),
-                modifier = Modifier.fillMaxWidth()
+            GlassCard(
+                cornerRadius = 16.dp,
+                fillColor = Color(0x55060C16),
+                contentPadding = PaddingValues(12.dp)
             ) {
                 Text(
-                    text = "Chưa có hồ sơ WireGuard nào. Nhập file .conf hoặc dán cấu hình để tạo hồ sơ đầu tiên.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                    modifier = Modifier.padding(12.dp)
+                    text = "Chưa có hồ sơ WireGuard. Ứng dụng không kèm máy chủ miễn phí — hãy nhập tệp .conf của riêng bạn.",
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    color = LiquidGlassColors.TextSecondary
                 )
             }
         } else {
@@ -142,41 +123,37 @@ fun WireGuardProfilesList(
                 val warnings = remember(profile.configText, activeFilterDnsIp) {
                     WireGuardConfigParser.buildConfigWarnings(profile.configText, activeFilterDnsIp)
                 }
-                Surface(
-                    color = if (isActive) AccentWireGuard.copy(alpha = 0.12f) else ElevatedNavySurface,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, if (isActive) AccentWireGuard else SubtleBorderNavy),
+                GlassCard(
+                    cornerRadius = 16.dp,
+                    accentColor = LiquidGlassColors.WgPrimary,
+                    highlighted = isActive,
+                    fillColor = if (isActive) LiquidGlassColors.WgPrimary.copy(alpha = 0.14f) else Color(0x55060C16),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("wg_profile_item_${profile.id}")
                         .clickable { onSelectProfile(profile.id) }
                 ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                            Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                                 if (isActive) {
                                     Icon(
-                                        imageVector = Icons.Outlined.CheckCircle,
+                                        imageVector = Icons.Rounded.CheckCircle,
                                         contentDescription = "Hồ sơ đang chọn",
-                                        tint = AccentWireGuard,
+                                        tint = LiquidGlassColors.WgPrimary,
                                         modifier = Modifier.size(18.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Spacer(Modifier.width(6.dp))
                                 }
                                 Text(
                                     text = profile.name,
-                                    color = if (isActive) AccentWireGuard else TextPrimary,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (isActive) LiquidGlassColors.WgGlow else LiquidGlassColors.TextPrimary,
+                                    fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -184,16 +161,16 @@ fun WireGuardProfilesList(
                             }
                             if (profile.regionTag.isNotBlank()) {
                                 Surface(
-                                    color = DeepSlateSurface,
+                                    color = LiquidGlassColors.WgPrimary.copy(alpha = 0.16f),
                                     shape = RoundedCornerShape(8.dp),
-                                    border = BorderStroke(1.dp, SubtleBorderNavy)
+                                    border = BorderStroke(1.dp, LiquidGlassColors.WgPrimary.copy(alpha = 0.35f))
                                 ) {
                                     Text(
                                         text = profile.regionTag,
-                                        color = TextSecondary,
-                                        fontSize = 10.sp,
+                                        color = LiquidGlassColors.WgGlow,
+                                        fontSize = 13.sp,
                                         fontWeight = FontWeight.Medium,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                     )
                                 }
                             }
@@ -201,11 +178,11 @@ fun WireGuardProfilesList(
 
                         if (summary != null) {
                             Text(
-                                text = "Endpoint: ${summary.endpoint} • DNS: ${summary.dns}" +
-                                    (if (summary.mtu != null) " • MTU ${summary.mtu}" else "") +
-                                    (if (summary.hasPresharedKey) " • PSK" else ""),
-                                color = TextSecondary,
-                                style = MaterialTheme.typography.labelSmall,
+                                text = "Endpoint: ${summary.endpoint} · DNS: ${summary.dns}" +
+                                    (if (summary.mtu != null) " · MTU ${summary.mtu}" else "") +
+                                    (if (summary.hasPresharedKey) " · PSK" else ""),
+                                color = LiquidGlassColors.TextMuted,
+                                fontSize = 13.sp,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -213,17 +190,13 @@ fun WireGuardProfilesList(
 
                         warnings.forEach { warn ->
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Icon(Icons.Outlined.WarningAmber, contentDescription = "Cảnh báo cấu hình", tint = AccentGame, modifier = Modifier.size(14.dp))
-                                Text(warn, color = AccentGame, style = MaterialTheme.typography.labelSmall)
+                                Icon(Icons.Rounded.WarningAmber, contentDescription = "Cảnh báo cấu hình", tint = LiquidGlassColors.WarningAmber, modifier = Modifier.size(16.dp))
+                                Text(warn, color = LiquidGlassColors.WarningAmber, fontSize = 13.sp)
                             }
                         }
 
                         if (isActive && !probeMessage.isNullOrBlank()) {
-                            Text(
-                                text = probeMessage,
-                                color = AccentDns,
-                                style = MaterialTheme.typography.labelSmall
-                            )
+                            Text(probeMessage, color = LiquidGlassColors.DnsPrimary, fontSize = 13.sp)
                         }
 
                         Row(
@@ -237,28 +210,28 @@ fun WireGuardProfilesList(
                                 modifier = Modifier.testTag("wg_probe_${profile.id}")
                             ) {
                                 if (isProbing && isActive) {
-                                    CircularProgressIndicator(color = AccentDns, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                    CircularProgressIndicator(color = LiquidGlassColors.DnsPrimary, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                                 } else {
-                                    Icon(Icons.Outlined.Speed, contentDescription = "Thử nhanh hồ sơ", tint = AccentDns, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.Speed, contentDescription = "Thử nhanh hồ sơ", tint = LiquidGlassColors.DnsPrimary, modifier = Modifier.size(20.dp))
                                 }
                             }
                             IconButton(
                                 onClick = { onDuplicateProfile(profile.id) },
                                 modifier = Modifier.testTag("wg_duplicate_${profile.id}")
                             ) {
-                                Icon(Icons.Outlined.ContentCopy, contentDescription = "Nhân bản hồ sơ", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Nhân bản hồ sơ", tint = LiquidGlassColors.TextSecondary, modifier = Modifier.size(19.dp))
                             }
                             IconButton(
                                 onClick = { onEditProfile(profile) },
                                 modifier = Modifier.testTag("wg_edit_${profile.id}")
                             ) {
-                                Icon(Icons.Outlined.Edit, contentDescription = "Sửa / Đổi tên hồ sơ", tint = AccentWireGuard, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Edit, contentDescription = "Sửa / Đổi tên hồ sơ", tint = LiquidGlassColors.WgPrimary, modifier = Modifier.size(19.dp))
                             }
                             IconButton(
                                 onClick = { pendingDeleteProfile = profile },
                                 modifier = Modifier.testTag("wg_delete_${profile.id}")
                             ) {
-                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Xóa hồ sơ", tint = AccentError, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Xóa hồ sơ", tint = LiquidGlassColors.ErrorCoral, modifier = Modifier.size(20.dp))
                             }
                         }
                     }
@@ -284,6 +257,7 @@ fun WireGuardProfileEditorDialog(
     onDismiss: () -> Unit,
     onSave: (name: String, regionTag: String, configText: String) -> String?
 ) {
+    @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     var name by remember(existing) { mutableStateOf(existing?.name.orEmpty()) }
     var regionTag by remember(existing) { mutableStateOf(existing?.regionTag.orEmpty()) }
@@ -300,11 +274,13 @@ fun WireGuardProfileEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = DeepSlateSurface,
+        containerColor = Color(0xF00C1422),
         title = {
             Text(
                 text = if (existing == null) "Thêm hồ sơ WireGuard" else "Chỉnh sửa hồ sơ",
-                color = TextPrimary
+                color = LiquidGlassColors.TextPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
             )
         },
         text = {
@@ -312,27 +288,29 @@ fun WireGuardProfileEditorDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it },
-                        label = { Text("Tên hồ sơ") },
+                        label = { Text("Tên hồ sơ", fontSize = 13.sp) },
                         singleLine = true,
+                        colors = glassTextFieldColors(LiquidGlassColors.WgPrimary),
                         modifier = Modifier.weight(1.4f).testTag("wg_dialog_name_input")
                     )
                     OutlinedTextField(
                         value = regionTag,
                         onValueChange = { regionTag = it },
-                        label = { Text("Vùng (vd: SG)") },
+                        label = { Text("Vùng", fontSize = 13.sp) },
                         singleLine = true,
+                        colors = glassTextFieldColors(LiquidGlassColors.WgPrimary),
                         modifier = Modifier.weight(0.9f).testTag("wg_dialog_region_input")
                     )
                 }
 
-                OutlinedButton(
+                GlassActionButton(
+                    text = "Dán từ bộ nhớ tạm",
+                    icon = Icons.Rounded.ContentPaste,
+                    accentColor = LiquidGlassColors.WgPrimary,
                     onClick = {
                         val pasted = clipboard.getText()?.text.orEmpty()
                         if (pasted.isNotBlank()) {
@@ -340,13 +318,9 @@ fun WireGuardProfileEditorDialog(
                             errorMsg = null
                         }
                     },
-                    border = BorderStroke(1.dp, SubtleBorderNavy),
-                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("wg_dialog_paste_clipboard")
-                ) {
-                    Icon(Icons.Outlined.ContentPaste, contentDescription = "Dán từ bộ nhớ tạm", tint = AccentWireGuard, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Dán từ bộ nhớ tạm", color = AccentWireGuard, fontSize = 12.sp)
-                }
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "wg_dialog_paste_clipboard"
+                )
 
                 OutlinedTextField(
                     value = text,
@@ -354,24 +328,23 @@ fun WireGuardProfileEditorDialog(
                         text = it
                         if (errorMsg != null) errorMsg = null
                     },
-                    label = { Text("[Interface] ... [Peer] ...") },
+                    label = { Text("[Interface] ... [Peer] ...", fontSize = 13.sp) },
                     minLines = 5,
                     maxLines = 9,
                     isError = errorMsg != null,
+                    colors = glassTextFieldColors(LiquidGlassColors.WgPrimary),
                     modifier = Modifier.fillMaxWidth().testTag("wg_dialog_config_input")
                 )
 
-                // AllowedIPs quick rewrite toggles
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Row(
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = 48.dp)
                             .clickable {
                                 val next = !ipv4Only
                                 ipv4Only = next
-                                if (text.isNotBlank()) {
-                                    text = WireGuardConfigParser.rewriteAllowedIps(text, next, excludeLan)
-                                }
+                                if (text.isNotBlank()) text = WireGuardConfigParser.rewriteAllowedIps(text, next, excludeLan)
                             },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -381,19 +354,18 @@ fun WireGuardProfileEditorDialog(
                                 ipv4Only = next
                                 if (text.isNotBlank()) text = WireGuardConfigParser.rewriteAllowedIps(text, next, excludeLan)
                             },
-                            colors = CheckboxDefaults.colors(checkedColor = AccentWireGuard, checkmarkColor = Color.Black)
+                            colors = CheckboxDefaults.colors(checkedColor = LiquidGlassColors.WgPrimary, checkmarkColor = Color.Black)
                         )
-                        Text("Chỉ IPv4", color = TextPrimary, fontSize = 11.sp)
+                        Text("Chỉ IPv4", color = LiquidGlassColors.TextPrimary, fontSize = 13.sp)
                     }
                     Row(
                         modifier = Modifier
                             .weight(1.2f)
+                            .heightIn(min = 48.dp)
                             .clickable {
                                 val next = !excludeLan
                                 excludeLan = next
-                                if (text.isNotBlank()) {
-                                    text = WireGuardConfigParser.rewriteAllowedIps(text, ipv4Only, next)
-                                }
+                                if (text.isNotBlank()) text = WireGuardConfigParser.rewriteAllowedIps(text, ipv4Only, next)
                             },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -403,15 +375,15 @@ fun WireGuardProfileEditorDialog(
                                 excludeLan = next
                                 if (text.isNotBlank()) text = WireGuardConfigParser.rewriteAllowedIps(text, ipv4Only, next)
                             },
-                            colors = CheckboxDefaults.colors(checkedColor = AccentWireGuard, checkmarkColor = Color.Black)
+                            colors = CheckboxDefaults.colors(checkedColor = LiquidGlassColors.WgPrimary, checkmarkColor = Color.Black)
                         )
-                        Text("Loại trừ LAN", color = TextPrimary, fontSize = 11.sp)
+                        Text("Loại trừ LAN", color = LiquidGlassColors.TextPrimary, fontSize = 13.sp)
                     }
                 }
 
                 smartWarnings.forEach { w ->
                     Box(modifier = Modifier.fillMaxWidth()) {
-                        Text("⚠ $w", color = AccentGame, style = MaterialTheme.typography.labelSmall)
+                        Text("⚠ $w", color = LiquidGlassColors.WarningAmber, fontSize = 13.sp)
                     }
                 }
 
@@ -419,32 +391,34 @@ fun WireGuardProfileEditorDialog(
                     Text(
                         text = err,
                         color = Color(0xFFFCA5A5),
-                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 13.sp,
                         modifier = Modifier.testTag("wg_dialog_error_text")
                     )
                 }
 
                 Text(
-                    text = "Khóa bí mật PrivateKey/PresharedKey chỉ lưu cục bộ trong MODE_PRIVATE, không ghi log và không xuất ra tệp sao lưu JSON.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary
+                    text = "Khóa PrivateKey/PresharedKey chỉ lưu cục bộ trong MODE_PRIVATE, không ghi log và không xuất ra JSON.",
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    color = LiquidGlassColors.TextMuted
                 )
             }
         },
         confirmButton = {
-            TextButton(
+            GlassActionButton(
+                text = "Lưu hồ sơ",
+                filled = true,
+                accentColor = LiquidGlassColors.WgPrimary,
                 onClick = {
                     val err = onSave(name.trim(), regionTag.trim(), text.trim())
                     if (err == null) onDismiss() else errorMsg = err
                 },
-                modifier = Modifier.height(48.dp).testTag("wg_dialog_save_button")
-            ) {
-                Text("Lưu hồ sơ", color = AccentWireGuard, fontWeight = FontWeight.SemiBold)
-            }
+                testTag = "wg_dialog_save_button"
+            )
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) {
-                Text("Hủy", color = TextSecondary)
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Hủy", color = LiquidGlassColors.TextSecondary, fontSize = 14.sp)
             }
         }
     )

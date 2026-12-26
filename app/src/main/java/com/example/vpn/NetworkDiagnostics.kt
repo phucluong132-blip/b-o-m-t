@@ -20,6 +20,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
 import kotlin.math.abs
 
 enum class Ipv6Status(val labelVi: String) {
@@ -264,7 +265,7 @@ object NetworkDiagnostics {
             val txId = ((System.nanoTime().toInt() + 17) and 0xFFFF)
             val query = FastDnsProbe.buildProbeQueryPacket(txId, "one.one.one.one")
             val startNs = System.nanoTime()
-            val ok = probeDohOnce(provider, query, txId)
+            val ok = probeDohOnce(provider, query, txId, protectTcp)
             if (ok) TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs).toInt().coerceAtLeast(1) else null
         }
 
@@ -296,7 +297,12 @@ object NetworkDiagnostics {
         )
     }
 
-    private fun probeDohOnce(provider: DnsProvider, payload: ByteArray, expectedTxId: Int): Boolean {
+    private fun probeDohOnce(
+        provider: DnsProvider,
+        payload: ByteArray,
+        expectedTxId: Int,
+        protectTcp: (Socket) -> Boolean
+    ): Boolean {
         val client = OkHttpClient.Builder()
             .connectTimeout(STEP_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
             .readTimeout(STEP_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
@@ -304,7 +310,7 @@ object NetworkDiagnostics {
             .retryOnConnectionFailure(false)
             .dns(object : okhttp3.Dns {
                 override fun lookup(hostname: String): List<InetAddress> {
-                    return if (provider.dohUrl.contains(hostname)) {
+                    return if (com.example.data.preferences.CustomDnsStore.matchesDohHost(provider.dohUrl, hostname)) {
                         listOf(
                             InetAddress.getByName(provider.primaryIp),
                             InetAddress.getByName(provider.secondaryIp)
@@ -313,6 +319,18 @@ object NetworkDiagnostics {
                         okhttp3.Dns.SYSTEM.lookup(hostname)
                     }
                 }
+            })
+            .socketFactory(object : SocketFactory() {
+                private val delegate = getDefault()
+                override fun createSocket(): Socket = delegate.createSocket().also { protectTcp(it) }
+                override fun createSocket(host: String?, port: Int): Socket =
+                    delegate.createSocket(host, port).also { protectTcp(it) }
+                override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int): Socket =
+                    delegate.createSocket(host, port, localHost, localPort).also { protectTcp(it) }
+                override fun createSocket(host: InetAddress?, port: Int): Socket =
+                    delegate.createSocket(host, port).also { protectTcp(it) }
+                override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int): Socket =
+                    delegate.createSocket(address, port, localAddress, localPort).also { protectTcp(it) }
             })
             .build()
         return try {
@@ -330,6 +348,7 @@ object NetworkDiagnostics {
             false
         } finally {
             runCatching { client.connectionPool.evictAll() }
+            runCatching { client.dispatcher.executorService.shutdown() }
         }
     }
 

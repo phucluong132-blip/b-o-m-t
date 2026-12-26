@@ -65,6 +65,7 @@ class AegisVpnService : VpnService() {
     private var dnsPauseJob: Job? = null
     private var networkLostAlertJob: Job? = null
     private var dangerousFlushJob: Job? = null
+    private var zeroDnsWatchdogJob: Job? = null
     private val writeLock = Any()
     private val running = AtomicBoolean(false)
     private val dnsCache = DnsRamCache()
@@ -100,14 +101,16 @@ class AegisVpnService : VpnService() {
     private fun getOrCreateDohClient(): OkHttpClient = synchronized(dohLock) {
         dohClientInstance ?: OkHttpClient.Builder()
             .connectionPool(ConnectionPool(4, 30, TimeUnit.SECONDS))
-            .connectTimeout(1200, TimeUnit.MILLISECONDS)
-            .readTimeout(1500, TimeUnit.MILLISECONDS)
-            .writeTimeout(1200, TimeUnit.MILLISECONDS)
-            .callTimeout(1500, TimeUnit.MILLISECONDS)
+            .connectTimeout(3000, TimeUnit.MILLISECONDS)
+            .readTimeout(3500, TimeUnit.MILLISECONDS)
+            .writeTimeout(3500, TimeUnit.MILLISECONDS)
+            .callTimeout(3500, TimeUnit.MILLISECONDS)
             .retryOnConnectionFailure(false)
             .dns(object : Dns {
                 override fun lookup(hostname: String): List<InetAddress> {
-                    val builtin = DnsProvider.entries.firstOrNull { it.dohUrl.contains(hostname) }
+                    val builtin = DnsProvider.entries.firstOrNull {
+                        com.example.data.preferences.CustomDnsStore.matchesDohHost(it.dohUrl, hostname)
+                    }
                     if (builtin != null) {
                         return listOf(
                             InetAddress.getByName(builtin.primaryIp),
@@ -115,7 +118,7 @@ class AegisVpnService : VpnService() {
                         )
                     }
                     val custom = appOrNull()?.customDnsStore?.loadAll()
-                        ?.firstOrNull { it.dohUrl.contains(hostname) }
+                        ?.firstOrNull { com.example.data.preferences.CustomDnsStore.matchesDohHost(it.dohUrl, hostname) }
                     if (custom != null) {
                         return listOf(InetAddress.getByName(custom.ipv4))
                     }
@@ -146,6 +149,7 @@ class AegisVpnService : VpnService() {
         val client = dohClientInstance ?: return
         runCatching { client.dispatcher.cancelAll() }
         runCatching { client.connectionPool.evictAll() }
+        runCatching { client.dispatcher.executorService.shutdown() }
         dohClientInstance = null
     }
 
@@ -415,12 +419,12 @@ class AegisVpnService : VpnService() {
             val builder = Builder()
                 .setSession("LDP VPN DNS")
                 .setMtu(1400)
-                .addAddress("10.88.0.1", 32)
-                .addRoute("10.88.0.2", 32)
-                .addDnsServer("10.88.0.2")
-                .addAddress("fd00:88::1", 128)
-                .addRoute("fd00:88::2", 128)
-                .addDnsServer("fd00:88::2")
+                .addAddress(DNS_TUN_ADDRESS_IPV4, 32)
+            val routeIps = buildDnsFilterRouteIps(primary.primaryIp, primary.secondaryIp)
+            for (dnsIp in routeIps) {
+                builder.addDnsServer(dnsIp)
+                builder.addRoute(dnsIp, 32)
+            }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
             builder.allowFamily(OsConstants.AF_INET)
@@ -479,7 +483,17 @@ class AegisVpnService : VpnService() {
             force = true
         )
 
-        loopJob = serviceScope.launch { runDnsLoop(app, pfd) }
+        loopJob = serviceScope.launch { runDnsLoop(app, pfd, gen) }
+        zeroDnsWatchdogJob?.cancel()
+        zeroDnsWatchdogJob = serviceScope.launch {
+            delay(ZERO_DNS_WARNING_DELAY_MS)
+            if (running.get() && activeMode == VpnMode.DNS_FILTER && gen == sessionGeneration.get()) {
+                if (app.vpnStateHolder.state.value.receivedDnsPackets == 0L) {
+                    app.vpnStateHolder.setZeroDnsPacketWarning(true)
+                    app.vpnStateHolder.recordTechEvent("ZERO_DNS_PACKETS_5S")
+                }
+            }
+        }
         return true
     }
 
@@ -669,12 +683,21 @@ class AegisVpnService : VpnService() {
 
         loopJob = serviceScope.launch {
             val input = FileInputStream(pfd.fileDescriptor)
-            val buffer = ByteArray(2048)
+            val buffer = ByteArray(4096)
             try {
-                while (running.get()) {
-                    if (input.read(buffer) < 0) break
+                while (running.get() && gen == sessionGeneration.get()) {
+                    val readLen = input.read(buffer)
+                    if (readLen < 0) break
+                    if (readLen > 0) {
+                        app.vpnStateHolder.recordBackgroundPacketDropped()
+                    }
                 }
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                if (running.get() && gen == sessionGeneration.get()) {
+                    app.vpnStateHolder.recordTechEvent("GAME_LOOP_ERR")
+                    app.vpnStateHolder.setError("Mất kết nối giao diện Tập trung Game: ${t.message ?: "Lỗi đọc tun0"}")
+                    rollbackAndStopSelf(notifyDisconnected = false)
+                }
             }
         }
         return true
@@ -694,31 +717,49 @@ class AegisVpnService : VpnService() {
         }
     }
 
-    private fun runDnsLoop(app: AegisApplication, pfd: ParcelFileDescriptor) {
+    private fun runDnsLoop(app: AegisApplication, pfd: ParcelFileDescriptor, gen: Long) {
         val input = FileInputStream(pfd.fileDescriptor)
         val output = FileOutputStream(pfd.fileDescriptor)
         val readBuf = ByteArray(4096)
+        val queryLimiter = kotlinx.coroutines.sync.Semaphore(permits = MAX_CONCURRENT_DNS_QUERIES)
 
         try {
-            while (running.get()) {
+            while (running.get() && gen == sessionGeneration.get()) {
                 val len = input.read(readBuf)
-                if (len <= 0) continue
+                if (len < 0) break
+                if (len == 0) continue
 
                 val rst = DnsPacketProcessor.buildTcpDnsResetPacket(readBuf, len)
                 if (rst != null) {
-                    writePacket(output, rst)
+                    writePacket(output, rst, gen)
                     continue
                 }
 
                 val query = DnsPacketProcessor.parseUdpDnsQuery(readBuf, len) ?: continue
-                serviceScope.launch { handleDnsQuery(app, output, query) }
+                app.vpnStateHolder.recordDnsPacketReceived()
+                if (!queryLimiter.tryAcquire()) {
+                    // Drop excess burst queries cleanly rather than exhausting IO threads
+                    continue
+                }
+                serviceScope.launch {
+                    try {
+                        handleDnsQuery(app, output, query, gen)
+                    } finally {
+                        queryLimiter.release()
+                    }
+                }
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            if (running.get() && gen == sessionGeneration.get()) {
+                app.vpnStateHolder.recordTechEvent("DNS_LOOP_ERR")
+                app.vpnStateHolder.setError("Vòng đọc DNS gặp lỗi: ${t.message ?: "Lỗi tun0"}")
+                rollbackAndStopSelf(notifyDisconnected = false)
+            }
         }
     }
 
-    private fun handleDnsQuery(app: AegisApplication, output: FileOutputStream, query: ParsedDnsQuery) {
-        if (!running.get()) return
+    private fun handleDnsQuery(app: AegisApplication, output: FileOutputStream, query: ParsedDnsQuery, gen: Long) {
+        if (!running.get() || gen != sessionGeneration.get()) return
         val prefs = app.latestPreferences
         val startNs = System.nanoTime()
 
@@ -739,7 +780,7 @@ class AegisVpnService : VpnService() {
             app.vpnStateHolder.recordBlocked(decision.category)
             app.dailyStatsStore.recordDns(queriesDelta = 1L, blockedDelta = 1L)
             val nx = DnsPacketProcessor.buildNxDomainResponse(query)
-            writePacket(output, DnsPacketProcessor.buildUdpResponsePacket(query, nx))
+            writePacket(output, DnsPacketProcessor.buildUdpResponsePacket(query, nx), gen)
             val isCustomBlock = decision.category == BlockCategory.CUSTOM
             app.dnsQueryLogBuffer.record(
                 domain = query.domain,
@@ -761,7 +802,7 @@ class AegisVpnService : VpnService() {
             app.vpnStateHolder.recordQuery(cacheHit = true)
             app.dailyStatsStore.recordDns(queriesDelta = 1L, blockedDelta = 0L)
             val noData = DnsPacketProcessor.buildNoDataResponse(query)
-            writePacket(output, DnsPacketProcessor.buildUdpResponsePacket(query, noData))
+            writePacket(output, DnsPacketProcessor.buildUdpResponsePacket(query, noData), gen)
             app.dnsQueryLogBuffer.record(
                 domain = query.domain,
                 qType = query.qType,
@@ -788,7 +829,7 @@ class AegisVpnService : VpnService() {
                 val synth = DnsPacketProcessor.buildSyntheticAddressResponse(query, parsedSafe.addresses, parsedSafe.minTtlSec)
                 app.vpnStateHolder.recordQuery(cacheHit = false)
                 app.dailyStatsStore.recordDns(queriesDelta = 1L, blockedDelta = 0L)
-                writePacket(output, DnsPacketProcessor.buildUdpResponsePacket(query, synth))
+                writePacket(output, DnsPacketProcessor.buildUdpResponsePacket(query, synth), gen)
                 app.dnsQueryLogBuffer.record(
                     domain = query.domain,
                     qType = query.qType,
@@ -806,7 +847,7 @@ class AegisVpnService : VpnService() {
         if (freshHit != null) {
             app.vpnStateHolder.recordQuery(cacheHit = true)
             app.dailyStatsStore.recordDns(queriesDelta = 1L, blockedDelta = 0L)
-            writePacket(output, DnsPacketProcessor.buildUdpResponsePacket(query, freshHit.response))
+            writePacket(output, DnsPacketProcessor.buildUdpResponsePacket(query, freshHit.response), gen)
             app.dnsQueryLogBuffer.record(
                 domain = query.domain,
                 qType = query.qType,
@@ -815,7 +856,7 @@ class AegisVpnService : VpnService() {
                 protocolLabel = "RAM",
                 latencyMs = elapsedMs(startNs)
             )
-            if (freshHit.needsPrefetch) schedulePrefetch(prefs, query)
+            if (freshHit.needsPrefetch) schedulePrefetch(prefs, query, gen)
             return
         }
 
@@ -836,7 +877,7 @@ class AegisVpnService : VpnService() {
                     app.vpnStateHolder.recordBlocked(cnameHit.second.category)
                     app.dailyStatsStore.recordDns(queriesDelta = 0L, blockedDelta = 1L)
                     val nx = DnsPacketProcessor.buildNxDomainResponse(query)
-                    writePacket(output, DnsPacketProcessor.buildUdpResponsePacket(query, nx))
+                    writePacket(output, DnsPacketProcessor.buildUdpResponsePacket(query, nx), gen)
                     app.dnsQueryLogBuffer.record(
                         domain = query.domain,
                         qType = query.qType,
@@ -857,7 +898,7 @@ class AegisVpnService : VpnService() {
                         app.vpnStateHolder.recordBlocked(BlockCategory.PHISHING_MALWARE)
                         app.dailyStatsStore.recordDns(queriesDelta = 0L, blockedDelta = 1L)
                         val nx = DnsPacketProcessor.buildNxDomainResponse(query)
-                        writePacket(output, DnsPacketProcessor.buildUdpResponsePacket(query, nx))
+                        writePacket(output, DnsPacketProcessor.buildUdpResponsePacket(query, nx), gen)
                         app.dnsQueryLogBuffer.record(
                             domain = query.domain,
                             qType = query.qType,
@@ -873,7 +914,7 @@ class AegisVpnService : VpnService() {
 
             dnsCache.put(query.domain, query.qType, resolved.bytes, resolved.serverLabel)
             app.vpnStateHolder.setHealthTelemetry(dnsCache.size(), networkMonitor?.isCallbackRegistered == true)
-            writePacket(output, DnsPacketProcessor.buildUdpResponsePacket(query, resolved.bytes))
+            writePacket(output, DnsPacketProcessor.buildUdpResponsePacket(query, resolved.bytes), gen)
             app.dnsQueryLogBuffer.record(
                 domain = query.domain,
                 qType = query.qType,
@@ -890,7 +931,7 @@ class AegisVpnService : VpnService() {
         // RFC 8767 Serve-Stale fallback on slow/timeout upstream
         val stale = dnsCache.getStaleOnly(query.domain, query.qType, query.txId)
         if (stale != null) {
-            writePacket(output, DnsPacketProcessor.buildUdpResponsePacket(query, stale.response))
+            writePacket(output, DnsPacketProcessor.buildUdpResponsePacket(query, stale.response), gen)
             app.dnsQueryLogBuffer.record(
                 domain = query.domain,
                 qType = query.qType,
@@ -899,13 +940,13 @@ class AegisVpnService : VpnService() {
                 protocolLabel = "RAM",
                 latencyMs = elapsedMs(startNs)
             )
-            schedulePrefetch(prefs, query)
+            schedulePrefetch(prefs, query, gen)
             return
         }
 
         if (query.qType == QTYPE_AAAA) {
             val noData = DnsPacketProcessor.buildNoDataResponse(query)
-            writePacket(output, DnsPacketProcessor.buildUdpResponsePacket(query, noData))
+            writePacket(output, DnsPacketProcessor.buildUdpResponsePacket(query, noData), gen)
         }
     }
 
@@ -940,15 +981,15 @@ class AegisVpnService : VpnService() {
         }
     }
 
-    private fun schedulePrefetch(prefs: AppPreferences, query: ParsedDnsQuery) {
+    private fun schedulePrefetch(prefs: AppPreferences, query: ParsedDnsQuery, gen: Long) {
         val key = "${query.domain}|${query.qType}"
         if (!inflightPrefetches.add(key)) return
         serviceScope.launch {
             try {
                 val app = appOrNull() ?: return@launch
-                if (!running.get()) return@launch
+                if (!running.get() || gen != sessionGeneration.get()) return@launch
                 val refreshed = resolveUpstreamPayload(app, prefs, query.dnsPayload, query.txId)
-                if (refreshed != null) {
+                if (refreshed != null && gen == sessionGeneration.get()) {
                     dnsCache.put(query.domain, query.qType, refreshed.bytes, refreshed.serverLabel)
                 }
             } finally {
@@ -1005,17 +1046,11 @@ class AegisVpnService : VpnService() {
             }
         }
 
-        // Plaintext UDP/53 (or fallback when Strict Fail-Closed is OFF)
+        // Plaintext UDP/53 (only race within selected targets — never leak to unfiltered 8.8.8.8/1.1.1.1!)
         val candidates = LinkedHashSet<String>()
-        if (prefs.dnsRaceEnabled) {
-            FastDnsProbe.getRememberedFastest(activeNetworkKind)?.let { candidates.add(it) }
-        }
         for (t in targets) {
             candidates.add(t.primaryIp)
             candidates.add(t.secondaryIp)
-        }
-        if (prefs.dnsRaceEnabled && targets.size == 1 && !targets[0].isCustom) {
-            for (p in DnsProvider.entries) candidates.add(p.primaryIp)
         }
 
         val winner = FastDnsProbe.resolveUdpWithRace(
@@ -1080,9 +1115,9 @@ class AegisVpnService : VpnService() {
     private fun elapsedMs(startNs: Long): Int =
         TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs).toInt().coerceAtLeast(0)
 
-    private fun writePacket(output: FileOutputStream, packet: ByteArray) {
+    private fun writePacket(output: FileOutputStream, packet: ByteArray, gen: Long) {
         synchronized(writeLock) {
-            if (!running.get()) return
+            if (!running.get() || gen != sessionGeneration.get()) return
             runCatching { output.write(packet) }
         }
     }
@@ -1095,9 +1130,11 @@ class AegisVpnService : VpnService() {
         gameFocusTimer.cancel()
         networkLostAlertJob?.cancel(); networkLostAlertJob = null
         dangerousFlushJob?.cancel(); dangerousFlushJob = null
+        zeroDnsWatchdogJob?.cancel(); zeroDnsWatchdogJob = null
         dangerousPendingCount.set(0L)
         privateDnsAlertSentThisSession.set(false)
         appOrNull()?.vpnStateHolder?.setDnsPausedState(false, null)
+        appOrNull()?.vpnStateHolder?.setZeroDnsPacketWarning(false)
         loopJob?.cancel(); loopJob = null
         val pfd = vpnInterface
         vpnInterface = null
@@ -1171,8 +1208,30 @@ class AegisVpnService : VpnService() {
             "Hãy chọn ít nhất 1 game/ứng dụng để bỏ qua trước khi bật Tập trung Game (tránh mất mạng toàn máy)"
         const val GAME_FOCUS_ACTIVE_WARNING =
             "Đang chặn mạng tất cả ứng dụng khác — chỉ các ứng dụng đã bỏ qua được truy cập internet"
+        const val DNS_TUN_ADDRESS_IPV4 = "10.0.0.2"
+        const val ZERO_DNS_WARNING_DELAY_MS = 5_000L
+        const val ZERO_DNS_WARNING_TEXT =
+            "Chưa nhận được gói DNS nào — hãy tắt Private DNS (DNS riêng) trong Cài đặt Android và tắt Secure DNS trong Chrome."
         private const val QTYPE_AAAA = 28
+        private const val MAX_CONCURRENT_DNS_QUERIES = 32
         private val DOH_MEDIA_TYPE = "application/dns-message".toMediaType()
+
+        /** Returns the /32 IPv4 DNS server IPs routed into tun0 in DNS_FILTER mode. */
+        fun buildDnsFilterRouteIps(primaryIp: String, secondaryIp: String? = null): List<String> {
+            val out = LinkedHashSet<String>()
+            val p = primaryIp.trim()
+            if (p.isNotBlank() && p.contains('.')) out.add(p)
+            val s = secondaryIp?.trim().orEmpty()
+            if (s.isNotBlank() && s.contains('.') && s != p) out.add(s)
+            if (out.isEmpty()) out.add("94.140.14.14")
+            return out.toList()
+        }
+
+        /** Returns full-device routes used by GAME_FOCUS so background TCP/UDP is dropped in tun0. */
+        fun buildGameFocusRoutes(): List<Pair<String, Int>> = listOf(
+            "0.0.0.0" to 0,
+            "::" to 0
+        )
 
         val BASE_ESSENTIAL_PACKAGES: Set<String> = setOf(
             "android",
@@ -1252,6 +1311,10 @@ class AegisVpnService : VpnService() {
 
         fun resumeDns(context: Context) {
             runCatching { context.startService(Intent(context, AegisVpnService::class.java).apply { action = ACTION_RESUME_DNS }) }
+        }
+
+        fun extendGameFocus30m(context: Context) {
+            runCatching { context.startService(Intent(context, AegisVpnService::class.java).apply { action = ACTION_EXTEND_GAME_30M }) }
         }
 
         fun clearCache(context: Context) {
