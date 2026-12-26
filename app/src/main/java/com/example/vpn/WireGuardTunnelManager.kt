@@ -206,8 +206,8 @@ class WireGuardTunnelManager(
                             }
                         }
                         val now = System.currentTimeMillis()
-                        val rx = stats.totalRx()
-                        val tx = stats.totalTx()
+                        val rx = stats.totalRx().coerceAtLeast(0L)
+                        val tx = stats.totalTx().coerceAtLeast(0L)
                         val dtMs = if (prevSampleMs > 0L) (now - prevSampleMs) else 0L
                         val rxSpeed = WireGuardConfigParser.computeSpeedBps(prevRx, rx, dtMs)
                         val txSpeed = WireGuardConfigParser.computeSpeedBps(prevTx, tx, dtMs)

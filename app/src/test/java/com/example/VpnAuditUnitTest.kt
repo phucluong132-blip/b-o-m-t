@@ -256,4 +256,29 @@ class VpnAuditUnitTest {
         )
         assertTrue("Valid IPv6 literal must be accepted", validV6.isSuccess)
     }
+
+    @Test
+    fun dnsFilterRouteIps_includesDistinctBackupIpAndDeduplicates() {
+        val routes = AegisVpnService.buildDnsFilterRouteIps(
+            primaryIp = "94.140.14.15",
+            secondaryIp = "94.140.15.16",
+            backupIp = "1.1.1.1"
+        )
+        assertEquals(listOf("94.140.14.15", "94.140.15.16", "1.1.1.1"), routes)
+
+        val deduped = AegisVpnService.buildDnsFilterRouteIps(
+            primaryIp = "94.140.14.15",
+            secondaryIp = "94.140.15.16",
+            backupIp = "94.140.14.15"
+        )
+        assertEquals(listOf("94.140.14.15", "94.140.15.16"), deduped)
+    }
+
+    @Test
+    fun wireGuardSpeed_isNonNegativeAndSafeOnZeroElapsedMs() {
+        assertEquals(0L, WireGuardConfigParser.computeSpeedBps(prevBytes = 500L, currentBytes = 1000L, elapsedMs = 0L))
+        assertEquals(0L, WireGuardConfigParser.computeSpeedBps(prevBytes = 500L, currentBytes = 1000L, elapsedMs = -100L))
+        assertEquals(0L, WireGuardConfigParser.computeSpeedBps(prevBytes = 2000L, currentBytes = 1000L, elapsedMs = 2000L))
+        assertEquals(1024L, WireGuardConfigParser.computeSpeedBps(prevBytes = 1024L, currentBytes = 3072L, elapsedMs = 2000L))
+    }
 }

@@ -71,12 +71,12 @@ import com.example.data.preferences.VpnMode
 import com.example.data.preferences.WgMtuMode
 import com.example.data.preferences.WireGuardProfile
 import com.example.ui.components.BannerTone
+import com.example.ui.components.DraggableGlassSegmentedBar
 import com.example.ui.components.GlassActionButton
 import com.example.ui.components.GlassCard
-import com.example.ui.components.GlassSegmentedPill
-import com.example.ui.components.GlassStatusPill
+import com.example.ui.components.GlassCompactActionButton
+import com.example.ui.components.GlassInsetGroup
 import com.example.ui.components.GlassSwitch
-import com.example.ui.components.GlassWarningBanner
 import com.example.ui.components.LiquidPowerOrb
 import com.example.ui.theme.LiquidGlassColors
 import com.example.ui.theme.resolveGlassPalette
@@ -256,26 +256,24 @@ fun VpnHomeTab(
                 .widthIn(max = 600.dp)
                 .align(Alignment.TopCenter)
         ) {
-            // 1. Pinned 1-line Glass Header (always clearly below status bar clock)
+            // 1. Pinned slim 1-line Glass Header (always clearly below status bar clock)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 6.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = "LDP VPN",
                     color = LiquidGlassColors.TextPrimary,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.3).sp
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.2).sp
                 )
-                GlassStatusPill(
+                CompactStatusPill(
                     label = statusPill.first,
-                    dotColor = statusPill.second,
-                    pulseDot = isConnected || isConnecting,
-                    isReducedMotion = state.isReducedMotion
+                    dotColor = statusPill.second
                 )
             }
 
@@ -284,16 +282,16 @@ fun VpnHomeTab(
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
-                    top = 4.dp,
-                    bottom = 112.dp + navBarBottom
+                    top = 2.dp,
+                    bottom = 92.dp + navBarBottom
                 ),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // 2. Horizontal Glass Segmented Pill (3 modes, NO stacked cards!)
+                // 2. Draggable 38dp Glass Mode Bar (DNS & Lọc | Game | WireGuard)
                 item(key = "mode_pill") {
                     val modes = listOf(VpnMode.DNS_FILTER, VpnMode.GAME_FOCUS, VpnMode.WIREGUARD)
                     val selectedIdx = modes.indexOf(selectedMode).coerceAtLeast(0)
-                    GlassSegmentedPill(
+                    DraggableGlassSegmentedBar(
                         labels = listOf("DNS & Lọc", "Game", "WireGuard"),
                         selectedIndex = selectedIdx,
                         accentForIndex = { idx ->
@@ -303,33 +301,37 @@ fun VpnHomeTab(
                                 VpnMode.WIREGUARD -> LiquidGlassColors.WgPrimary
                             }
                         },
+                        height = 38.dp,
+                        hapticEnabled = state.prefs.hapticEnabled,
+                        isReducedMotion = state.isReducedMotion,
                         testTags = listOf("mode_dns_filter", "mode_game_focus", "mode_wireguard"),
                         onSelect = { idx -> onSelectMode(modes[idx]) }
                     )
                 }
 
-                // 3. Hero Liquid Power Orb + tabular clock + 1-line real status
+                // 3. Compact 164dp Hero Liquid Power Orb + tabular clock + 1-line real status
                 item(key = "hero_orb") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 2.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         LiquidPowerOrb(
                             status = runtime.status,
                             palette = palette,
                             isReducedMotion = state.isReducedMotion,
+                            hapticEnabled = state.prefs.hapticEnabled,
                             onClick = onTogglePower
                         )
                         Text(
                             text = uptimeText,
                             style = tabularTextStyle(
                                 MaterialTheme.typography.headlineMedium.copy(
-                                    fontSize = 26.sp,
+                                    fontSize = 24.sp,
                                     fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.sp
+                                    letterSpacing = 0.8.sp
                                 )
                             ),
                             color = if (isConnected) LiquidGlassColors.TextPrimary else LiquidGlassColors.TextMuted
@@ -337,26 +339,26 @@ fun VpnHomeTab(
                         Text(
                             text = subtitleText,
                             color = if (!runtime.errorMessage.isNullOrBlank()) LiquidGlassColors.ErrorCoral else LiquidGlassColors.TextSecondary,
-                            fontSize = 13.sp,
-                            maxLines = 2,
+                            fontSize = 12.5.sp,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 16.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp)
                         )
                     }
                 }
 
-            // 4. Max 1 compact Glass Warning / Info Banner
-            if (bannerSpec != null) {
-                item(key = "banner") {
-                    GlassWarningBanner(
-                        message = bannerSpec.first,
-                        tone = bannerSpec.second,
-                        actionLabel = bannerSpec.third?.first,
-                        onAction = bannerSpec.third?.second
-                    )
+                // 4. Max 1 compact 38–42dp Glass Warning / Private DNS Banner
+                if (bannerSpec != null) {
+                    item(key = "banner") {
+                        CompactWarningBanner(
+                            message = bannerSpec.first,
+                            tone = bannerSpec.second,
+                            actionLabel = bannerSpec.third?.first,
+                            onAction = bannerSpec.third?.second
+                        )
+                    }
                 }
-            }
 
             // 5. Dynamic KPI GlassCard per mode
             item(key = "kpi_card") {
@@ -401,47 +403,46 @@ fun VpnHomeTab(
                 }
             }
 
-            // 6. 1 row of quick-action glass buttons
+            // 6. Compact 38dp quick-action row
             item(key = "quick_actions") {
                 when (selectedMode) {
                     VpnMode.DNS_FILTER -> Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        GlassActionButton(
+                        GlassCompactActionButton(
                             text = activeDnsName.substringBefore(' '),
                             icon = Icons.Rounded.Dns,
                             accentColor = accent,
                             onClick = { showDnsPickerSheet = true },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(0.95f),
                             testTag = "btn_open_dns_picker"
                         )
-                        GlassActionButton(
+                        GlassCompactActionButton(
                             text = if (state.isRunningSelfTest) "Đang thử" else "Kiểm tra chặn",
                             icon = Icons.Rounded.Shield,
                             accentColor = accent,
                             filled = true,
                             isLoading = state.isRunningSelfTest,
                             onClick = onRunSelfTest,
-                            modifier = Modifier.weight(1.2f),
+                            modifier = Modifier.weight(1.25f),
                             testTag = "btn_live_self_test"
                         )
-                        if (runtime.isActive && activeMode == VpnMode.DNS_FILTER) {
-                            GlassActionButton(
-                                text = if (runtime.isDnsPaused) "Bật lọc" else "Tạm 15p",
-                                icon = if (runtime.isDnsPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                                accentColor = if (runtime.isDnsPaused) accent else LiquidGlassColors.WarningAmber,
-                                onClick = { if (runtime.isDnsPaused) onResumeDns() else onPauseDns(15) },
-                                modifier = Modifier.weight(0.95f),
-                                testTag = "btn_pause_resume_dns"
-                            )
-                        }
+                        GlassCompactActionButton(
+                            text = if (runtime.isDnsPaused) "Bật lọc" else "Tạm 15p",
+                            icon = if (runtime.isDnsPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                            accentColor = if (runtime.isDnsPaused) accent else LiquidGlassColors.WarningAmber,
+                            enabled = runtime.isActive && activeMode == VpnMode.DNS_FILTER,
+                            onClick = { if (runtime.isDnsPaused) onResumeDns() else onPauseDns(15) },
+                            modifier = Modifier.weight(0.95f),
+                            testTag = "btn_pause_resume_dns"
+                        )
                     }
                     VpnMode.GAME_FOCUS -> Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        GlassActionButton(
+                        GlassCompactActionButton(
                             text = "Chọn game bỏ qua",
                             icon = Icons.Rounded.Apps,
                             accentColor = LiquidGlassColors.GamePrimary,
@@ -450,7 +451,7 @@ fun VpnHomeTab(
                             modifier = Modifier.weight(1f),
                             testTag = "open_bypass_apps_button"
                         )
-                        GlassActionButton(
+                        GlassCompactActionButton(
                             text = if (isConnected && activeMode == VpnMode.GAME_FOCUS) "Kết thúc" else "Chơi ngay",
                             icon = if (isConnected && activeMode == VpnMode.GAME_FOCUS) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
                             accentColor = if (isConnected && activeMode == VpnMode.GAME_FOCUS) LiquidGlassColors.ErrorCoral else LiquidGlassColors.GamePrimary,
@@ -463,7 +464,7 @@ fun VpnHomeTab(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        GlassActionButton(
+                        GlassCompactActionButton(
                             text = "Nhập .conf",
                             icon = Icons.Rounded.UploadFile,
                             accentColor = LiquidGlassColors.WgPrimary,
@@ -472,8 +473,8 @@ fun VpnHomeTab(
                             modifier = Modifier.weight(1f),
                             testTag = "wg_empty_import_file"
                         )
-                        GlassActionButton(
-                            text = if (state.wgProfiles.profiles.isEmpty()) "Dán cấu hình" else "Đổi hồ sơ (${state.wgProfiles.profiles.size})",
+                        GlassCompactActionButton(
+                            text = if (state.wgProfiles.profiles.isEmpty()) "Dán cấu hình" else "Hồ sơ (${state.wgProfiles.profiles.size})",
                             icon = Icons.Rounded.FolderOpen,
                             accentColor = LiquidGlassColors.WgPrimary,
                             onClick = {
@@ -524,10 +525,13 @@ fun VpnHomeTab(
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
                 )
-                GlassSegmentedPill(
+                DraggableGlassSegmentedBar(
                     labels = DnsProtocol.entries.map { it.shortLabel },
                     selectedIndex = DnsProtocol.entries.indexOf(state.prefs.dnsProtocol).coerceAtLeast(0),
                     accentForIndex = { LiquidGlassColors.DnsPrimary },
+                    height = 38.dp,
+                    hapticEnabled = state.prefs.hapticEnabled,
+                    isReducedMotion = state.isReducedMotion,
                     onSelect = { onSelectDnsProtocol(DnsProtocol.entries[it]) }
                 )
                 DnsProvider.entries.forEach { provider ->
@@ -703,6 +707,101 @@ fun VpnHomeTab(
 }
 
 @Composable
+private fun CompactStatusPill(
+    label: String,
+    dotColor: Color
+) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = dotColor.copy(alpha = 0.14f),
+        border = BorderStroke(0.75.dp, dotColor.copy(alpha = 0.42f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .background(dotColor, RoundedCornerShape(50))
+            )
+            Text(
+                text = label,
+                color = LiquidGlassColors.TextPrimary,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactWarningBanner(
+    message: String,
+    tone: BannerTone,
+    actionLabel: String?,
+    onAction: (() -> Unit)?
+) {
+    val accent = when (tone) {
+        BannerTone.ERROR -> LiquidGlassColors.ErrorCoral
+        BannerTone.WARNING -> LiquidGlassColors.WarningAmber
+        BannerTone.INFO -> LiquidGlassColors.InfoCyan
+    }
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 38.dp)
+            .testTag("home_warning_banner"),
+        shape = RoundedCornerShape(14.dp),
+        color = accent.copy(alpha = 0.12f),
+        border = BorderStroke(0.75.dp, accent.copy(alpha = 0.34f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 11.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .background(accent, RoundedCornerShape(50))
+            )
+            Text(
+                text = message,
+                color = LiquidGlassColors.TextPrimary.copy(alpha = 0.92f),
+                fontSize = 11.5.sp,
+                lineHeight = 14.5.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (actionLabel != null && onAction != null) {
+                TextButton(
+                    onClick = onAction,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.heightIn(min = 36.dp)
+                ) {
+                    Text(
+                        text = actionLabel,
+                        color = accent,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Seamless 3x3 bento glass KPI grid divided by 0.5dp hairlines (zero nested dark boxes).
+ */
+@Composable
 private fun DnsKpiGlassCard(
     received: Long,
     blocked: Long,
@@ -715,31 +814,36 @@ private fun DnsKpiGlassCard(
     blockedOther: Long,
     accent: Color
 ) {
-    GlassCard(
-        cornerRadius = 24.dp,
-        accentColor = accent,
-        highlighted = blocked > 0L
+    val hairline = Color.White.copy(alpha = 0.08f)
+    GlassInsetGroup(
+        borderColor = if (blocked > 0L) accent.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.14f),
+        cornerRadius = 20.dp
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                KpiMetricHeader("Đã nhận", received.toString(), LiquidGlassColors.TextPrimary, Modifier.weight(1f))
-                KpiMetricHeader("Đã chặn", blocked.toString(), accent, Modifier.weight(1f))
-                KpiMetricHeader("Cache", cacheHits.toString(), LiquidGlassColors.InfoCyan, Modifier.weight(1f))
-            }
-            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                StatGridCell("QC", blockedAds, LiquidGlassColors.DnsPrimary, Modifier.weight(1f))
-                StatGridCell("Cá cược", blockedGambling, LiquidGlassColors.GamePrimary, Modifier.weight(1f))
-                StatGridCell("18+", blockedAdult, LiquidGlassColors.ErrorCoral, Modifier.weight(1f))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                StatGridCell("Lậu/Rác", blockedPiracy, LiquidGlassColors.GameSecondary, Modifier.weight(1f))
-                StatGridCell("Lừa đảo", blockedPhishing, Color(0xFFFB7185), Modifier.weight(1f))
-                StatGridCell("Khác", blockedOther, LiquidGlassColors.InfoCyan, Modifier.weight(1f))
-            }
+        // Row 1: Primary metrics
+        BentoRow(hairline = hairline) {
+            BentoCell("Đã nhận", received.toString(), LiquidGlassColors.TextPrimary, Modifier.weight(1f), primary = true)
+            BentoVerticalDivider(hairline)
+            BentoCell("Đã chặn", blocked.toString(), accent, Modifier.weight(1f), primary = true)
+            BentoVerticalDivider(hairline)
+            BentoCell("Cache", cacheHits.toString(), LiquidGlassColors.InfoCyan, Modifier.weight(1f), primary = true)
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = hairline)
+        // Row 2: Categories 1-3
+        BentoRow(hairline = hairline) {
+            BentoCell("QC", blockedAds.toString(), if (blockedAds > 0L) LiquidGlassColors.DnsPrimary else LiquidGlassColors.TextPrimary, Modifier.weight(1f))
+            BentoVerticalDivider(hairline)
+            BentoCell("Cá cược", blockedGambling.toString(), if (blockedGambling > 0L) LiquidGlassColors.GamePrimary else LiquidGlassColors.TextPrimary, Modifier.weight(1f))
+            BentoVerticalDivider(hairline)
+            BentoCell("18+", blockedAdult.toString(), if (blockedAdult > 0L) LiquidGlassColors.ErrorCoral else LiquidGlassColors.TextPrimary, Modifier.weight(1f))
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = hairline)
+        // Row 3: Categories 4-5 + Other
+        BentoRow(hairline = hairline) {
+            BentoCell("Lậu/Rác", blockedPiracy.toString(), if (blockedPiracy > 0L) LiquidGlassColors.GameSecondary else LiquidGlassColors.TextPrimary, Modifier.weight(1f))
+            BentoVerticalDivider(hairline)
+            BentoCell("Lừa đảo", blockedPhishing.toString(), if (blockedPhishing > 0L) Color(0xFFFB7185) else LiquidGlassColors.TextPrimary, Modifier.weight(1f))
+            BentoVerticalDivider(hairline)
+            BentoCell("Khác", blockedOther.toString(), if (blockedOther > 0L) LiquidGlassColors.InfoCyan else LiquidGlassColors.TextPrimary, Modifier.weight(1f))
         }
     }
 }
@@ -755,41 +859,44 @@ private fun GameKpiGlassCard(
     onExtendOrStop: () -> Unit,
     onStop: () -> Unit
 ) {
+    val hairline = Color.White.copy(alpha = 0.08f)
     val timerLabel = when {
         remainingSec != null && remainingSec > 0 -> formatUptime(remainingSec.toLong())
         isRunning -> "Vô hạn"
         else -> "--:--"
     }
-    GlassCard(
-        cornerRadius = 24.dp,
-        accentColor = accent,
-        highlighted = isRunning
+    GlassInsetGroup(
+        borderColor = if (isRunning) accent.copy(alpha = 0.36f) else Color.White.copy(alpha = 0.14f),
+        cornerRadius = 20.dp
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                KpiMetricHeader("Gói nền chặn", droppedPackets.toString(), accent, Modifier.weight(1.2f))
-                KpiMetricHeader("App bỏ qua", bypassedCount.toString(), LiquidGlassColors.TextPrimary, Modifier.weight(1f))
-                KpiMetricHeader("Hẹn giờ", timerLabel, LiquidGlassColors.GameGlow, Modifier.weight(1f))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                GlassActionButton(
-                    text = "Chọn app",
-                    icon = Icons.Rounded.Apps,
-                    accentColor = accent,
-                    onClick = onPickApps,
-                    modifier = Modifier.weight(1f)
-                )
-                GlassActionButton(
-                    text = if (isRunning && remainingSec != null) "+30p" else if (isRunning) "Kết thúc" else "Bắt đầu",
-                    icon = if (isRunning && remainingSec != null) Icons.Rounded.Timer else Icons.Rounded.PlayArrow,
-                    accentColor = if (isRunning && remainingSec == null) LiquidGlassColors.ErrorCoral else accent,
-                    onClick = if (isRunning && remainingSec == null) onStop else onExtendOrStop,
-                    modifier = Modifier.weight(1f)
-                )
-            }
+        BentoRow(hairline = hairline) {
+            BentoCell("Gói nền chặn", droppedPackets.toString(), accent, Modifier.weight(1.15f), primary = true)
+            BentoVerticalDivider(hairline)
+            BentoCell("App bỏ qua", bypassedCount.toString(), LiquidGlassColors.TextPrimary, Modifier.weight(1f), primary = true)
+            BentoVerticalDivider(hairline)
+            BentoCell("Hẹn giờ", timerLabel, LiquidGlassColors.GameGlow, Modifier.weight(1f), primary = true)
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = hairline)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            GlassCompactActionButton(
+                text = "Chọn app",
+                icon = Icons.Rounded.Apps,
+                accentColor = accent,
+                onClick = onPickApps,
+                modifier = Modifier.weight(1f)
+            )
+            GlassCompactActionButton(
+                text = if (isRunning && remainingSec != null) "+30p" else if (isRunning) "Kết thúc" else "Bắt đầu",
+                icon = if (isRunning && remainingSec != null) Icons.Rounded.Timer else Icons.Rounded.PlayArrow,
+                accentColor = if (isRunning && remainingSec == null) LiquidGlassColors.ErrorCoral else accent,
+                onClick = if (isRunning && remainingSec == null) onStop else onExtendOrStop,
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }
@@ -807,76 +914,107 @@ private fun WireGuardKpiGlassCard(
     onOpenProfiles: () -> Unit,
     onReconnect: () -> Unit
 ) {
+    val hairline = Color.White.copy(alpha = 0.08f)
     val hsText = when {
         !isConnectedWg -> "Chưa nối"
         latestHandshakeMs > 0L -> "Đã bắt tay"
         else -> "Đang chờ"
     }
-    GlassCard(
-        cornerRadius = 24.dp,
-        accentColor = accent,
-        highlighted = isConnectedWg
+    GlassInsetGroup(
+        borderColor = if (isConnectedWg) accent.copy(alpha = 0.36f) else Color.White.copy(alpha = 0.14f),
+        cornerRadius = 20.dp
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                KpiMetricHeader("Rx / Tx", "${formatBytesCompact(rxBytes)}/${formatBytesCompact(txBytes)}", accent, Modifier.weight(1.25f))
-                KpiMetricHeader("Peak", "${formatBytesCompact(peakRxBps)}/s", LiquidGlassColors.WgGlow, Modifier.weight(1f))
-                KpiMetricHeader(
-                    "Handshake",
-                    hsText,
-                    if (handshakeWarning) LiquidGlassColors.WarningAmber else LiquidGlassColors.TextPrimary,
-                    Modifier.weight(1f)
-                )
-            }
-            if (!hasProfile) {
-                Text(
-                    text = "Ứng dụng không kèm máy chủ VPN miễn phí. Hãy nhập tệp .conf của riêng bạn.",
-                    color = LiquidGlassColors.TextMuted,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                GlassActionButton(
-                    text = "Hồ sơ",
-                    icon = Icons.Rounded.FolderOpen,
-                    accentColor = accent,
-                    onClick = onOpenProfiles,
-                    modifier = Modifier.weight(1f)
-                )
-                GlassActionButton(
-                    text = "Kết nối lại",
-                    icon = Icons.Rounded.Refresh,
-                    accentColor = accent,
-                    enabled = isConnectedWg,
-                    onClick = onReconnect,
-                    modifier = Modifier.weight(1f)
-                )
-            }
+        BentoRow(hairline = hairline) {
+            BentoCell("Rx / Tx", "${formatBytesCompact(rxBytes)}/${formatBytesCompact(txBytes)}", accent, Modifier.weight(1.25f), primary = true)
+            BentoVerticalDivider(hairline)
+            BentoCell("Peak", "${formatBytesCompact(peakRxBps)}/s", LiquidGlassColors.WgGlow, Modifier.weight(1f), primary = true)
+            BentoVerticalDivider(hairline)
+            BentoCell(
+                "Handshake",
+                hsText,
+                if (handshakeWarning) LiquidGlassColors.WarningAmber else LiquidGlassColors.TextPrimary,
+                Modifier.weight(1f),
+                primary = true
+            )
+        }
+        if (!hasProfile) {
+            HorizontalDivider(thickness = 0.5.dp, color = hairline)
+            Text(
+                text = "Không kèm máy chủ miễn phí — hãy nhập tệp .conf của riêng bạn.",
+                color = LiquidGlassColors.TextMuted,
+                fontSize = 11.5.sp,
+                lineHeight = 15.sp,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+            )
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = hairline)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            GlassCompactActionButton(
+                text = "Hồ sơ",
+                icon = Icons.Rounded.FolderOpen,
+                accentColor = accent,
+                onClick = onOpenProfiles,
+                modifier = Modifier.weight(1f)
+            )
+            GlassCompactActionButton(
+                text = "Kết nối lại",
+                icon = Icons.Rounded.Refresh,
+                accentColor = accent,
+                enabled = isConnectedWg,
+                onClick = onReconnect,
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }
 
 @Composable
-private fun KpiMetricHeader(
+private fun BentoRow(
+    @Suppress("UNUSED_PARAMETER") hairline: Color,
+    content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content
+    )
+}
+
+@Composable
+private fun BentoVerticalDivider(color: Color) {
+    Box(
+        modifier = Modifier
+            .width(0.5.dp)
+            .height(34.dp)
+            .background(color)
+    )
+}
+
+@Composable
+private fun BentoCell(
     label: String,
     value: String,
     valueColor: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    primary: Boolean = false
 ) {
     Column(
-        modifier = modifier,
+        modifier = modifier.padding(horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        verticalArrangement = Arrangement.spacedBy(1.dp)
     ) {
         Text(
             text = value,
             style = tabularTextStyle(
                 MaterialTheme.typography.titleMedium.copy(
-                    fontSize = 18.sp,
+                    fontSize = if (primary) 16.5.sp else 15.sp,
                     fontWeight = FontWeight.Bold
                 )
             ),
@@ -887,50 +1025,11 @@ private fun KpiMetricHeader(
         Text(
             text = label,
             color = LiquidGlassColors.TextMuted,
-            fontSize = 13.sp,
+            fontSize = 11.sp,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
         )
-    }
-}
-
-@Composable
-private fun StatGridCell(
-    label: String,
-    count: Long,
-    accent: Color,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        color = Color(0x66060C16),
-        border = BorderStroke(1.dp, if (count > 0L) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.10f))
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = count.toString(),
-                style = tabularTextStyle(
-                    MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                ),
-                color = if (count > 0L) accent else LiquidGlassColors.TextPrimary
-            )
-            Text(
-                text = label,
-                color = LiquidGlassColors.TextMuted,
-                fontSize = 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
-        }
     }
 }
 
@@ -1001,12 +1100,13 @@ fun ToggleSettingRow(
     checked: Boolean,
     testTag: String,
     accentColor: Color = LiquidGlassColors.DnsPrimary,
+    hapticEnabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 58.dp)
+            .heightIn(min = 52.dp)
             .clickable { onCheckedChange(!checked) }
             .padding(vertical = 4.dp)
             .testTag(testTag),
@@ -1014,15 +1114,16 @@ fun ToggleSettingRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(text = title, color = LiquidGlassColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(text = title, color = LiquidGlassColors.TextPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
             if (subtitle.isNotBlank()) {
-                Text(text = subtitle, color = LiquidGlassColors.TextMuted, fontSize = 13.sp, lineHeight = 18.sp)
+                Text(text = subtitle, color = LiquidGlassColors.TextMuted, fontSize = 12.sp, lineHeight = 16.sp)
             }
         }
         GlassSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             accentColor = accentColor,
+            hapticEnabled = hapticEnabled,
             contentDescriptionText = title
         )
     }

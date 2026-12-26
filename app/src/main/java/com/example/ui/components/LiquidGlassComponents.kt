@@ -441,6 +441,7 @@ fun GlassSegmentedPill(
     accentForIndex: (Int) -> Color,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    hapticEnabled: Boolean = true,
     testTags: List<String> = emptyList()
 ) {
     if (labels.isEmpty()) return
@@ -525,7 +526,7 @@ fun GlassSegmentedPill(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = ripple(color = activeAccent)
                         ) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSelect(index)
                         },
                     contentAlignment = Alignment.Center
@@ -553,6 +554,7 @@ fun GlassSwitch(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     accentColor: Color = LiquidGlassColors.DnsPrimary,
+    hapticEnabled: Boolean = true,
     contentDescriptionText: String? = null
 ) {
     val haptic = LocalHapticFeedback.current
@@ -584,7 +586,7 @@ fun GlassSwitch(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(bounded = false, radius = 26.dp, color = accentColor)
             ) {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onCheckedChange(!checked)
             },
         contentAlignment = Alignment.Center
@@ -640,7 +642,8 @@ fun LiquidPowerOrb(
     palette: GlassModePalette,
     isReducedMotion: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    hapticEnabled: Boolean = true
 ) {
     val haptic = LocalHapticFeedback.current
     val isConnected = status == VpnStatus.CONNECTED
@@ -710,7 +713,7 @@ fun LiquidPowerOrb(
 
     Box(
         modifier = modifier
-            .size(192.dp)
+            .size(164.dp)
             .semantics {
                 role = Role.Button
                 contentDescription = cdText
@@ -720,8 +723,8 @@ fun LiquidPowerOrb(
         // Outer orbital ring, pulse ring, and 2 organic morphing blobs behind the sphere
         Canvas(modifier = Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2f, size.height / 2f)
-            val sphereRadius = 68.dp.toPx()
-            val orbitRadius = 86.dp.toPx()
+            val sphereRadius = 58.dp.toPx()
+            val orbitRadius = 74.dp.toPx()
 
             // Soft aura behind sphere
             drawCircle(
@@ -731,10 +734,10 @@ fun LiquidPowerOrb(
                         Color.Transparent
                     ),
                     center = center,
-                    radius = 96.dp.toPx()
+                    radius = 82.dp.toPx()
                 ),
                 center = center,
-                radius = 96.dp.toPx()
+                radius = 82.dp.toPx()
             )
 
             // Expanding pulse ring when CONNECTED or CONNECTING
@@ -798,14 +801,14 @@ fun LiquidPowerOrb(
         // Interactive Liquid Glass Sphere button
         Box(
             modifier = Modifier
-                .size(136.dp)
+                .size(116.dp)
                 .clip(CircleShape)
                 .testTag("vpn_power_button")
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = ripple(color = glow)
                 ) {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onClick()
                 },
             contentAlignment = Alignment.Center
@@ -898,8 +901,8 @@ fun LiquidPowerOrb(
             ) {
                 if (isConnecting) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(36.dp),
-                        strokeWidth = 3.dp,
+                        modifier = Modifier.size(32.dp),
+                        strokeWidth = 2.8.dp,
                         color = Color.White
                     )
                 } else {
@@ -907,7 +910,7 @@ fun LiquidPowerOrb(
                         imageVector = if (isConnected) Icons.Rounded.VerifiedUser else Icons.Rounded.PowerSettingsNew,
                         contentDescription = null,
                         tint = Color.White,
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier.size(34.dp)
                     )
                 }
                 Text(
@@ -918,9 +921,9 @@ fun LiquidPowerOrb(
                         else -> "KẾT NỐI"
                     },
                     color = Color.White,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.8.sp
+                    letterSpacing = 0.7.sp
                 )
             }
         }

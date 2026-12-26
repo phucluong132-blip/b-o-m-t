@@ -267,6 +267,8 @@ class AegisVpnService : VpnService() {
         when (action) {
             ACTION_CLEAR_CACHE -> {
                 dnsCache.clear()
+                evictDohPool()
+                dotClient.resetDotConnections()
                 appOrNull()?.vpnStateHolder?.setHealthTelemetry(0, networkMonitor?.isCallbackRegistered == true)
                 return START_NOT_STICKY
             }
@@ -420,7 +422,11 @@ class AegisVpnService : VpnService() {
                 .setSession("LDP VPN DNS")
                 .setMtu(1400)
                 .addAddress(DNS_TUN_ADDRESS_IPV4, 32)
-            val routeIps = buildDnsFilterRouteIps(primary.primaryIp, primary.secondaryIp)
+            val routeIps = buildDnsFilterRouteIps(
+                primaryIp = primary.primaryIp,
+                secondaryIp = primary.secondaryIp,
+                backupIp = targets.getOrNull(1)?.primaryIp
+            )
             for (dnsIp in routeIps) {
                 builder.addDnsServer(dnsIp)
                 builder.addRoute(dnsIp, 32)
@@ -1217,12 +1223,18 @@ class AegisVpnService : VpnService() {
         private val DOH_MEDIA_TYPE = "application/dns-message".toMediaType()
 
         /** Returns the /32 IPv4 DNS server IPs routed into tun0 in DNS_FILTER mode. */
-        fun buildDnsFilterRouteIps(primaryIp: String, secondaryIp: String? = null): List<String> {
+        fun buildDnsFilterRouteIps(
+            primaryIp: String,
+            secondaryIp: String? = null,
+            backupIp: String? = null
+        ): List<String> {
             val out = LinkedHashSet<String>()
             val p = primaryIp.trim()
             if (p.isNotBlank() && p.contains('.')) out.add(p)
             val s = secondaryIp?.trim().orEmpty()
             if (s.isNotBlank() && s.contains('.') && s != p) out.add(s)
+            val b = backupIp?.trim().orEmpty()
+            if (b.isNotBlank() && b.contains('.')) out.add(b)
             if (out.isEmpty()) out.add("94.140.14.14")
             return out.toList()
         }

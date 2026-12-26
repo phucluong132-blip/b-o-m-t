@@ -879,6 +879,10 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prefsRepo.setNotifDangerousAlertsEnabled(enabled) }
     }
 
+    fun setHapticEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setHapticEnabled(enabled) }
+    }
+
     fun clearCustomRuleError() {
         _uiState.update { it.copy(customRuleError = null) }
     }

@@ -181,6 +181,7 @@ data class AppPreferences(
     val notifShowLiveStats: Boolean = true,
     val notifAlertsEnabled: Boolean = true,
     val notifDangerousAlertsEnabled: Boolean = false,
+    val hapticEnabled: Boolean = true,
     val onboardingDone: Boolean = false,
     val themeMode: AppThemeMode = AppThemeMode.DARK
 )
@@ -225,6 +226,7 @@ class UserPreferencesRepository(private val context: Context) {
         val NOTIF_SHOW_LIVE_STATS = booleanPreferencesKey("notif_show_live_stats")
         val NOTIF_ALERTS_ENABLED = booleanPreferencesKey("notif_alerts_enabled")
         val NOTIF_DANGEROUS_ALERTS_ENABLED = booleanPreferencesKey("notif_dangerous_alerts_enabled")
+        val HAPTIC_ENABLED = booleanPreferencesKey("haptic_enabled")
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
         val THEME_MODE = stringPreferencesKey("theme_mode")
     }
@@ -293,6 +295,7 @@ class UserPreferencesRepository(private val context: Context) {
             notifShowLiveStats = p[Keys.NOTIF_SHOW_LIVE_STATS] ?: true,
             notifAlertsEnabled = p[Keys.NOTIF_ALERTS_ENABLED] ?: true,
             notifDangerousAlertsEnabled = p[Keys.NOTIF_DANGEROUS_ALERTS_ENABLED] ?: false,
+            hapticEnabled = p[Keys.HAPTIC_ENABLED] ?: true,
             onboardingDone = p[Keys.ONBOARDING_DONE] ?: false,
             themeMode = theme
         )
@@ -582,6 +585,7 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setNotifShowLiveStats(enabled: Boolean) { context.ldpDataStore.edit { it[Keys.NOTIF_SHOW_LIVE_STATS] = enabled } }
     suspend fun setNotifAlertsEnabled(enabled: Boolean) { context.ldpDataStore.edit { it[Keys.NOTIF_ALERTS_ENABLED] = enabled } }
     suspend fun setNotifDangerousAlertsEnabled(enabled: Boolean) { context.ldpDataStore.edit { it[Keys.NOTIF_DANGEROUS_ALERTS_ENABLED] = enabled } }
+    suspend fun setHapticEnabled(enabled: Boolean) { context.ldpDataStore.edit { it[Keys.HAPTIC_ENABLED] = enabled } }
     suspend fun setThemeMode(mode: AppThemeMode) { context.ldpDataStore.edit { it[Keys.THEME_MODE] = mode.name } }
 
     suspend fun applyBackup(
