@@ -1,15 +1,12 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -17,7 +14,6 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,6 +37,7 @@ import com.example.system.AppHealthHelper
 import com.example.ui.components.DraggableGlassSegmentedBar
 import com.example.ui.components.GlassActionButton
 import com.example.ui.components.GlassCard
+import com.example.ui.components.GlassChipPill
 import com.example.ui.components.GlassCompactActionButton
 import com.example.ui.components.GlassInsetDivider
 import com.example.ui.components.GlassInsetGroup
@@ -67,6 +64,7 @@ internal fun DnsSettingsSheet(
     GlassModalSheet(
         title = "DNS & Giao thức",
         subtitle = "${state.prefs.dnsProtocol.shortLabel} · ${state.prefs.dnsProvider.label}",
+        accentColor = LiquidGlassColors.DnsPrimary,
         onDismiss = onDismiss
     ) {
         DraggableGlassSegmentedBar(
@@ -111,25 +109,14 @@ internal fun DnsSettingsSheet(
             backupChoices.forEach { bp ->
                 val sel = state.prefs.secondaryDnsProvider == bp
                 val label = bp?.label?.substringBefore(' ') ?: "Tự động"
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .clickable { onSelectSecondaryDns(bp) },
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (sel) LiquidGlassColors.DnsPrimary.copy(alpha = 0.22f) else Color(0x55060C16),
-                    border = BorderStroke(1.dp, if (sel) LiquidGlassColors.DnsPrimary else Color.White.copy(alpha = 0.14f))
-                ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
-                        Text(
-                            text = label,
-                            color = if (sel) LiquidGlassColors.DnsGlow else LiquidGlassColors.TextSecondary,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+                GlassChipPill(
+                    label = label,
+                    selected = sel,
+                    accentColor = LiquidGlassColors.DnsPrimary,
+                    onClick = { onSelectSecondaryDns(bp) },
+                    minHeight = 40.dp,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
 
@@ -226,6 +213,7 @@ internal fun WireGuardSettingsSheet(
     GlassModalSheet(
         title = "Cấu hình WireGuard",
         subtitle = "${state.wgProfiles.profiles.size} hồ sơ đã nhập",
+        accentColor = LiquidGlassColors.WgPrimary,
         onDismiss = onDismiss
     ) {
         WireGuardProfilesList(
@@ -264,24 +252,14 @@ internal fun WireGuardSettingsSheet(
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
             WgMtuMode.entries.forEach { m ->
                 val sel = state.prefs.wgMtuMode == m
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .clickable { onSelectWgMtu(m) },
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (sel) LiquidGlassColors.WgPrimary.copy(alpha = 0.22f) else Color(0x55060C16),
-                    border = BorderStroke(1.dp, if (sel) LiquidGlassColors.WgPrimary else Color.White.copy(alpha = 0.14f))
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = m.labelVi,
-                            color = if (sel) LiquidGlassColors.WgGlow else LiquidGlassColors.TextSecondary,
-                            fontSize = 12.5.sp,
-                            maxLines = 1
-                        )
-                    }
-                }
+                GlassChipPill(
+                    label = m.labelVi,
+                    selected = sel,
+                    accentColor = LiquidGlassColors.WgPrimary,
+                    onClick = { onSelectWgMtu(m) },
+                    minHeight = 40.dp,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }
@@ -295,6 +273,7 @@ internal fun NotificationsSettingsSheet(
     onToggleNotifLiveStats: (Boolean) -> Unit,
     onToggleNotifAlerts: (Boolean) -> Unit,
     onToggleNotifDangerous: (Boolean) -> Unit,
+    onSelectLiquidEffectLevel: (com.example.data.preferences.LiquidEffectLevel) -> Unit,
     onDismiss: () -> Unit
 ) {
     GlassModalSheet(
@@ -335,6 +314,30 @@ internal fun NotificationsSettingsSheet(
             testTag = "toggle_notif_dangerous",
             onCheckedChange = onToggleNotifDangerous
         )
+        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+        androidx.compose.foundation.layout.Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = "Độ sống động hiệu ứng lỏng — ${state.prefs.liquidEffectLevel.labelVi}",
+                color = LiquidGlassColors.TextPrimary,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Medium
+            )
+            val levels = remember { com.example.data.preferences.LiquidEffectLevel.entries }
+            val levelLabels = remember { levels.map { it.shortLabel } }
+            com.example.ui.components.LiquidGlassSlider(
+                valueIndex = levels.indexOf(state.prefs.liquidEffectLevel).coerceAtLeast(0),
+                stepLabels = levelLabels,
+                onValueIndexChange = { idx ->
+                    levels.getOrNull(idx)?.let(onSelectLiquidEffectLevel)
+                },
+                accentColor = LiquidGlassColors.InfoCyan,
+                hapticEnabled = state.prefs.hapticEnabled,
+                testTagPrefix = "liquid_effect_slider"
+            )
+        }
         GlassCompactActionButton(
             text = "Mở cài đặt thông báo hệ thống",
             onClick = onOpenNotificationSettings,
@@ -354,6 +357,7 @@ internal fun BatteryOemSheet(
     GlassModalSheet(
         title = "Pin & Chạy nền (OEM)",
         subtitle = batteryStatusLabel,
+        accentColor = LiquidGlassColors.GamePrimary,
         onDismiss = onDismiss
     ) {
         Text(
@@ -396,6 +400,7 @@ internal fun PrivateDnsSettingsSheet(
     GlassModalSheet(
         title = "Private DNS & Mạng",
         subtitle = label,
+        accentColor = tint,
         onDismiss = onDismiss
     ) {
         GlassCard(cornerRadius = 16.dp, accentColor = tint, fillColor = tint.copy(alpha = 0.12f)) {
@@ -429,6 +434,7 @@ internal fun NetworkToolsSheet(
     GlassModalSheet(
         title = "Đua DNS & Kiểm tra rò rỉ",
         subtitle = "Đo độ trễ thực tế & phát hiện rò rỉ IPv6",
+        accentColor = LiquidGlassColors.InfoCyan,
         onDismiss = onDismiss
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -545,6 +551,7 @@ internal fun AppHealthSheet(
     GlassModalSheet(
         title = "Sức khỏe app & Báo cáo lỗi",
         subtitle = "Dữ liệu cục bộ & báo cáo ẩn danh",
+        accentColor = LiquidGlassColors.InfoCyan,
         onDismiss = onDismiss
     ) {
         val h = state.appHealth
@@ -599,7 +606,7 @@ internal fun AboutApkSheet(
             fontSize = 13.sp,
             lineHeight = 18.sp
         )
-        GlassCard(cornerRadius = 14.dp, fillColor = Color(0x66060C16), contentPadding = PaddingValues(12.dp)) {
+        GlassCard(cornerRadius = 14.dp, accentColor = LiquidGlassColors.DnsPrimary, contentPadding = PaddingValues(12.dp)) {
             Text("SHA-256 chữ ký APK:", color = LiquidGlassColors.TextMuted, fontSize = 12.sp)
             Text(
                 text = apkSha256,

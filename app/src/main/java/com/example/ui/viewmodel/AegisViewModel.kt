@@ -892,6 +892,10 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prefsRepo.setHapticEnabled(enabled) }
     }
 
+    fun setLiquidEffectLevel(level: com.example.data.preferences.LiquidEffectLevel) {
+        viewModelScope.launch { prefsRepo.setLiquidEffectLevel(level) }
+    }
+
     fun clearCustomRuleError() {
         _uiState.update { it.copy(customRuleError = null) }
     }

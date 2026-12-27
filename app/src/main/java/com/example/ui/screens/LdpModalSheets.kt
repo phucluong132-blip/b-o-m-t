@@ -1,9 +1,6 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -11,7 +8,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -30,7 +26,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -57,6 +52,10 @@ import com.example.ui.components.GlassCompactActionButton
 import com.example.ui.components.GlassCompactSwitch
 import com.example.ui.components.GlassInsetDivider
 import com.example.ui.components.GlassInsetGroup
+import com.example.ui.components.GlassSheetPanel
+import com.example.ui.components.LiquidGlassSlider
+import com.example.ui.components.LiquidSheetDragHandle
+import com.example.ui.components.LocalGlassAccentColor
 import com.example.ui.theme.LiquidGlassColors
 import com.example.ui.theme.tabularTextStyle
 import com.example.ui.viewmodel.InstalledAppItem
@@ -72,63 +71,73 @@ fun GlassModalSheet(
     title: String,
     onDismiss: () -> Unit,
     subtitle: String? = null,
+    accentColor: Color = LocalGlassAccentColor.current,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xF20C1422),
-        scrimColor = LiquidGlassColors.GlassScrim
+        containerColor = Color.Transparent,
+        scrimColor = LiquidGlassColors.GlassScrim,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = null
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = title,
-                        color = LiquidGlassColors.TextPrimary,
-                        fontSize = 17.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (!subtitle.isNullOrBlank()) {
-                        Text(
-                            text = subtitle,
-                            color = LiquidGlassColors.TextMuted,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Đóng",
-                        tint = LiquidGlassColors.TextSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
+        GlassSheetPanel(accentColor = accentColor) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                content = content
-            )
-            Spacer(Modifier.height(10.dp))
+                    .padding(horizontal = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    LiquidSheetDragHandle(accentColor = accentColor)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            color = LiquidGlassColors.TextPrimary,
+                            fontSize = 17.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!subtitle.isNullOrBlank()) {
+                            Text(
+                                text = subtitle,
+                                color = LiquidGlassColors.TextMuted,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Đóng",
+                            tint = LiquidGlassColors.TextSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    content = content
+                )
+                Spacer(Modifier.height(12.dp))
+            }
         }
     }
 }
@@ -443,6 +452,7 @@ internal fun SelfTestSheet(
     GlassModalSheet(
         title = "Tự kiểm tra chặn (5 nhóm)",
         subtitle = "Thử nghiệm 5 nhóm chặn + 1 tên miền sạch",
+        accentColor = LiquidGlassColors.DnsPrimary,
         onDismiss = onDismiss
     ) {
         GlassActionButton(
@@ -517,37 +527,28 @@ internal fun GameProfilesSheet(
     GlassModalSheet(
         title = "Hồ sơ Game & Hẹn giờ",
         subtitle = "${profiles.size} hồ sơ đã lưu",
+        accentColor = LiquidGlassColors.GamePrimary,
         onDismiss = onDismiss
     ) {
         Text("Thời lượng Tập trung Game mặc định", color = LiquidGlassColors.TextSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+        val durations = remember {
             listOf(
-                GameFocusDuration.MIN_30 to "30p",
-                GameFocusDuration.MIN_60 to "60p",
-                GameFocusDuration.MIN_90 to "90p",
-                GameFocusDuration.UNLIMITED to "Vô hạn"
-            ).forEach { (dur, label) ->
-                val sel = selectedDuration == dur
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .clickable { onSelectGameFocusDuration(dur) },
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (sel) LiquidGlassColors.GamePrimary.copy(alpha = 0.24f) else Color(0x55060C16),
-                    border = BorderStroke(1.dp, if (sel) LiquidGlassColors.GamePrimary else Color.White.copy(alpha = 0.14f))
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = label,
-                            color = if (sel) LiquidGlassColors.GameGlow else LiquidGlassColors.TextSecondary,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            }
+                GameFocusDuration.MIN_30,
+                GameFocusDuration.MIN_60,
+                GameFocusDuration.MIN_90,
+                GameFocusDuration.UNLIMITED
+            )
         }
+        val durationLabels = remember { listOf("30p", "60p", "90p", "Vô hạn") }
+        LiquidGlassSlider(
+            valueIndex = durations.indexOf(selectedDuration).coerceAtLeast(0),
+            stepLabels = durationLabels,
+            onValueIndexChange = { idx ->
+                durations.getOrNull(idx)?.let(onSelectGameFocusDuration)
+            },
+            accentColor = LiquidGlassColors.GamePrimary,
+            testTagPrefix = "game_focus_duration_slider"
+        )
         if (profiles.isNotEmpty()) {
             Text("Hồ sơ đã lưu", color = LiquidGlassColors.TextSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
             GlassInsetGroup(cornerRadius = 16.dp) {

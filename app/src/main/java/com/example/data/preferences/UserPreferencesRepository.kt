@@ -30,6 +30,17 @@ enum class DnsProtocol(val labelVi: String, val shortLabel: String) {
     UDP("UDP/53", "UDP")
 }
 
+enum class LiquidEffectLevel(val labelVi: String, val shortLabel: String) {
+    MINIMAL("Tối giản (tiết kiệm pin)", "Tối giản"),
+    BALANCED("Cân bằng", "Cân bằng"),
+    VIVID("Sống động", "Sống động");
+
+    companion object {
+        fun fromStored(name: String?): LiquidEffectLevel =
+            entries.firstOrNull { it.name == name } ?: BALANCED
+    }
+}
+
 enum class DnsProvider(
     val label: String,
     val primaryIp: String,
@@ -182,6 +193,7 @@ data class AppPreferences(
     val notifAlertsEnabled: Boolean = true,
     val notifDangerousAlertsEnabled: Boolean = false,
     val hapticEnabled: Boolean = true,
+    val liquidEffectLevel: LiquidEffectLevel = LiquidEffectLevel.BALANCED,
     val onboardingDone: Boolean = false,
     val themeMode: AppThemeMode = AppThemeMode.DARK
 )
@@ -227,6 +239,7 @@ class UserPreferencesRepository(private val context: Context) {
         val NOTIF_ALERTS_ENABLED = booleanPreferencesKey("notif_alerts_enabled")
         val NOTIF_DANGEROUS_ALERTS_ENABLED = booleanPreferencesKey("notif_dangerous_alerts_enabled")
         val HAPTIC_ENABLED = booleanPreferencesKey("haptic_enabled")
+        val LIQUID_EFFECT_LEVEL = stringPreferencesKey("liquid_effect_level")
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
         val THEME_MODE = stringPreferencesKey("theme_mode")
     }
@@ -296,6 +309,7 @@ class UserPreferencesRepository(private val context: Context) {
             notifAlertsEnabled = p[Keys.NOTIF_ALERTS_ENABLED] ?: true,
             notifDangerousAlertsEnabled = p[Keys.NOTIF_DANGEROUS_ALERTS_ENABLED] ?: false,
             hapticEnabled = p[Keys.HAPTIC_ENABLED] ?: true,
+            liquidEffectLevel = LiquidEffectLevel.fromStored(p[Keys.LIQUID_EFFECT_LEVEL]),
             onboardingDone = p[Keys.ONBOARDING_DONE] ?: false,
             themeMode = theme
         )
@@ -586,6 +600,7 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setNotifAlertsEnabled(enabled: Boolean) { context.ldpDataStore.edit { it[Keys.NOTIF_ALERTS_ENABLED] = enabled } }
     suspend fun setNotifDangerousAlertsEnabled(enabled: Boolean) { context.ldpDataStore.edit { it[Keys.NOTIF_DANGEROUS_ALERTS_ENABLED] = enabled } }
     suspend fun setHapticEnabled(enabled: Boolean) { context.ldpDataStore.edit { it[Keys.HAPTIC_ENABLED] = enabled } }
+    suspend fun setLiquidEffectLevel(level: LiquidEffectLevel) { context.ldpDataStore.edit { it[Keys.LIQUID_EFFECT_LEVEL] = level.name } }
     suspend fun setThemeMode(mode: AppThemeMode) { context.ldpDataStore.edit { it[Keys.THEME_MODE] = mode.name } }
 
     suspend fun applyBackup(

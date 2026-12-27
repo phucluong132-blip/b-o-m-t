@@ -1,12 +1,8 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,8 +43,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -61,10 +59,13 @@ import androidx.compose.ui.unit.sp
 import com.example.ui.components.DraggableGlassSegmentedBar
 import com.example.ui.components.GlassCollapsibleCard
 import com.example.ui.components.GlassCompactSwitch
+import com.example.ui.components.GlassHeaderBar
 import com.example.ui.components.GlassInsetDivider
 import com.example.ui.components.GlassInsetGroup
 import com.example.ui.components.GlassMenuRow
 import com.example.ui.components.GlassSectionHeader
+import com.example.ui.components.LiquidPhysics
+import com.example.ui.components.LocalLiquidMotionAllowed
 import com.example.ui.theme.LiquidGlassColors
 import com.example.ui.viewmodel.AegisViewModel
 import com.example.ui.viewmodel.AppFilterChip
@@ -73,6 +74,7 @@ import com.example.ui.viewmodel.MainUiState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private enum class FilterSheetType {
     UPDATE_BLOCKLISTS,
@@ -89,15 +91,21 @@ fun GameAndFiltersTab(
     actions: FilterTabActions
 ) {
     // ONLY 2 sub-tabs: 0 = Bộ lọc, 1 = Ứng dụng
-    var subTab by rememberSaveable { mutableIntStateOf(0) }
+    val subPagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+    val subScope = rememberCoroutineScope()
+    val subTab = subPagerState.currentPage
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedChip by rememberSaveable { mutableStateOf(AppFilterChip.ALL) }
     var activeSheet by remember { mutableStateOf<FilterSheetType?>(null) }
     var showBulkPaste by remember { mutableStateOf(false) }
     var bulkPasteAllow by remember { mutableStateOf(true) }
 
+    val motionAllowed = LocalLiquidMotionAllowed.current && !state.isReducedMotion
     LaunchedEffect(openAppsSubTabSignal) {
-        if (openAppsSubTabSignal > 0) subTab = 1
+        if (openAppsSubTabSignal > 0) {
+            if (motionAllowed) subPagerState.animateScrollToPage(1, animationSpec = LiquidPhysics.springSpec())
+            else subPagerState.scrollToPage(1)
+        }
     }
 
     LaunchedEffect(subTab) {
@@ -133,12 +141,9 @@ fun GameAndFiltersTab(
                 .widthIn(max = 600.dp)
                 .align(Alignment.TopCenter)
         ) {
-            // Slim 1-line header + draggable segmented bar
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            // Slim 1-line frosted Glass Header + draggable segmented bar
+            GlassHeaderBar(
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 7.dp)
             ) {
                 Text(
                     text = "Lọc & App",
@@ -147,6 +152,12 @@ fun GameAndFiltersTab(
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = (-0.2).sp
                 )
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 6.dp)
+            ) {
                 DraggableGlassSegmentedBar(
                     labels = listOf("Bộ lọc", "Ứng dụng (${state.prefs.vpnBypassApps.size})"),
                     selectedIndex = subTab,
@@ -155,24 +166,29 @@ fun GameAndFiltersTab(
                     },
                     height = 38.dp,
                     hapticEnabled = state.prefs.hapticEnabled,
-                    isReducedMotion = state.isReducedMotion,
+                    isReducedMotion = !motionAllowed,
+                    externalPositionProvider = { subPagerState.currentPage + subPagerState.currentPageOffsetFraction },
+                    onDragPosition = { pos ->
+                        subScope.launch {
+                            val page = pos.roundToInt().coerceIn(0, 1)
+                            val frac = (pos - page).coerceIn(-0.5f, 0.5f)
+                            subPagerState.scrollToPage(page, frac)
+                        }
+                    },
                     testTags = listOf("subtab_filters", "subtab_apps"),
-                    onSelect = { subTab = it }
+                    onSelect = { idx ->
+                        subScope.launch {
+                            if (!motionAllowed) subPagerState.scrollToPage(idx)
+                            else subPagerState.animateScrollToPage(idx, animationSpec = LiquidPhysics.springSpec())
+                        }
+                    }
                 )
             }
 
-            AnimatedContent(
-                targetState = subTab,
-                transitionSpec = {
-                    if (state.isReducedMotion) {
-                        fadeIn() togetherWith fadeOut()
-                    } else {
-                        val forward = targetState > initialState
-                        (slideInHorizontally { if (forward) it / 4 else -it / 4 } + fadeIn()) togetherWith
-                            (slideOutHorizontally { if (forward) -it / 4 else it / 4 } + fadeOut())
-                    }
-                },
-                label = "filterAppsSubTab"
+            HorizontalPager(
+                state = subPagerState,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                userScrollEnabled = true
             ) { tabIdx ->
                 if (tabIdx == 0) {
                     LazyColumn(
@@ -181,7 +197,7 @@ fun GameAndFiltersTab(
                             start = 16.dp,
                             end = 16.dp,
                             top = 4.dp,
-                            bottom = 92.dp + navBarBottom
+                            bottom = 96.dp + navBarBottom
                         ),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -320,14 +336,13 @@ fun GameAndFiltersTab(
                             start = 16.dp,
                             end = 16.dp,
                             top = 4.dp,
-                            bottom = 92.dp + navBarBottom
+                            bottom = 96.dp + navBarBottom
                         ),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // Group 1: TẬP TRUNG GAME
+                        // Group 1: Hồ sơ Game & Hẹn giờ (1 crisp inset row)
                         item(key = "group_game_focus") {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                GlassSectionHeader("Tập trung Game")
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 GlassInsetGroup {
                                     val durText = if (state.prefs.gameFocusDuration.minutes == 0) "Vô hạn" else "${state.prefs.gameFocusDuration.minutes}p"
                                     GlassMenuRow(
@@ -339,48 +354,28 @@ fun GameAndFiltersTab(
                                         testTag = "accordion_game_profiles",
                                         onClick = { activeSheet = FilterSheetType.GAME_PROFILES }
                                     )
-                                    GlassInsetDivider(indentStart = 14.dp)
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        OutlinedTextField(
-                                            value = searchQuery,
-                                            onValueChange = { searchQuery = it },
-                                            placeholder = { Text("Tìm ứng dụng hoặc game...", fontSize = 13.5.sp) },
-                                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = LiquidGlassColors.TextMuted) },
-                                            singleLine = true,
-                                            colors = glassTextFieldColors(LiquidGlassColors.GamePrimary),
-                                            modifier = Modifier.fillMaxWidth().testTag("apps_search_input")
-                                        )
-                                        val chipItems = listOf(AppFilterChip.ALL, AppFilterChip.BYPASSED, AppFilterChip.GAME)
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                            chipItems.forEach { chip ->
-                                                val isSel = selectedChip == chip
-                                                Surface(
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .heightIn(min = 48.dp)
-                                                        .clickable { selectedChip = chip }
-                                                        .testTag("app_chip_${chip.name.lowercase()}"),
-                                                    shape = RoundedCornerShape(12.dp),
-                                                    color = if (isSel) LiquidGlassColors.GamePrimary.copy(alpha = 0.22f) else Color(0x55060C16),
-                                                    border = BorderStroke(0.85.dp, if (isSel) LiquidGlassColors.GamePrimary else Color.White.copy(alpha = 0.14f))
-                                                ) {
-                                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
-                                                        Text(
-                                                            text = chip.labelVi,
-                                                            color = if (isSel) LiquidGlassColors.GameGlow else LiquidGlassColors.TextSecondary,
-                                                            fontSize = 12.5.sp,
-                                                            fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
-                                                            maxLines = 1
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
                                 }
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    placeholder = { Text("Tìm ứng dụng hoặc game...", fontSize = 13.5.sp) },
+                                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = LiquidGlassColors.TextSecondary) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = glassTextFieldColors(LiquidGlassColors.GamePrimary),
+                                    modifier = Modifier.fillMaxWidth().testTag("apps_search_input")
+                                )
+                                val chipItems = listOf(AppFilterChip.ALL, AppFilterChip.BYPASSED, AppFilterChip.GAME)
+                                DraggableGlassSegmentedBar(
+                                    labels = chipItems.map { it.labelVi },
+                                    selectedIndex = chipItems.indexOf(selectedChip).coerceAtLeast(0),
+                                    accentForIndex = { LiquidGlassColors.GamePrimary },
+                                    height = 36.dp,
+                                    hapticEnabled = state.prefs.hapticEnabled,
+                                    isReducedMotion = state.isReducedMotion,
+                                    testTags = chipItems.map { "app_chip_${it.name.lowercase()}" },
+                                    onSelect = { idx -> chipItems.getOrNull(idx)?.let { selectedChip = it } }
+                                )
                             }
                         }
 
@@ -594,8 +589,8 @@ private fun BypassAppRow(
 
 @Composable
 internal fun glassTextFieldColors(accent: Color) = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = accent,
-    unfocusedBorderColor = Color.White.copy(alpha = 0.20f),
+    focusedBorderColor = accent.copy(alpha = 0.85f),
+    unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
     focusedTextColor = LiquidGlassColors.TextPrimary,
     unfocusedTextColor = LiquidGlassColors.TextPrimary,
     focusedLabelColor = accent,

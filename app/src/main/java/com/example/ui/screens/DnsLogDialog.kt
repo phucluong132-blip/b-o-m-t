@@ -1,9 +1,7 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,18 +14,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -45,7 +40,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.components.GlassActionButton
+import com.example.ui.components.GlassCard
+import com.example.ui.components.GlassChipPill
 import com.example.ui.components.GlassSwitch
+import com.example.ui.components.LiquidGlassDialog
+import com.example.ui.components.LiquidGlassSlider
 import com.example.ui.theme.LiquidGlassColors
 import com.example.ui.theme.tabularTextStyle
 import com.example.vpn.DnsLogEntry
@@ -87,9 +86,9 @@ fun DnsLogDialog(
         DnsQueryLogBuffer.filterEntries(entries, filter, searchQuery)
     }
 
-    AlertDialog(
+    LiquidGlassDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xF00C1422),
+        accentColor = LiquidGlassColors.DnsPrimary,
         title = {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -120,46 +119,32 @@ fun DnsLogDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    DnsQueryLogBuffer.ALLOWED_CAPACITIES.forEach { cap ->
-                        val sel = cap == capacity
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("dns_log_cap_$cap")
-                                .clickable { onSelectCapacity(cap) },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (sel) LiquidGlassColors.DnsPrimary.copy(alpha = 0.22f) else Color(0x55060C16),
-                            border = BorderStroke(1.dp, if (sel) LiquidGlassColors.DnsPrimary else Color.White.copy(alpha = 0.14f))
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = "$cap",
-                                    style = tabularTextStyle(MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp)),
-                                    color = if (sel) LiquidGlassColors.DnsGlow else LiquidGlassColors.TextSecondary
-                                )
-                            }
-                        }
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .weight(1.2f)
-                            .heightIn(min = 48.dp)
-                            .testTag("dns_log_top10_toggle")
-                            .clickable { showStatsView = !showStatsView },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (showStatsView) LiquidGlassColors.GamePrimary.copy(alpha = 0.22f) else Color(0x55060C16),
-                        border = BorderStroke(1.dp, if (showStatsView) LiquidGlassColors.GamePrimary else Color.White.copy(alpha = 0.14f))
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "Top 10",
-                                fontSize = 13.sp,
-                                color = if (showStatsView) LiquidGlassColors.GameGlow else LiquidGlassColors.TextPrimary
-                            )
-                        }
-                    }
+                val capList = remember { DnsQueryLogBuffer.ALLOWED_CAPACITIES }
+                val capLabels = remember(capList) { capList.map { "$it" } }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    LiquidGlassSlider(
+                        valueIndex = capList.indexOf(capacity).coerceAtLeast(0),
+                        stepLabels = capLabels,
+                        onValueIndexChange = { idx ->
+                            capList.getOrNull(idx)?.let(onSelectCapacity)
+                        },
+                        accentColor = LiquidGlassColors.DnsPrimary,
+                        modifier = Modifier.weight(1f),
+                        testTagPrefix = "dns_log_cap_slider"
+                    )
+                    GlassChipPill(
+                        label = "Top 10",
+                        selected = showStatsView,
+                        accentColor = LiquidGlassColors.GamePrimary,
+                        onClick = { showStatsView = !showStatsView },
+                        minHeight = 40.dp,
+                        modifier = Modifier.width(78.dp),
+                        testTag = "dns_log_top10_toggle"
+                    )
                 }
 
                 if (showStatsView) {
@@ -202,30 +187,18 @@ fun DnsLogDialog(
                         }
                     }
                 } else {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         DnsLogFilter.entries.forEach { f ->
                             val selected = f == filter
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("dns_log_filter_${f.name.lowercase()}")
-                                    .clickable { filter = f },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (selected) LiquidGlassColors.DnsPrimary.copy(alpha = 0.22f) else Color(0x55060C16),
-                                border = BorderStroke(1.dp, if (selected) LiquidGlassColors.DnsPrimary else Color.White.copy(alpha = 0.14f))
-                            ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 2.dp)) {
-                                    Text(
-                                        text = f.labelVi,
-                                        color = if (selected) LiquidGlassColors.DnsGlow else LiquidGlassColors.TextSecondary,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
+                            GlassChipPill(
+                                label = f.labelVi,
+                                selected = selected,
+                                accentColor = LiquidGlassColors.DnsPrimary,
+                                onClick = { filter = f },
+                                minHeight = 38.dp,
+                                modifier = Modifier.weight(1f),
+                                testTag = "dns_log_filter_${f.name.lowercase()}"
+                            )
                         }
                     }
 
@@ -337,13 +310,13 @@ private fun DnsLogEntryRow(
         SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(entry.timestampMs))
     }
 
-    Surface(
-        color = Color(0x66060C16),
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+    GlassCard(
+        cornerRadius = 14.dp,
+        accentColor = badgeColor,
+        contentPadding = PaddingValues(10.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 text = entry.domain,
                 color = LiquidGlassColors.TextPrimary,

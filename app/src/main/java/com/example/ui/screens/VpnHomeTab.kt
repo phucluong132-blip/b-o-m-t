@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,15 +15,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
@@ -42,11 +38,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,6 +49,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -65,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.preferences.DnsProtocol
 import com.example.data.preferences.DnsProvider
+import com.example.data.preferences.LiquidEffectLevel
 import com.example.data.preferences.VpnMode
 import com.example.data.preferences.WireGuardProfile
 import com.example.ui.components.BannerTone
@@ -72,9 +68,14 @@ import com.example.ui.components.DraggableGlassSegmentedBar
 import com.example.ui.components.GlassActionButton
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GlassCompactActionButton
+import com.example.ui.components.GlassHeaderBar
 import com.example.ui.components.GlassInsetGroup
+import com.example.ui.components.GlassStatusPill
 import com.example.ui.components.GlassSwitch
 import com.example.ui.components.LiquidPowerOrb
+import com.example.ui.components.LocalLiquidEffectLevel
+import com.example.ui.components.LocalLiquidMotionAllowed
+import com.example.ui.components.drawSpecularMeniscus
 import com.example.ui.theme.LiquidGlassColors
 import com.example.ui.theme.resolveGlassPalette
 import com.example.ui.theme.tabularTextStyle
@@ -84,8 +85,6 @@ import com.example.vpn.SelfTestReport
 import com.example.vpn.VpnStatus
 import kotlinx.coroutines.delay
 import java.util.Locale
-
-internal val HomeCardSurface = Color(0xFF0E1624)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -99,6 +98,8 @@ fun VpnHomeTab(
     val activeMode = runtime.activeMode ?: selectedMode
     val palette = resolveGlassPalette(activeMode, runtime.status)
     val accent = palette.primary
+    val motionAllowed = LocalLiquidMotionAllowed.current && !state.isReducedMotion
+    val effectLevel = LocalLiquidEffectLevel.current
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var showDnsLogDialog by remember { mutableStateOf(false) }
@@ -205,12 +206,9 @@ fun VpnHomeTab(
                 .align(Alignment.TopCenter)
         ) {
             // 1. Pinned slim 1-line Glass Header (always clearly below status bar clock)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            GlassHeaderBar(
+                accentColor = accent,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
             ) {
                 Text(
                     text = "LDP VPN",
@@ -219,9 +217,11 @@ fun VpnHomeTab(
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = (-0.2).sp
                 )
-                CompactStatusPill(
+                GlassStatusPill(
                     label = statusPill.first,
-                    dotColor = statusPill.second
+                    dotColor = statusPill.second,
+                    pulseDot = isConnected || isConnecting,
+                    isReducedMotion = !motionAllowed
                 )
             }
 
@@ -230,8 +230,8 @@ fun VpnHomeTab(
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
-                    top = 2.dp,
-                    bottom = 92.dp + navBarBottom
+                    top = 6.dp,
+                    bottom = 96.dp + navBarBottom
                 ),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -251,7 +251,9 @@ fun VpnHomeTab(
                         },
                         height = 38.dp,
                         hapticEnabled = state.prefs.hapticEnabled,
-                        isReducedMotion = state.isReducedMotion,
+                        isReducedMotion = !motionAllowed,
+                        showSlidingDropletAccent = effectLevel != LiquidEffectLevel.MINIMAL,
+                        isEnergeticAccent = isConnected || isConnecting,
                         testTags = listOf("mode_dns_filter", "mode_game_focus", "mode_wireguard"),
                         onSelect = { idx -> actions.onSelectMode(modes[idx]) }
                     )
@@ -269,7 +271,7 @@ fun VpnHomeTab(
                         LiquidPowerOrb(
                             status = runtime.status,
                             palette = palette,
-                            isReducedMotion = state.isReducedMotion,
+                            isReducedMotion = !motionAllowed,
                             hapticEnabled = state.prefs.hapticEnabled,
                             onClick = actions.onTogglePower
                         )
@@ -450,50 +452,78 @@ fun VpnHomeTab(
         }
     }
 
-    // Glass DNS Server Picker Sheet
+    // Glass DNS Server Picker Sheet (unified GlassModalSheet)
     if (showDnsPickerSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showDnsPickerSheet = false },
-            sheetState = sheetState,
-            containerColor = Color(0xEC0D1524),
-            scrimColor = LiquidGlassColors.GlassScrim
+        GlassModalSheet(
+            title = "Chọn máy chủ DNS",
+            subtitle = "${state.prefs.dnsProtocol.shortLabel} · $activeDnsName",
+            accentColor = LiquidGlassColors.DnsPrimary,
+            onDismiss = { showDnsPickerSheet = false }
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Chọn máy chủ DNS",
-                    color = LiquidGlassColors.TextPrimary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                DraggableGlassSegmentedBar(
-                    labels = DnsProtocol.entries.map { it.shortLabel },
-                    selectedIndex = DnsProtocol.entries.indexOf(state.prefs.dnsProtocol).coerceAtLeast(0),
-                    accentForIndex = { LiquidGlassColors.DnsPrimary },
-                    height = 38.dp,
-                    hapticEnabled = state.prefs.hapticEnabled,
-                    isReducedMotion = state.isReducedMotion,
-                    onSelect = { actions.onSelectDnsProtocol(DnsProtocol.entries[it]) }
-                )
-                DnsProvider.entries.forEach { provider ->
-                    val selected = state.prefs.activeCustomDnsId == null && state.prefs.dnsProvider == provider
+            DraggableGlassSegmentedBar(
+                labels = DnsProtocol.entries.map { it.shortLabel },
+                selectedIndex = DnsProtocol.entries.indexOf(state.prefs.dnsProtocol).coerceAtLeast(0),
+                accentForIndex = { LiquidGlassColors.DnsPrimary },
+                height = 38.dp,
+                hapticEnabled = state.prefs.hapticEnabled,
+                isReducedMotion = state.isReducedMotion,
+                onSelect = { actions.onSelectDnsProtocol(DnsProtocol.entries[it]) }
+            )
+            DnsProvider.entries.forEach { provider ->
+                val selected = state.prefs.activeCustomDnsId == null && state.prefs.dnsProvider == provider
+                GlassCard(
+                    cornerRadius = 16.dp,
+                    accentColor = LiquidGlassColors.DnsPrimary,
+                    highlighted = selected,
+                    fillColor = if (selected) LiquidGlassColors.DnsPrimary.copy(alpha = 0.16f) else LiquidGlassColors.GlassBase,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            actions.onSelectDnsProvider(provider)
+                            showDnsPickerSheet = false
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = provider.label,
+                                color = LiquidGlassColors.TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "${provider.primaryIp} · ${provider.noteVi}",
+                                color = LiquidGlassColors.TextMuted,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (selected) {
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = "Đang chọn", tint = LiquidGlassColors.DnsPrimary)
+                        }
+                    }
+                }
+            }
+            if (state.customDnsEntries.isNotEmpty()) {
+                HorizontalDivider(thickness = 0.5.dp, color = LiquidGlassColors.GlassHairline)
+                Text("DNS riêng đã lưu", color = LiquidGlassColors.TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                state.customDnsEntries.forEach { entry ->
+                    val selected = state.prefs.activeCustomDnsId == entry.id
                     GlassCard(
                         cornerRadius = 16.dp,
-                        accentColor = LiquidGlassColors.DnsPrimary,
+                        accentColor = LiquidGlassColors.InfoCyan,
                         highlighted = selected,
-                        fillColor = if (selected) LiquidGlassColors.DnsPrimary.copy(alpha = 0.14f) else LiquidGlassColors.GlassBase,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                actions.onSelectDnsProvider(provider)
+                                actions.onSelectCustomDns(entry.id)
                                 showDnsPickerSheet = false
                             }
                     ) {
@@ -503,118 +533,56 @@ fun VpnHomeTab(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = provider.label,
-                                    color = LiquidGlassColors.TextPrimary,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "${provider.primaryIp} · ${provider.noteVi}",
-                                    color = LiquidGlassColors.TextMuted,
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Text(entry.label, color = LiquidGlassColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                Text(entry.ipv4, color = LiquidGlassColors.TextMuted, fontSize = 13.sp)
                             }
-                            if (selected) {
-                                Icon(Icons.Rounded.CheckCircle, contentDescription = "Đang chọn", tint = LiquidGlassColors.DnsPrimary)
+                            TextButton(onClick = { actions.onDeleteCustomDns(entry.id) }) {
+                                Text("Xóa", color = LiquidGlassColors.ErrorCoral, fontSize = 13.sp)
                             }
                         }
                     }
                 }
-                if (state.customDnsEntries.isNotEmpty()) {
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
-                    Text("DNS riêng đã lưu", color = LiquidGlassColors.TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    state.customDnsEntries.forEach { entry ->
-                        val selected = state.prefs.activeCustomDnsId == entry.id
-                        GlassCard(
-                            cornerRadius = 16.dp,
-                            accentColor = LiquidGlassColors.InfoCyan,
-                            highlighted = selected,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    actions.onSelectCustomDns(entry.id)
-                                    showDnsPickerSheet = false
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(entry.label, color = LiquidGlassColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                    Text(entry.ipv4, color = LiquidGlassColors.TextMuted, fontSize = 13.sp)
-                                }
-                                TextButton(onClick = { actions.onDeleteCustomDns(entry.id) }) {
-                                    Text("Xóa", color = LiquidGlassColors.ErrorCoral, fontSize = 13.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-                GlassActionButton(
-                    text = "Thêm máy chủ DNS riêng",
-                    icon = Icons.Rounded.Add,
-                    accentColor = LiquidGlassColors.DnsPrimary,
-                    onClick = { showCustomDnsDialog = true },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(8.dp))
             }
+            GlassActionButton(
+                text = "Thêm máy chủ DNS riêng",
+                icon = Icons.Rounded.Add,
+                accentColor = LiquidGlassColors.DnsPrimary,
+                onClick = { showCustomDnsDialog = true },
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 
-    // Glass WireGuard Profiles Sheet
+    // Glass WireGuard Profiles Sheet (unified GlassModalSheet)
     if (showWgProfilesSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showWgProfilesSheet = false },
-            sheetState = sheetState,
-            containerColor = Color(0xEC0D1524),
-            scrimColor = LiquidGlassColors.GlassScrim
+        GlassModalSheet(
+            title = "Hồ sơ WireGuard",
+            subtitle = "${state.wgProfiles.profiles.size} hồ sơ đã lưu",
+            accentColor = LiquidGlassColors.WgPrimary,
+            onDismiss = { showWgProfilesSheet = false }
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Hồ sơ WireGuard",
-                    color = LiquidGlassColors.TextPrimary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                WireGuardProfilesList(
-                    profilesState = state.wgProfiles,
-                    activeFilterDnsIp = if (state.prefs.wgForceFilterDns) state.prefs.wgFilterDnsProvider.primaryIp else null,
-                    isProbing = state.isProbingWg,
-                    probeMessage = state.wgProbeMessage,
-                    onSelectProfile = {
-                        actions.onSelectWgProfile(it)
-                        showWgProfilesSheet = false
-                    },
-                    onAddProfile = {
-                        editingWgProfile = null
-                        showWgEditor = true
-                    },
-                    onImportFile = actions.onImportWgFile,
-                    onEditProfile = {
-                        editingWgProfile = it
-                        showWgEditor = true
-                    },
-                    onDuplicateProfile = actions.onDuplicateWgProfile,
-                    onDeleteProfile = actions.onDeleteWgProfile,
-                    onQuickProbe = actions.onQuickProbeWg
-                )
-                Spacer(Modifier.height(10.dp))
-            }
+            WireGuardProfilesList(
+                profilesState = state.wgProfiles,
+                activeFilterDnsIp = if (state.prefs.wgForceFilterDns) state.prefs.wgFilterDnsProvider.primaryIp else null,
+                isProbing = state.isProbingWg,
+                probeMessage = state.wgProbeMessage,
+                onSelectProfile = {
+                    actions.onSelectWgProfile(it)
+                    showWgProfilesSheet = false
+                },
+                onAddProfile = {
+                    editingWgProfile = null
+                    showWgEditor = true
+                },
+                onImportFile = actions.onImportWgFile,
+                onEditProfile = {
+                    editingWgProfile = it
+                    showWgEditor = true
+                },
+                onDuplicateProfile = actions.onDuplicateWgProfile,
+                onDeleteProfile = actions.onDeleteWgProfile,
+                onQuickProbe = actions.onQuickProbeWg
+            )
         }
     }
 
@@ -655,37 +623,6 @@ fun VpnHomeTab(
 }
 
 @Composable
-private fun CompactStatusPill(
-    label: String,
-    dotColor: Color
-) {
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = dotColor.copy(alpha = 0.14f),
-        border = BorderStroke(0.75.dp, dotColor.copy(alpha = 0.42f))
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .background(dotColor, RoundedCornerShape(50))
-            )
-            Text(
-                text = label,
-                color = LiquidGlassColors.TextPrimary,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
 private fun CompactWarningBanner(
     message: String,
     tone: BannerTone,
@@ -697,21 +634,33 @@ private fun CompactWarningBanner(
         BannerTone.WARNING -> LiquidGlassColors.WarningAmber
         BannerTone.INFO -> LiquidGlassColors.InfoCyan
     }
-    Surface(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 38.dp)
-            .testTag("home_warning_banner"),
-        shape = RoundedCornerShape(14.dp),
-        color = accent.copy(alpha = 0.12f),
-        border = BorderStroke(0.75.dp, accent.copy(alpha = 0.34f))
+            .heightIn(min = 34.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(accent.copy(alpha = 0.13f))
+            .drawWithContent {
+                drawContent()
+                drawSpecularMeniscus(
+                    cornerRadiusPx = 12.dp.toPx(),
+                    accentColor = accent,
+                    highlighted = tone != BannerTone.INFO,
+                    strokeWidthPx = 0.75.dp.toPx(),
+                    topHighlightAlpha = 0.22f,
+                    rimTopLeftAlpha = 0.34f,
+                    rimMidAlpha = 0.05f,
+                    rimBottomRightAlpha = 0.34f
+                )
+            }
+            .testTag("home_warning_banner")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 11.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             Box(
                 modifier = Modifier
@@ -720,25 +669,26 @@ private fun CompactWarningBanner(
             )
             Text(
                 text = message,
-                color = LiquidGlassColors.TextPrimary.copy(alpha = 0.92f),
+                color = LiquidGlassColors.TextPrimary.copy(alpha = 0.94f),
                 fontSize = 11.5.sp,
-                lineHeight = 14.5.sp,
-                maxLines = 2,
+                lineHeight = 14.sp,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
             if (actionLabel != null && onAction != null) {
                 TextButton(
                     onClick = onAction,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.heightIn(min = 36.dp)
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.heightIn(min = 32.dp)
                 ) {
                     Text(
                         text = actionLabel,
                         color = accent,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -764,7 +714,8 @@ private fun DnsKpiGlassCard(
 ) {
     val hairline = Color.White.copy(alpha = 0.08f)
     GlassInsetGroup(
-        borderColor = if (blocked > 0L) accent.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.14f),
+        accentColor = accent,
+        borderColor = if (blocked > 0L) accent.copy(alpha = 0.42f) else Color.Transparent,
         cornerRadius = 20.dp
     ) {
         // Row 1: Primary metrics
@@ -814,7 +765,8 @@ private fun GameKpiGlassCard(
         else -> "--:--"
     }
     GlassInsetGroup(
-        borderColor = if (isRunning) accent.copy(alpha = 0.36f) else Color.White.copy(alpha = 0.14f),
+        accentColor = accent,
+        borderColor = if (isRunning) accent.copy(alpha = 0.44f) else Color.Transparent,
         cornerRadius = 20.dp
     ) {
         BentoRow(hairline = hairline) {
@@ -869,7 +821,8 @@ private fun WireGuardKpiGlassCard(
         else -> "Đang chờ"
     }
     GlassInsetGroup(
-        borderColor = if (isConnectedWg) accent.copy(alpha = 0.36f) else Color.White.copy(alpha = 0.14f),
+        accentColor = accent,
+        borderColor = if (isConnectedWg) accent.copy(alpha = 0.44f) else Color.Transparent,
         cornerRadius = 20.dp
     ) {
         BentoRow(hairline = hairline) {
@@ -929,7 +882,8 @@ private fun BentoRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp),
+            .heightIn(min = 48.dp)
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         content = content
     )
@@ -972,9 +926,10 @@ private fun BentoCell(
         )
         Text(
             text = label,
-            color = LiquidGlassColors.TextMuted,
+            color = LiquidGlassColors.TextSecondary,
             fontSize = 11.sp,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center
         )

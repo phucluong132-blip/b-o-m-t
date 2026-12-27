@@ -1,10 +1,8 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -25,17 +22,10 @@ import androidx.compose.material.icons.outlined.Policy
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material.icons.outlined.WifiOff
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,12 +44,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.preferences.CustomDnsEntry
 import com.example.data.preferences.DnsProvider
+import com.example.ui.components.GlassCard
+import com.example.ui.components.GlassChipPill
+import com.example.ui.components.GlassCompactActionButton
 import com.example.ui.theme.AccentDns
 import com.example.ui.theme.AccentError
 import com.example.ui.theme.AccentGame
 import com.example.ui.theme.AccentWireGuard
-import com.example.ui.theme.DeepSlateSurface
-import com.example.ui.theme.ElevatedNavySurface
 import com.example.ui.theme.SubtleBorderNavy
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
@@ -71,14 +62,16 @@ import java.util.Locale
 
 @Composable
 fun CaptivePortalBanner(onOpenBrowserHint: () -> Unit) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF281B08)),
-        border = BorderStroke(1.dp, AccentGame.copy(alpha = 0.65f)),
-        shape = RoundedCornerShape(16.dp),
+    GlassCard(
+        cornerRadius = 18.dp,
+        accentColor = AccentGame,
+        highlighted = true,
+        fillColor = AccentGame.copy(alpha = 0.14f),
+        contentPadding = PaddingValues(12.dp),
         modifier = Modifier.fillMaxWidth().testTag("captive_portal_banner")
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -96,14 +89,16 @@ fun CaptivePortalBanner(onOpenBrowserHint: () -> Unit) {
 
 @Composable
 fun LockdownVpnBanner(onOpenVpnSettings: () -> Unit) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF2A1215)),
-        border = BorderStroke(1.dp, AccentError.copy(alpha = 0.6f)),
-        shape = RoundedCornerShape(16.dp),
+    GlassCard(
+        cornerRadius = 18.dp,
+        accentColor = AccentError,
+        highlighted = true,
+        fillColor = AccentError.copy(alpha = 0.14f),
+        contentPadding = PaddingValues(12.dp),
         modifier = Modifier.fillMaxWidth().testTag("lockdown_vpn_banner")
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -112,27 +107,26 @@ fun LockdownVpnBanner(onOpenVpnSettings: () -> Unit) {
                 Text("Chế độ \"Chặn kết nối không qua VPN\" đang bật", color = Color(0xFFFCA5A5), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 Text("Android có thể chặn cả ứng dụng nằm trong danh sách bỏ qua khi VPN tắt.", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
             }
-            OutlinedButton(
-                onClick = onOpenVpnSettings,
-                border = BorderStroke(1.dp, AccentError.copy(alpha = 0.6f)),
-                contentPadding = PaddingValues(horizontal = 8.dp),
-                modifier = Modifier.height(48.dp)
-            ) {
-                Text("Mở", color = Color(0xFFFCA5A5), fontSize = 11.sp)
-            }
+            GlassCompactActionButton(
+                text = "Mở",
+                accentColor = AccentError,
+                onClick = onOpenVpnSettings
+            )
         }
     }
 }
 
 @Composable
 fun FailClosedWarningBanner() {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF2A1215)),
-        border = BorderStroke(1.dp, AccentError.copy(alpha = 0.6f)),
-        shape = RoundedCornerShape(16.dp),
+    GlassCard(
+        cornerRadius = 18.dp,
+        accentColor = AccentError,
+        highlighted = true,
+        fillColor = AccentError.copy(alpha = 0.14f),
+        contentPadding = PaddingValues(12.dp),
         modifier = Modifier.fillMaxWidth().testTag("strict_fail_closed_banner")
     ) {
-        Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Outlined.Security, contentDescription = "Fail-Closed", tint = AccentError, modifier = Modifier.size(20.dp))
             Text(
                 text = "Fail-Closed đang chặn hạ cấp UDP/53 thường vì máy chủ DoH/DoT không phản hồi.",
@@ -166,14 +160,15 @@ fun CustomAndBackupDnsSection(
         if (customEntries.isNotEmpty()) {
             customEntries.forEach { entry ->
                 val sel = entry.id == activeCustomDnsId
-                Surface(
-                    color = if (sel) AccentDns.copy(alpha = 0.14f) else ElevatedNavySurface,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, if (sel) AccentDns else SubtleBorderNavy),
+                GlassCard(
+                    cornerRadius = 14.dp,
+                    accentColor = AccentDns,
+                    highlighted = sel,
+                    contentPadding = PaddingValues(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                     modifier = Modifier.fillMaxWidth().clickable { onSelectCustomDns(if (sel) null else entry.id) }
                 ) {
-                    Row(modifier = Modifier.fillMaxWidth().padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f).padding(vertical = 6.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f).padding(vertical = 4.dp)) {
                             Text(entry.label, color = if (sel) AccentDns else TextPrimary, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("${entry.ipv4}${if (entry.dohUrl.isNotBlank()) " • DoH" else ""}${if (entry.dotHost.isNotBlank()) " • DoT" else ""}", color = TextSecondary, fontSize = 10.sp, maxLines = 1)
                         }
@@ -190,16 +185,13 @@ fun CustomAndBackupDnsSection(
                 DnsProvider.entries.map { it.label.substringBefore(' ') to it }
             choices.forEach { (lbl, prov) ->
                 val sel = secondaryProvider == prov
-                Surface(
-                    color = if (sel) AccentWireGuard.copy(alpha = 0.18f) else ElevatedNavySurface,
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, if (sel) AccentWireGuard else SubtleBorderNavy),
-                    modifier = Modifier.height(48.dp).clickable { onSelectSecondary(prov) }
-                ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
-                        Text(lbl, fontSize = 11.sp, color = if (sel) AccentWireGuard else TextSecondary, maxLines = 1)
-                    }
-                }
+                GlassChipPill(
+                    label = lbl,
+                    selected = sel,
+                    accentColor = AccentWireGuard,
+                    onClick = { onSelectSecondary(prov) },
+                    minHeight = 36.dp
+                )
             }
         }
     }
@@ -214,47 +206,44 @@ fun ToolsTraceLeakAndLivePingCard(
     onStartLivePing: (Int) -> Unit,
     onStopLivePing: () -> Unit
 ) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = DeepSlateSurface),
-        border = BorderStroke(1.dp, SubtleBorderNavy),
-        shape = RoundedCornerShape(16.dp),
+    GlassCard(
+        cornerRadius = 20.dp,
+        accentColor = accent,
+        contentPadding = PaddingValues(14.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Công cụ kiểm tra & Giám sát ping", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = TextPrimary)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
+                GlassCompactActionButton(
+                    text = "Truy vết miền",
+                    icon = Icons.Outlined.Policy,
+                    accentColor = AccentDns,
                     onClick = onOpenTraceDialog,
-                    border = BorderStroke(1.dp, AccentDns.copy(alpha = 0.55f)),
-                    contentPadding = PaddingValues(horizontal = 8.dp),
-                    modifier = Modifier.weight(1f).height(48.dp).testTag("open_domain_trace_button")
-                ) {
-                    Icon(Icons.Outlined.Policy, contentDescription = "Truy vết tên miền", tint = AccentDns, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Truy vết miền", color = AccentDns, fontSize = 11.sp, maxLines = 1)
-                }
-                OutlinedButton(
-                    onClick = onCheckLeak,
+                    modifier = Modifier.weight(1f),
+                    testTag = "open_domain_trace_button"
+                )
+                GlassCompactActionButton(
+                    text = "Rò DNS / IPv6",
+                    icon = Icons.Outlined.NetworkCheck,
+                    accentColor = AccentWireGuard,
                     enabled = !state.isCheckingLeak,
-                    border = BorderStroke(1.dp, AccentWireGuard.copy(alpha = 0.55f)),
-                    contentPadding = PaddingValues(horizontal = 8.dp),
-                    modifier = Modifier.weight(1f).height(48.dp).testTag("check_dns_leak_button")
-                ) {
-                    if (state.isCheckingLeak) CircularProgressIndicator(color = AccentWireGuard, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                    else Icon(Icons.Outlined.NetworkCheck, contentDescription = "Kiểm tra rò DNS", tint = AccentWireGuard, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Rò DNS / IPv6", color = AccentWireGuard, fontSize = 11.sp, maxLines = 1)
-                }
+                    isLoading = state.isCheckingLeak,
+                    onClick = onCheckLeak,
+                    modifier = Modifier.weight(1f),
+                    testTag = "check_dns_leak_button"
+                )
             }
 
             state.dnsLeakResult?.let { leak ->
-                Surface(
-                    color = ElevatedNavySurface,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, if (leak.ipv6LeakDetected || !leak.dnsResponded) AccentGame.copy(alpha = 0.6f) else AccentDns.copy(alpha = 0.45f)),
+                GlassCard(
+                    cornerRadius = 12.dp,
+                    accentColor = if (leak.ipv6LeakDetected || !leak.dnsResponded) AccentGame else AccentDns,
+                    highlighted = true,
+                    contentPadding = PaddingValues(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(leak.probeEndpoint, color = TextMuted, fontSize = 10.sp)
                         Text(leak.summaryVi, color = TextPrimary, style = MaterialTheme.typography.labelSmall)
                     }
@@ -269,17 +258,26 @@ fun ToolsTraceLeakAndLivePingCard(
                     Text("Ping trực tiếp (1s/mẫu)", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
                 }
                 if (state.isRunningLivePing) {
-                    OutlinedButton(onClick = onStopLivePing, border = BorderStroke(1.dp, AccentError.copy(alpha = 0.65f)), modifier = Modifier.height(48.dp)) {
-                        Text("Dừng", color = Color(0xFFFCA5A5), fontSize = 11.sp)
-                    }
+                    GlassCompactActionButton(
+                        text = "Dừng",
+                        filled = true,
+                        accentColor = AccentError,
+                        onClick = onStopLivePing
+                    )
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(onClick = { onStartLivePing(15) }, border = BorderStroke(1.dp, accent.copy(alpha = 0.6f)), contentPadding = PaddingValues(horizontal = 10.dp), modifier = Modifier.height(48.dp).testTag("live_ping_15s_button")) {
-                            Text("15s", color = accent, fontSize = 11.sp)
-                        }
-                        OutlinedButton(onClick = { onStartLivePing(30) }, border = BorderStroke(1.dp, accent.copy(alpha = 0.6f)), contentPadding = PaddingValues(horizontal = 10.dp), modifier = Modifier.height(48.dp).testTag("live_ping_30s_button")) {
-                            Text("30s", color = accent, fontSize = 11.sp)
-                        }
+                        GlassCompactActionButton(
+                            text = "15s",
+                            accentColor = accent,
+                            onClick = { onStartLivePing(15) },
+                            testTag = "live_ping_15s_button"
+                        )
+                        GlassCompactActionButton(
+                            text = "30s",
+                            accentColor = accent,
+                            onClick = { onStartLivePing(30) },
+                            testTag = "live_ping_30s_button"
+                        )
                     }
                 }
             }
@@ -316,13 +314,13 @@ fun DailyStatsCard(
     val series = if (rangeDays == 30) state.dailyStats30 else state.dailyStats7
     val hasData = series.any { it.totalQueries > 0L || it.wgRxBytes > 0L || it.wgTxBytes > 0L }
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = DeepSlateSurface),
-        border = BorderStroke(1.dp, SubtleBorderNavy),
-        shape = RoundedCornerShape(16.dp),
+    GlassCard(
+        cornerRadius = 20.dp,
+        accentColor = if (showWireGuard) AccentWireGuard else AccentDns,
+        contentPadding = PaddingValues(14.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Thống kê 7/30 ngày (chỉ tổng số)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = TextPrimary)
                 TextButton(onClick = onRefresh, modifier = Modifier.height(48.dp)) {
@@ -330,24 +328,30 @@ fun DailyStatsCard(
                 }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Surface(
-                    color = if (rangeDays == 7) AccentDns.copy(alpha = 0.16f) else ElevatedNavySurface,
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, if (rangeDays == 7) AccentDns else SubtleBorderNavy),
-                    modifier = Modifier.weight(1f).height(48.dp).clickable { rangeDays = 7 }
-                ) { Box(contentAlignment = Alignment.Center) { Text("7 ngày", fontSize = 11.sp, color = if (rangeDays == 7) AccentDns else TextSecondary) } }
-                Surface(
-                    color = if (rangeDays == 30) AccentDns.copy(alpha = 0.16f) else ElevatedNavySurface,
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, if (rangeDays == 30) AccentDns else SubtleBorderNavy),
-                    modifier = Modifier.weight(1f).height(48.dp).clickable { rangeDays = 30 }
-                ) { Box(contentAlignment = Alignment.Center) { Text("30 ngày", fontSize = 11.sp, color = if (rangeDays == 30) AccentDns else TextSecondary) } }
-                Surface(
-                    color = if (showWireGuard) AccentWireGuard.copy(alpha = 0.16f) else ElevatedNavySurface,
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, if (showWireGuard) AccentWireGuard else SubtleBorderNavy),
-                    modifier = Modifier.weight(1f).height(48.dp).clickable { showWireGuard = !showWireGuard }
-                ) { Box(contentAlignment = Alignment.Center) { Text(if (showWireGuard) "WireGuard" else "DNS", fontSize = 11.sp, color = if (showWireGuard) AccentWireGuard else TextSecondary) } }
+                GlassChipPill(
+                    label = "7 ngày",
+                    selected = rangeDays == 7,
+                    accentColor = AccentDns,
+                    onClick = { rangeDays = 7 },
+                    minHeight = 36.dp,
+                    modifier = Modifier.weight(1f)
+                )
+                GlassChipPill(
+                    label = "30 ngày",
+                    selected = rangeDays == 30,
+                    accentColor = AccentDns,
+                    onClick = { rangeDays = 30 },
+                    minHeight = 36.dp,
+                    modifier = Modifier.weight(1f)
+                )
+                GlassChipPill(
+                    label = if (showWireGuard) "WireGuard" else "DNS",
+                    selected = showWireGuard,
+                    accentColor = AccentWireGuard,
+                    onClick = { showWireGuard = !showWireGuard },
+                    minHeight = 36.dp,
+                    modifier = Modifier.weight(1f)
+                )
             }
             if (!hasData) {
                 Text(

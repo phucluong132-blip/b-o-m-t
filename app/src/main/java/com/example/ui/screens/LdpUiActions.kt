@@ -6,6 +6,7 @@ import com.example.data.preferences.DnsProvider
 import com.example.data.preferences.GameFocusDuration
 import com.example.data.preferences.GameLaunchMode
 import com.example.data.preferences.GameProfile
+import com.example.data.preferences.LiquidEffectLevel
 import com.example.data.preferences.VpnMode
 import com.example.data.preferences.WgMtuMode
 import com.example.ui.viewmodel.InstalledAppItem
@@ -96,6 +97,7 @@ data class SettingsTabActions(
     val onDeleteCustomDns: (String) -> Unit,
     val onToggleNetworkOverride: (Boolean) -> Unit,
     val onToggleHaptic: (Boolean) -> Unit,
+    val onSelectLiquidEffectLevel: (LiquidEffectLevel) -> Unit,
     val onOpenBypassApps: () -> Unit,
     val onImportWgFile: () -> Unit,
     val onSaveWgProfile: (String?, String, String, String) -> String?,

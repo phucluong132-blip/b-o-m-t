@@ -13,14 +13,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,13 +38,16 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -63,6 +62,12 @@ import com.example.data.preferences.VpnMode
 import com.example.ui.components.AmbientLiquidBackdrop
 import com.example.ui.components.FloatingNavItem
 import com.example.ui.components.LiquidGlassLensTabBar
+import com.example.ui.components.LiquidPhysics
+import com.example.ui.components.LocalGlassAccentColor
+import com.example.ui.components.LocalGlassSecondaryColor
+import com.example.ui.components.LocalLiquidEffectLevel
+import com.example.ui.components.LocalLiquidMotionAllowed
+import com.example.ui.components.rememberLiquidMotionActive
 import com.example.ui.screens.FilterTabActions
 import com.example.ui.screens.GameAndFiltersTab
 import com.example.ui.screens.HomeTabActions
@@ -77,6 +82,7 @@ import com.example.ui.viewmodel.AegisViewModel
 import com.example.vpn.LdpNotificationHelper
 import java.io.OutputStreamWriter
 import java.nio.charset.StandardCharsets
+import kotlin.math.roundToInt
 
 private val MAIN_TABS = listOf(
     FloatingNavItem("Trang chủ", Icons.Rounded.Home, "nav_tab_home"),
@@ -153,7 +159,16 @@ private fun LdpMainShell(
 ) {
     val context = LocalContext.current
     val state by vm.uiState.collectAsStateWithLifecycle()
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { MAIN_TABS.size })
+    val navScope = rememberCoroutineScope()
+    val selectedTab = pagerState.currentPage
+    fun navigateToTab(index: Int) {
+        val target = index.coerceIn(0, MAIN_TABS.lastIndex)
+        navScope.launch {
+            if (state.isReducedMotion) pagerState.scrollToPage(target)
+            else pagerState.animateScrollToPage(target, animationSpec = LiquidPhysics.springSpec())
+        }
+    }
     var openAppsSubTabSignal by rememberSaveable { mutableIntStateOf(0) }
     var pendingExportRulesAllowlist by rememberSaveable { mutableStateOf(true) }
     var onboardingDismissedInMemory by remember { mutableStateOf(false) }
@@ -263,10 +278,10 @@ private fun LdpMainShell(
     }
 
     LaunchedEffect(Unit) { vm.refreshSystemVpnState() }
-    LaunchedEffect(openDnsLogSignal) { if (openDnsLogSignal > 0) selectedTab = 0 }
+    LaunchedEffect(openDnsLogSignal) { if (openDnsLogSignal > 0) navigateToTab(0) }
     LaunchedEffect(state.openBypassAppsSignal) {
         if (state.openBypassAppsSignal > 0) {
-            selectedTab = 1
+            navigateToTab(1)
             openAppsSubTabSignal++
         }
     }
@@ -274,7 +289,7 @@ private fun LdpMainShell(
     LaunchedEffect(pendingShortcutAction) {
         val action = pendingShortcutAction ?: return@LaunchedEffect
         onConsumeShortcutAction()
-        selectedTab = 0
+        navigateToTab(0)
         when (action) {
             LdpNotificationHelper.SHORTCUT_START_DNS -> {
                 val prepare = runCatching { VpnService.prepare(context) }.getOrNull()
@@ -284,7 +299,7 @@ private fun LdpMainShell(
                 val prepare = runCatching { VpnService.prepare(context) }.getOrNull()
                 if (prepare != null) vpnPrepareLauncher.launch(prepare)
                 else if (state.prefs.vpnBypassApps.isEmpty()) {
-                    selectedTab = 1
+                    navigateToTab(1)
                     vm.notifyMessage("Hãy chọn ít nhất 1 game/ứng dụng bỏ qua trước khi bật Tập trung Game.")
                 } else vm.startModeFromShortcut(VpnMode.GAME_FOCUS)
             }
@@ -350,7 +365,7 @@ private fun LdpMainShell(
             onRunSelfTest = vm::runDnsSelfTestNow,
             onClearSelfTest = vm::clearDnsSelfTest,
             onOpenBypassApps = {
-                selectedTab = 1
+                navigateToTab(1)
                 openAppsSubTabSignal++
             }
         )
@@ -403,8 +418,9 @@ private fun LdpMainShell(
             onDeleteCustomDns = vm::deleteCustomDnsEntry,
             onToggleNetworkOverride = vm::setNetworkProfileOverrideEnabled,
             onToggleHaptic = vm::setHapticEnabled,
+            onSelectLiquidEffectLevel = vm::setLiquidEffectLevel,
             onOpenBypassApps = {
-                selectedTab = 1
+                navigateToTab(1)
                 openAppsSubTabSignal++
             },
             onImportWgFile = { wgFilePicker.launch(arrayOf("*/*")) },
@@ -461,101 +477,112 @@ private fun LdpMainShell(
     val activeMode = state.runtime.activeMode ?: state.prefs.vpnMode
     val glassPalette = resolveGlassPalette(activeMode, state.runtime.status)
     val navAccent = glassPalette.primary
+    val liquidMotionAllowed = rememberLiquidMotionActive(
+        isReducedMotion = state.isReducedMotion,
+        liquidLevel = state.prefs.liquidEffectLevel
+    )
 
-    AmbientLiquidBackdrop(
-        mode = activeMode,
-        status = state.runtime.status,
-        isReducedMotion = state.isReducedMotion
+    CompositionLocalProvider(
+        LocalLiquidEffectLevel provides state.prefs.liquidEffectLevel,
+        LocalLiquidMotionAllowed provides liquidMotionAllowed,
+        LocalGlassAccentColor provides glassPalette.primary,
+        LocalGlassSecondaryColor provides glassPalette.secondary
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val useRail = maxWidth >= 600.dp
+        AmbientLiquidBackdrop(
+            mode = activeMode,
+            status = state.runtime.status,
+            isReducedMotion = !liquidMotionAllowed
+        ) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val useRail = maxWidth >= 600.dp
 
-            Scaffold(
-                modifier = Modifier.fillMaxSize().imePadding(),
-                containerColor = Color.Transparent,
-                contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                snackbarHost = {
-                    SnackbarHost(
-                        hostState = snackbarHostState,
-                        modifier = Modifier
-                            .navigationBarsPadding()
-                            .padding(bottom = if (useRail) 12.dp else 80.dp)
-                    ) { data ->
-                        Snackbar(
-                            snackbarData = data,
-                            containerColor = LiquidGlassColors.GlassElevated,
-                            contentColor = LiquidGlassColors.TextPrimary,
-                            actionColor = navAccent
-                        )
+                Scaffold(
+                    modifier = Modifier.fillMaxSize().imePadding(),
+                    containerColor = Color.Transparent,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    snackbarHost = {
+                        SnackbarHost(
+                            hostState = snackbarHostState,
+                            modifier = Modifier
+                                .navigationBarsPadding()
+                                .padding(bottom = if (useRail) 12.dp else 80.dp)
+                        ) { data ->
+                            Snackbar(
+                                snackbarData = data,
+                                containerColor = LiquidGlassColors.GlassSheet,
+                                contentColor = LiquidGlassColors.TextPrimary,
+                                actionColor = navAccent
+                            )
+                        }
                     }
-                }
-            ) { innerPadding ->
-                Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                    Row(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-                        if (useRail) {
-                            NavigationRail(containerColor = LiquidGlassColors.GlassElevated) {
-                                MAIN_TABS.forEachIndexed { index, item ->
-                                    NavigationRailItem(
-                                        selected = selectedTab == index,
-                                        onClick = { selectedTab = index },
-                                        icon = { Icon(item.icon, contentDescription = item.label) },
-                                        label = { Text(item.label) },
-                                        modifier = Modifier.testTag(item.testTag),
-                                        colors = NavigationRailItemDefaults.colors(
-                                            selectedIconColor = navAccent,
-                                            selectedTextColor = LiquidGlassColors.TextPrimary,
-                                            indicatorColor = navAccent.copy(alpha = 0.20f),
-                                            unselectedIconColor = LiquidGlassColors.TextMuted,
-                                            unselectedTextColor = LiquidGlassColors.TextMuted
+                ) { innerPadding ->
+                    Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                        Row(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                            if (useRail) {
+                                NavigationRail(containerColor = Color(0x480E1B30)) {
+                                    MAIN_TABS.forEachIndexed { index, item ->
+                                        NavigationRailItem(
+                                            selected = selectedTab == index,
+                                            onClick = { navigateToTab(index) },
+                                            icon = { Icon(item.icon, contentDescription = item.label) },
+                                            label = { Text(item.label) },
+                                            modifier = Modifier.testTag(item.testTag),
+                                            colors = NavigationRailItemDefaults.colors(
+                                                selectedIconColor = navAccent,
+                                                selectedTextColor = LiquidGlassColors.TextPrimary,
+                                                indicatorColor = navAccent.copy(alpha = 0.20f),
+                                                unselectedIconColor = LiquidGlassColors.TextMuted,
+                                                unselectedTextColor = LiquidGlassColors.TextMuted
+                                            )
                                         )
+                                    }
+                                }
+                            }
+
+                            HorizontalPager(
+                                state = pagerState,
+                                beyondViewportPageCount = 1,
+                                userScrollEnabled = true,
+                                modifier = Modifier.weight(1f)
+                            ) { currentTab ->
+                                when (currentTab) {
+                                    0 -> VpnHomeTab(
+                                        state = state,
+                                        openDnsLogSignal = openDnsLogSignal,
+                                        actions = homeActions
+                                    )
+                                    1 -> GameAndFiltersTab(
+                                        state = state,
+                                        openAppsSubTabSignal = openAppsSubTabSignal,
+                                        actions = filterActions
+                                    )
+                                    else -> SettingsTab(
+                                        state = state,
+                                        actions = settingsActions
                                     )
                                 }
                             }
                         }
 
-                        AnimatedContent(
-                            targetState = selectedTab,
-                            transitionSpec = {
-                                if (state.isReducedMotion) {
-                                    fadeIn() togetherWith fadeOut()
-                                } else {
-                                    val forward = targetState > initialState
-                                    (slideInHorizontally { if (forward) it / 5 else -it / 5 } + fadeIn()) togetherWith
-                                        (slideOutHorizontally { if (forward) -it / 5 else it / 5 } + fadeOut())
-                                }
-                            },
-                            label = "mainTabTransition",
-                            modifier = Modifier.weight(1f)
-                        ) { currentTab ->
-                            when (currentTab) {
-                                0 -> VpnHomeTab(
-                                    state = state,
-                                    openDnsLogSignal = openDnsLogSignal,
-                                    actions = homeActions
-                                )
-                                1 -> GameAndFiltersTab(
-                                    state = state,
-                                    openAppsSubTabSignal = openAppsSubTabSignal,
-                                    actions = filterActions
-                                )
-                                else -> SettingsTab(
-                                    state = state,
-                                    actions = settingsActions
-                                )
-                            }
+                        if (!useRail) {
+                            LiquidGlassLensTabBar(
+                                items = MAIN_TABS,
+                                selectedIndex = selectedTab,
+                                accentColor = navAccent,
+                                hapticEnabled = state.prefs.hapticEnabled,
+                                isReducedMotion = !liquidMotionAllowed,
+                                externalPositionProvider = { pagerState.currentPage + pagerState.currentPageOffsetFraction },
+                                onDragPosition = { pos ->
+                                    navScope.launch {
+                                        val page = pos.roundToInt().coerceIn(0, MAIN_TABS.lastIndex)
+                                        val frac = (pos - page).coerceIn(-0.5f, 0.5f)
+                                        pagerState.scrollToPage(page, frac)
+                                    }
+                                },
+                                onSelect = { navigateToTab(it) },
+                                modifier = Modifier.align(Alignment.BottomCenter)
+                            )
                         }
-                    }
-
-                    if (!useRail) {
-                        LiquidGlassLensTabBar(
-                            items = MAIN_TABS,
-                            selectedIndex = selectedTab,
-                            accentColor = navAccent,
-                            hapticEnabled = state.prefs.hapticEnabled,
-                            isReducedMotion = state.isReducedMotion,
-                            onSelect = { selectedTab = it },
-                            modifier = Modifier.align(Alignment.BottomCenter)
-                        )
                     }
                 }
             }

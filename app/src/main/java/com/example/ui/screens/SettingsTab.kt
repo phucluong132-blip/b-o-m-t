@@ -27,7 +27,6 @@ import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.ToggleOn
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.VpnKey
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,10 +47,12 @@ import com.example.data.preferences.WireGuardProfile
 import com.example.system.AppHealthHelper
 import com.example.ui.components.GlassActionButton
 import com.example.ui.components.GlassCompactSwitch
+import com.example.ui.components.GlassHeaderBar
 import com.example.ui.components.GlassInsetDivider
 import com.example.ui.components.GlassInsetGroup
 import com.example.ui.components.GlassMenuRow
 import com.example.ui.components.GlassSectionHeader
+import com.example.ui.components.LiquidGlassDialog
 import com.example.ui.theme.LiquidGlassColors
 import com.example.ui.viewmodel.MainUiState
 import kotlinx.coroutines.Dispatchers
@@ -110,29 +111,34 @@ fun SettingsTab(
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Box(modifier = Modifier.fillMaxSize()) {
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 600.dp)
-                .align(Alignment.TopCenter),
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = 6.dp,
-                bottom = 92.dp + navBarBottom
-            ),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .align(Alignment.TopCenter)
         ) {
-            item(key = "header") {
+            GlassHeaderBar(
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 7.dp)
+            ) {
                 Text(
                     text = "Cài đặt",
                     color = LiquidGlassColors.TextPrimary,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.2).sp,
-                    modifier = Modifier.padding(bottom = 2.dp)
+                    letterSpacing = (-0.2).sp
                 )
             }
+
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 8.dp,
+                    bottom = 96.dp + navBarBottom
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
 
             // Group 1: KẾT NỐI & CHẾ ĐỘ
             item(key = "group_connection") {
@@ -199,6 +205,15 @@ fun SettingsTab(
                                     onCheckedChange = actions.onToggleHaptic
                                 )
                             }
+                        )
+                        GlassInsetDivider()
+                        GlassMenuRow(
+                            title = "Hiệu ứng lỏng",
+                            value = state.prefs.liquidEffectLevel.shortLabel,
+                            icon = Icons.Rounded.ToggleOn,
+                            iconTint = LiquidGlassColors.InfoCyan,
+                            testTag = "settings_menu_liquid_effect",
+                            onClick = { activeSheet = SettingsSheetType.NOTIFICATIONS }
                         )
                     }
                 }
@@ -294,23 +309,25 @@ fun SettingsTab(
                 }
             }
 
-            // Separate red-bordered emergency stop row (2-step confirmation)
+            // Separate coral-tinted liquid glass emergency stop row (2-step confirmation)
             item(key = "emergency_stop_row") {
                 GlassInsetGroup(
-                    fillColor = LiquidGlassColors.ErrorCoral.copy(alpha = 0.08f),
-                    borderColor = LiquidGlassColors.ErrorCoral.copy(alpha = 0.45f)
+                    fillColor = LiquidGlassColors.ErrorCoral.copy(alpha = 0.14f),
+                    borderColor = LiquidGlassColors.ErrorCoral.copy(alpha = 0.55f),
+                    accentColor = LiquidGlassColors.ErrorCoral
                 ) {
                     GlassMenuRow(
                         title = "Ngắt khẩn cấp & Xóa cache",
                         icon = Icons.Rounded.Emergency,
                         iconTint = LiquidGlassColors.ErrorCoral,
-                        titleColor = LiquidGlassColors.ErrorCoral,
+                        titleColor = Color(0xFFFFB4B4),
                         showChevron = false,
                         testTag = "btn_emergency_stop",
                         onClick = { showEmergencyConfirm = true }
                     )
                 }
             }
+        }
         }
     }
 
@@ -350,6 +367,7 @@ fun SettingsTab(
             onToggleNotifLiveStats = actions.onToggleNotifLiveStats,
             onToggleNotifAlerts = actions.onToggleNotifAlerts,
             onToggleNotifDangerous = actions.onToggleNotifDangerous,
+            onSelectLiquidEffectLevel = actions.onSelectLiquidEffectLevel,
             onDismiss = { activeSheet = null }
         )
         SettingsSheetType.BATTERY_OEM -> BatteryOemSheet(
@@ -423,9 +441,9 @@ fun SettingsTab(
     }
 
     if (showEmergencyConfirm) {
-        AlertDialog(
+        LiquidGlassDialog(
             onDismissRequest = { showEmergencyConfirm = false },
-            containerColor = Color(0xF00E1626),
+            accentColor = LiquidGlassColors.ErrorCoral,
             title = { Text("Ngắt khẩn cấp & Xóa cache?", color = LiquidGlassColors.ErrorCoral, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
             text = {
                 Text(
@@ -454,9 +472,9 @@ fun SettingsTab(
     }
 
     confirmResetAction?.let { (title, message, action) ->
-        AlertDialog(
+        LiquidGlassDialog(
             onDismissRequest = { confirmResetAction = null },
-            containerColor = Color(0xF00E1626),
+            accentColor = LiquidGlassColors.ErrorCoral,
             title = { Text(title, color = LiquidGlassColors.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
             text = { Text(message, color = LiquidGlassColors.TextSecondary, fontSize = 14.sp) },
             confirmButton = {
@@ -476,9 +494,9 @@ fun SettingsTab(
     }
 
     state.backupPreview?.let { preview ->
-        AlertDialog(
+        LiquidGlassDialog(
             onDismissRequest = actions.onDismissBackupPreview,
-            containerColor = Color(0xF00E1626),
+            accentColor = LiquidGlassColors.DnsPrimary,
             title = { Text("Khôi phục sao lưu JSON?", color = LiquidGlassColors.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
             text = {
                 Text(
@@ -504,9 +522,9 @@ fun SettingsTab(
     }
 
     if (showLicenses) {
-        AlertDialog(
+        LiquidGlassDialog(
             onDismissRequest = { showLicenses = false },
-            containerColor = Color(0xF00E1626),
+            accentColor = LiquidGlassColors.DnsPrimary,
             title = { Text("Giấy phép mã nguồn mở", color = LiquidGlassColors.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
             text = {
                 Text(

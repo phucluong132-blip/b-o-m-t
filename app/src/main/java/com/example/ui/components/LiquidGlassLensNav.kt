@@ -2,11 +2,8 @@ package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -41,6 +38,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -53,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -94,6 +93,9 @@ fun LiquidGlassLensTabBar(
     accentColor: Color,
     hapticEnabled: Boolean = true,
     isReducedMotion: Boolean = false,
+    externalPosition: Float? = null,
+    externalPositionProvider: (() -> Float)? = null,
+    onDragPosition: ((Float) -> Unit)? = null,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -103,47 +105,62 @@ fun LiquidGlassLensTabBar(
     val density = LocalDensity.current
     val safeIndex = selectedIndex.coerceIn(0, items.lastIndex)
     val latestOnSelect by rememberUpdatedState(onSelect)
+    val latestOnDragPosition by rememberUpdatedState(onDragPosition)
     val latestHapticEnabled by rememberUpdatedState(hapticEnabled)
-    val latestReducedMotion by rememberUpdatedState(isReducedMotion)
+    val latestExternalProvider by rememberUpdatedState(externalPositionProvider)
+    val effectiveReduced = isReducedMotion || !LocalLiquidMotionAllowed.current
+    val latestReducedMotion by rememberUpdatedState(effectiveReduced)
 
     val animatedAccent by animateColorAsState(accentColor, tween(280), label = "lensNavAccent")
     val lensPosition = remember { Animatable(safeIndex.toFloat()) }
+    val trailPosition = remember { Animatable(safeIndex.toFloat()) }
     var isDragging by remember { mutableStateOf(false) }
-    var dragVelocityPx by remember { mutableFloatStateOf(0f) }
+    val dragVelocityState = remember { mutableFloatStateOf(0f) }
     var lastHapticIndex by remember { mutableIntStateOf(safeIndex) }
 
-    LaunchedEffect(safeIndex, isDragging, isReducedMotion) {
-        if (!isDragging) {
-            lastHapticIndex = safeIndex
-            if (isReducedMotion) {
-                lensPosition.snapTo(safeIndex.toFloat())
-            } else {
-                lensPosition.animateTo(
-                    targetValue = safeIndex.toFloat(),
-                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f)
-                )
-            }
+    fun readCurrentPosition(): Float {
+        val ext = latestExternalProvider?.invoke() ?: externalPosition
+        return if (!isDragging && ext != null && ext.isFinite()) {
+            ext.coerceIn(0f, items.lastIndex.toFloat())
+        } else {
+            lensPosition.value
         }
     }
 
-    val stretchTarget = if (isDragging) {
-        (1.07f + (abs(dragVelocityPx) / 6000f).coerceAtMost(0.05f))
-    } else 1f
-    val lensScaleX by animateFloatAsState(
-        targetValue = if (isReducedMotion) 1f else stretchTarget,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 460f),
-        label = "lensScaleX"
-    )
-    val lensScaleY by animateFloatAsState(
-        targetValue = if (isDragging && !isReducedMotion) 1.04f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 460f),
-        label = "lensScaleY"
-    )
-    val rimAlpha by animateFloatAsState(
-        targetValue = if (isDragging) 0.72f else 0.42f,
-        animationSpec = tween(160),
-        label = "lensRimAlpha"
-    )
+    val focusIndex by remember(safeIndex, items.size) {
+        derivedStateOf {
+            readCurrentPosition().roundToInt().coerceIn(0, items.lastIndex)
+        }
+    }
+
+    // Keep trailing metaball mass lagging elastically behind pager or tap position
+    LaunchedEffect(safeIndex, isDragging, effectiveReduced, externalPosition) {
+        if (!isDragging) {
+            lastHapticIndex = safeIndex
+            val target = if (externalPosition != null && externalPosition.isFinite()) {
+                externalPosition.coerceIn(0f, items.lastIndex.toFloat())
+            } else {
+                safeIndex.toFloat()
+            }
+            if (effectiveReduced) {
+                lensPosition.snapTo(target)
+                trailPosition.snapTo(target)
+            } else {
+                launch {
+                    lensPosition.animateTo(
+                        targetValue = target,
+                        animationSpec = LiquidPhysics.springSpec()
+                    )
+                }
+                launch {
+                    trailPosition.animateTo(
+                        targetValue = target,
+                        animationSpec = LiquidPhysics.trailSpringSpec()
+                    )
+                }
+            }
+        }
+    }
 
     Box(
         modifier = modifier
@@ -157,34 +174,42 @@ fun LiquidGlassLensTabBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(56.dp)
-                .clip(RoundedCornerShape(30.dp))
-                .background(Color(0xD80A1220))
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = 0.13f), Color.White.copy(alpha = 0.02f))
-                    )
+                .shadow(
+                    elevation = 16.dp,
+                    shape = RoundedCornerShape(30.dp),
+                    ambientColor = animatedAccent.copy(alpha = 0.28f),
+                    spotColor = Color.Black.copy(alpha = 0.55f)
                 )
+                .clip(RoundedCornerShape(30.dp))
                 .drawWithContent {
                     drawContent()
-                    drawRoundRect(
-                        brush = Brush.linearGradient(
-                            listOf(
-                                Color.White.copy(alpha = 0.34f),
-                                Color.White.copy(alpha = 0.07f),
-                                animatedAccent.copy(alpha = 0.34f)
-                            )
-                        ),
-                        cornerRadius = CornerRadius(30.dp.toPx()),
-                        style = Stroke(0.9.dp.toPx())
+                    drawSpecularMeniscus(
+                        cornerRadiusPx = 30.dp.toPx(),
+                        accentColor = animatedAccent,
+                        highlighted = true,
+                        strokeWidthPx = 0.95.dp.toPx(),
+                        topHighlightAlpha = 0.34f,
+                        rimTopLeftAlpha = 0.44f,
+                        rimMidAlpha = 0.06f,
+                        rimBottomRightAlpha = 0.34f
                     )
                 }
-                .padding(4.dp)
         ) {
-            val innerWidthPx = with(density) { maxWidth.toPx() }
+            LiquidGlassBackgroundLayer(
+                cornerRadius = 30.dp,
+                accentColor = animatedAccent,
+                fillColor = Color(0x6E0E1A2E),
+                blurRadius = 22.dp,
+                refractionStrength = 1.25f,
+                enablePostBlurRefraction = true,
+                modifier = Modifier.matchParentSize()
+            )
+            val innerWidthPx = with(density) { (maxWidth - 8.dp).toPx().coerceAtLeast(1f) }
             val itemWidthPx = if (items.isNotEmpty()) (innerWidthPx / items.size).coerceAtLeast(1f) else 1f
             val latestItemWidthPx by rememberUpdatedState(itemWidthPx)
-            val itemWidth = maxWidth / items.size
             val lastIdx = items.lastIndex
+
+            Box(modifier = Modifier.fillMaxSize().padding(4.dp)) {
 
             // Pointer overlay for fluid drag + tap anywhere on the bar
             Box(
@@ -200,12 +225,13 @@ fun LiquidGlassLensTabBar(
                                 val target = ((offset.x / w) - 0.5f).coerceIn(0f, lastIdx.toFloat())
                                 lastHapticIndex = target.roundToInt().coerceIn(0, lastIdx)
                                 scope.launch { lensPosition.snapTo(target) }
+                                latestOnDragPosition?.invoke(target)
                             },
                             onHorizontalDrag = { change, dragAmount ->
                                 change.consume()
                                 tracker.addPosition(change.uptimeMillis, change.position)
                                 val w = latestItemWidthPx.coerceAtLeast(1f)
-                                dragVelocityPx = tracker.calculateVelocity().x
+                                dragVelocityState.floatValue = tracker.calculateVelocity().x
                                 val next = (lensPosition.value + dragAmount / w)
                                     .coerceIn(0f, lastIdx.toFloat())
                                 val crossed = next.roundToInt().coerceIn(0, lastIdx)
@@ -215,11 +241,22 @@ fun LiquidGlassLensTabBar(
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
                                 }
-                                scope.launch { lensPosition.snapTo(next) }
+                                scope.launch {
+                                    lensPosition.snapTo(next)
+                                    if (!latestReducedMotion) {
+                                        trailPosition.animateTo(
+                                            targetValue = next,
+                                            animationSpec = LiquidPhysics.trailSpringSpec()
+                                        )
+                                    } else {
+                                        trailPosition.snapTo(next)
+                                    }
+                                }
+                                latestOnDragPosition?.invoke(next)
                             },
                             onDragEnd = {
                                 val vx = tracker.calculateVelocity().x
-                                dragVelocityPx = 0f
+                                dragVelocityState.floatValue = 0f
                                 isDragging = false
                                 val targetIdx = computeLensTargetIndex(
                                     position = lensPosition.value,
@@ -234,21 +271,34 @@ fun LiquidGlassLensTabBar(
                                 scope.launch {
                                     if (latestReducedMotion) {
                                         lensPosition.snapTo(targetIdx.toFloat())
+                                        trailPosition.snapTo(targetIdx.toFloat())
                                     } else {
-                                        lensPosition.animateTo(
-                                            targetValue = targetIdx.toFloat(),
-                                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f)
-                                        )
+                                        launch {
+                                            lensPosition.animateTo(
+                                                targetValue = targetIdx.toFloat(),
+                                                animationSpec = LiquidPhysics.springSpec()
+                                            )
+                                        }
+                                        launch {
+                                            trailPosition.animateTo(
+                                                targetValue = targetIdx.toFloat(),
+                                                animationSpec = LiquidPhysics.trailSpringSpec()
+                                            )
+                                        }
                                     }
                                 }
                             },
                             onDragCancel = {
-                                dragVelocityPx = 0f
+                                dragVelocityState.floatValue = 0f
                                 isDragging = false
                                 scope.launch {
                                     lensPosition.animateTo(
                                         targetValue = safeIndex.toFloat(),
-                                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f)
+                                        animationSpec = LiquidPhysics.springSpec()
+                                    )
+                                    trailPosition.animateTo(
+                                        targetValue = safeIndex.toFloat(),
+                                        animationSpec = LiquidPhysics.trailSpringSpec()
                                     )
                                 }
                             }
@@ -265,56 +315,49 @@ fun LiquidGlassLensTabBar(
                         }
                     }
             ) {
-                // Sliding Liquid Glass Lens pill (GPU accelerated transform only, zero text blur)
-                Box(
+                // Liquid droplet metaball sliding lens pill with Bezier sticky neck + parallax glint
+                // Offset & velocity read STRICTLY inside graphicsLayer / Canvas -> zero recompose
+                Canvas(
                     modifier = Modifier
-                        .offset { IntOffset((lensPosition.value * itemWidthPx).roundToInt(), 0) }
-                        .width(itemWidth)
-                        .fillMaxHeight()
+                        .fillMaxSize()
                         .graphicsLayer {
-                            scaleX = lensScaleX
-                            scaleY = lensScaleY
+                            val v = if (effectiveReduced) 0f else dragVelocityState.floatValue
+                            val (sx, sy) = computeDropletSquash(v, maxStretch = 0.18f)
+                            scaleX = if (isDragging && !effectiveReduced) sx.coerceAtLeast(1.08f) else sx
+                            scaleY = if (isDragging && !effectiveReduced) sy.coerceAtMost(0.95f) else sy
                         }
-                        .clip(RoundedCornerShape(26.dp))
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    animatedAccent.copy(alpha = if (isDragging) 0.34f else 0.24f),
-                                    animatedAccent.copy(alpha = if (isDragging) 0.18f else 0.11f)
-                                )
-                            )
-                        )
-                        .drawWithContent {
-                            drawContent()
-                            // Specular top sheen inside the lens
-                            drawRoundRect(
-                                brush = Brush.verticalGradient(
-                                    listOf(Color.White.copy(alpha = if (isDragging) 0.26f else 0.16f), Color.Transparent),
-                                    startY = 0f,
-                                    endY = size.height * 0.55f
-                                ),
-                                cornerRadius = CornerRadius(26.dp.toPx())
-                            )
-                            drawRoundRect(
-                                brush = Brush.linearGradient(
-                                    listOf(
-                                        Color.White.copy(alpha = rimAlpha),
-                                        animatedAccent.copy(alpha = if (isDragging) 0.85f else 0.58f)
-                                    )
-                                ),
-                                cornerRadius = CornerRadius(26.dp.toPx()),
-                                style = Stroke(if (isDragging) 1.2.dp.toPx() else 0.9.dp.toPx())
-                            )
-                        }
-                )
+                ) {
+                    val livePos = readCurrentPosition()
+                    val trailPos = if (latestExternalProvider != null && !isDragging) {
+                        livePos + (trailPosition.value - livePos) * 0.45f
+                    } else {
+                        trailPosition.value
+                    }
+                    val slotW = size.width / items.size
+                    val leadX = (livePos + 0.5f) * slotW
+                    val trailX = (trailPos + 0.5f) * slotW
+                    val cy = size.height / 2f
+                    val ry = size.height / 2f - 1.dp.toPx()
+                    val rx = (slotW / 2f - 1.dp.toPx()).coerceAtLeast(ry)
+                    val velNorm = (dragVelocityState.floatValue / 2200f).coerceIn(-1f, 1f)
+                    drawLiquidDropletMetaball(
+                        leadingCenter = Offset(leadX, cy),
+                        trailingCenter = Offset(trailX, cy),
+                        radiusY = ry,
+                        radiusX = rx,
+                        accentColor = animatedAccent,
+                        isActive = isDragging || abs(livePos - trailPos) > 0.03f,
+                        velocityNorm = velNorm
+                    )
+                }
 
-                // Tab icons & labels with live distance-based color lerp
+                // Tab icons & labels (recompose ONLY when focused integer tab changes, never per frame)
                 Row(modifier = Modifier.fillMaxSize()) {
                     items.forEachIndexed { index, item ->
-                        val distance = abs(lensPosition.value - index.toFloat()).coerceIn(0f, 1f)
-                        val focus = 1f - distance
-                        val iconTint = lerp(LiquidGlassColors.TextMuted, animatedAccent, focus)
-                        val labelColor = lerp(LiquidGlassColors.TextMuted, LiquidGlassColors.TextPrimary, focus)
+                        val isFocused = index == focusIndex
+                        val focus = if (isFocused) 1f else 0f
+                        val iconTint = lerp(Color(0xFFCBD5E1), animatedAccent, focus)
+                        val labelColor = lerp(Color(0xFFDCE4EE), Color.White, focus)
                         val isSelected = index == safeIndex
                         Box(
                             modifier = Modifier
@@ -344,6 +387,7 @@ fun LiquidGlassLensTabBar(
                                     fontSize = 10.5.sp,
                                     fontWeight = if (focus >= 0.5f) FontWeight.SemiBold else FontWeight.Medium,
                                     maxLines = 1,
+                                    softWrap = false,
                                     overflow = TextOverflow.Ellipsis,
                                     lineHeight = 12.sp
                                 )
@@ -351,6 +395,7 @@ fun LiquidGlassLensTabBar(
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -370,6 +415,11 @@ fun DraggableGlassSegmentedBar(
     height: Dp = 38.dp,
     hapticEnabled: Boolean = true,
     isReducedMotion: Boolean = false,
+    externalPosition: Float? = null,
+    externalPositionProvider: (() -> Float)? = null,
+    onDragPosition: ((Float) -> Unit)? = null,
+    showSlidingDropletAccent: Boolean = false,
+    isEnergeticAccent: Boolean = false,
     testTags: List<String> = emptyList()
 ) {
     if (labels.isEmpty()) return
@@ -378,42 +428,61 @@ fun DraggableGlassSegmentedBar(
     val density = LocalDensity.current
     val safeIndex = selectedIndex.coerceIn(0, labels.lastIndex)
     val latestOnSelect by rememberUpdatedState(onSelect)
+    val latestOnDragPosition by rememberUpdatedState(onDragPosition)
     val latestHapticEnabled by rememberUpdatedState(hapticEnabled)
-    val latestReducedMotion by rememberUpdatedState(isReducedMotion)
+    val latestExternalProvider by rememberUpdatedState(externalPositionProvider)
+    val effectiveReduced = isReducedMotion || !LocalLiquidMotionAllowed.current
+    val latestReducedMotion by rememberUpdatedState(effectiveReduced)
 
     val activeAccent by animateColorAsState(accentForIndex(safeIndex), tween(240), label = "dragSegAccent")
     val lensPosition = remember { Animatable(safeIndex.toFloat()) }
+    val trailPosition = remember { Animatable(safeIndex.toFloat()) }
     var isDragging by remember { mutableStateOf(false) }
-    var dragVelocityPx by remember { mutableFloatStateOf(0f) }
+    val dragVelocityState = remember { mutableFloatStateOf(0f) }
     var lastHapticIndex by remember { mutableIntStateOf(safeIndex) }
 
-    LaunchedEffect(safeIndex, isDragging, isReducedMotion) {
-        if (!isDragging) {
-            lastHapticIndex = safeIndex
-            if (isReducedMotion) {
-                lensPosition.snapTo(safeIndex.toFloat())
-            } else {
-                lensPosition.animateTo(
-                    targetValue = safeIndex.toFloat(),
-                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f)
-                )
-            }
+    fun readCurrentPosition(): Float {
+        val ext = latestExternalProvider?.invoke() ?: externalPosition
+        return if (!isDragging && ext != null && ext.isFinite()) {
+            ext.coerceIn(0f, labels.lastIndex.toFloat())
+        } else {
+            lensPosition.value
         }
     }
 
-    val stretchTarget = if (isDragging && !isReducedMotion) {
-        (1.05f + (abs(dragVelocityPx) / 7000f).coerceAtMost(0.04f))
-    } else 1f
-    val lensScaleX by animateFloatAsState(
-        targetValue = stretchTarget,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 460f),
-        label = "segLensScaleX"
-    )
-    val lensScaleY by animateFloatAsState(
-        targetValue = if (isDragging && !isReducedMotion) 1.04f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 460f),
-        label = "segLensScaleY"
-    )
+    val focusIndex by remember(safeIndex, labels.size) {
+        derivedStateOf {
+            readCurrentPosition().roundToInt().coerceIn(0, labels.lastIndex)
+        }
+    }
+
+    LaunchedEffect(safeIndex, isDragging, effectiveReduced, externalPosition) {
+        if (!isDragging) {
+            lastHapticIndex = safeIndex
+            val target = if (externalPosition != null && externalPosition.isFinite()) {
+                externalPosition.coerceIn(0f, labels.lastIndex.toFloat())
+            } else {
+                safeIndex.toFloat()
+            }
+            if (effectiveReduced) {
+                lensPosition.snapTo(target)
+                trailPosition.snapTo(target)
+            } else {
+                launch {
+                    lensPosition.animateTo(
+                        targetValue = target,
+                        animationSpec = LiquidPhysics.springSpec()
+                    )
+                }
+                launch {
+                    trailPosition.animateTo(
+                        targetValue = target,
+                        animationSpec = LiquidPhysics.trailSpringSpec()
+                    )
+                }
+            }
+        }
+    }
 
     Box(
         modifier = modifier
@@ -425,29 +494,42 @@ fun DraggableGlassSegmentedBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(height)
+                .shadow(
+                    elevation = 8.dp,
+                    shape = CircleShape,
+                    ambientColor = activeAccent.copy(alpha = 0.18f),
+                    spotColor = Color.Black.copy(alpha = 0.42f)
+                )
                 .clip(CircleShape)
-                .background(Color(0xB80A1220))
                 .drawWithContent {
                     drawContent()
-                    drawRoundRect(
-                        brush = Brush.linearGradient(
-                            listOf(
-                                Color.White.copy(alpha = 0.24f),
-                                Color.White.copy(alpha = 0.06f),
-                                activeAccent.copy(alpha = 0.28f)
-                            )
-                        ),
-                        cornerRadius = CornerRadius(size.height / 2f),
-                        style = Stroke(0.85.dp.toPx())
+                    drawSpecularMeniscus(
+                        cornerRadiusPx = size.height / 2f,
+                        accentColor = activeAccent,
+                        highlighted = false,
+                        strokeWidthPx = 0.9.dp.toPx(),
+                        topHighlightAlpha = 0.28f,
+                        rimTopLeftAlpha = 0.40f,
+                        rimMidAlpha = 0.05f,
+                        rimBottomRightAlpha = 0.30f
                     )
                 }
-                .padding(3.dp)
         ) {
-            val innerWidthPx = with(density) { maxWidth.toPx() }
+            LiquidGlassBackgroundLayer(
+                cornerRadius = 999.dp,
+                accentColor = activeAccent,
+                fillColor = Color(0x62112038),
+                blurRadius = 18.dp,
+                refractionStrength = 1.05f,
+                enablePostBlurRefraction = false,
+                modifier = Modifier.matchParentSize()
+            )
+            val innerWidthPx = with(density) { (maxWidth - 6.dp).toPx().coerceAtLeast(1f) }
             val segWidthPx = (innerWidthPx / labels.size).coerceAtLeast(1f)
             val latestSegWidthPx by rememberUpdatedState(segWidthPx)
-            val segWidth = maxWidth / labels.size
             val lastIdx = labels.lastIndex
+
+            Box(modifier = Modifier.fillMaxSize().padding(3.dp)) {
 
             Box(
                 modifier = Modifier
@@ -462,12 +544,13 @@ fun DraggableGlassSegmentedBar(
                                 val target = ((offset.x / w) - 0.5f).coerceIn(0f, lastIdx.toFloat())
                                 lastHapticIndex = target.roundToInt().coerceIn(0, lastIdx)
                                 scope.launch { lensPosition.snapTo(target) }
+                                latestOnDragPosition?.invoke(target)
                             },
                             onHorizontalDrag = { change, dragAmount ->
                                 change.consume()
                                 tracker.addPosition(change.uptimeMillis, change.position)
                                 val w = latestSegWidthPx.coerceAtLeast(1f)
-                                dragVelocityPx = tracker.calculateVelocity().x
+                                dragVelocityState.floatValue = tracker.calculateVelocity().x
                                 val next = (lensPosition.value + dragAmount / w)
                                     .coerceIn(0f, lastIdx.toFloat())
                                 val crossed = next.roundToInt().coerceIn(0, lastIdx)
@@ -477,11 +560,22 @@ fun DraggableGlassSegmentedBar(
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
                                 }
-                                scope.launch { lensPosition.snapTo(next) }
+                                scope.launch {
+                                    lensPosition.snapTo(next)
+                                    if (!latestReducedMotion) {
+                                        trailPosition.animateTo(
+                                            targetValue = next,
+                                            animationSpec = LiquidPhysics.trailSpringSpec()
+                                        )
+                                    } else {
+                                        trailPosition.snapTo(next)
+                                    }
+                                }
+                                latestOnDragPosition?.invoke(next)
                             },
                             onDragEnd = {
                                 val vx = tracker.calculateVelocity().x
-                                dragVelocityPx = 0f
+                                dragVelocityState.floatValue = 0f
                                 isDragging = false
                                 val targetIdx = computeLensTargetIndex(
                                     position = lensPosition.value,
@@ -496,21 +590,34 @@ fun DraggableGlassSegmentedBar(
                                 scope.launch {
                                     if (latestReducedMotion) {
                                         lensPosition.snapTo(targetIdx.toFloat())
+                                        trailPosition.snapTo(targetIdx.toFloat())
                                     } else {
-                                        lensPosition.animateTo(
-                                            targetValue = targetIdx.toFloat(),
-                                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f)
-                                        )
+                                        launch {
+                                            lensPosition.animateTo(
+                                                targetValue = targetIdx.toFloat(),
+                                                animationSpec = LiquidPhysics.springSpec()
+                                            )
+                                        }
+                                        launch {
+                                            trailPosition.animateTo(
+                                                targetValue = targetIdx.toFloat(),
+                                                animationSpec = LiquidPhysics.trailSpringSpec()
+                                            )
+                                        }
                                     }
                                 }
                             },
                             onDragCancel = {
-                                dragVelocityPx = 0f
+                                dragVelocityState.floatValue = 0f
                                 isDragging = false
                                 scope.launch {
                                     lensPosition.animateTo(
                                         targetValue = safeIndex.toFloat(),
-                                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f)
+                                        animationSpec = LiquidPhysics.springSpec()
+                                    )
+                                    trailPosition.animateTo(
+                                        targetValue = safeIndex.toFloat(),
+                                        animationSpec = LiquidPhysics.trailSpringSpec()
                                     )
                                 }
                             }
@@ -527,45 +634,58 @@ fun DraggableGlassSegmentedBar(
                         }
                     }
             ) {
-                // Sliding lens indicator
-                Box(
+                // Liquid droplet metaball sliding lens indicator (read strictly inside graphicsLayer/Canvas)
+                Canvas(
                     modifier = Modifier
-                        .offset { IntOffset((lensPosition.value * segWidthPx).roundToInt(), 0) }
-                        .width(segWidth)
-                        .fillMaxHeight()
+                        .fillMaxSize()
                         .graphicsLayer {
-                            scaleX = lensScaleX
-                            scaleY = lensScaleY
+                            val v = if (effectiveReduced) 0f else dragVelocityState.floatValue
+                            val (sx, sy) = computeDropletSquash(v, maxStretch = 0.16f)
+                            scaleX = if (isDragging && !effectiveReduced) sx.coerceAtLeast(1.06f) else sx
+                            scaleY = if (isDragging && !effectiveReduced) sy.coerceAtMost(0.95f) else sy
                         }
-                        .clip(CircleShape)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    activeAccent.copy(alpha = if (isDragging) 0.36f else 0.26f),
-                                    activeAccent.copy(alpha = if (isDragging) 0.20f else 0.13f)
-                                )
-                            )
-                        )
-                        .drawWithContent {
-                            drawContent()
-                            drawRoundRect(
-                                brush = Brush.linearGradient(
-                                    listOf(
-                                        Color.White.copy(alpha = if (isDragging) 0.68f else 0.38f),
-                                        activeAccent.copy(alpha = if (isDragging) 0.85f else 0.60f)
-                                    )
-                                ),
-                                cornerRadius = CornerRadius(size.height / 2f),
-                                style = Stroke(0.9.dp.toPx())
-                            )
-                        }
-                )
+                ) {
+                    val livePos = readCurrentPosition()
+                    val trailPos = if (latestExternalProvider != null && !isDragging) {
+                        livePos + (trailPosition.value - livePos) * 0.45f
+                    } else {
+                        trailPosition.value
+                    }
+                    val slotW = size.width / labels.size
+                    val leadX = (livePos + 0.5f) * slotW
+                    val trailX = (trailPos + 0.5f) * slotW
+                    val cy = size.height / 2f
+                    val ry = size.height / 2f - 0.5.dp.toPx()
+                    val rx = (slotW / 2f - 0.5.dp.toPx()).coerceAtLeast(ry)
+                    val velNorm = (dragVelocityState.floatValue / 2400f).coerceIn(-1f, 1f)
+                    drawLiquidDropletMetaball(
+                        leadingCenter = Offset(leadX, cy),
+                        trailingCenter = Offset(trailX, cy),
+                        radiusY = ry,
+                        radiusX = rx,
+                        accentColor = activeAccent,
+                        isActive = isDragging || abs(livePos - trailPos) > 0.03f,
+                        velocityNorm = velNorm
+                    )
+                }
+
+                if (showSlidingDropletAccent) {
+                    SlidingDropletAccent(
+                        accentColor = activeAccent,
+                        isActive = true,
+                        isEnergetic = isEnergeticAccent,
+                        trackHeight = 2.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 14.dp)
+                    )
+                }
 
                 Row(modifier = Modifier.fillMaxSize()) {
                     labels.forEachIndexed { index, label ->
-                        val distance = abs(lensPosition.value - index.toFloat()).coerceIn(0f, 1f)
-                        val focus = 1f - distance
-                        val textColor = lerp(LiquidGlassColors.TextMuted, LiquidGlassColors.TextPrimary, focus)
+                        val isFocused = index == focusIndex
+                        val focus = if (isFocused) 1f else 0f
+                        val textColor = lerp(Color(0xFFDCE5F0), Color.White, focus)
                         val isSelected = index == safeIndex
                         val tag = testTags.getOrNull(index)
                         Box(
@@ -583,13 +703,15 @@ fun DraggableGlassSegmentedBar(
                                 text = label,
                                 color = textColor,
                                 fontSize = 12.5.sp,
-                                fontWeight = if (focus >= 0.5f) FontWeight.SemiBold else FontWeight.Medium,
+                                fontWeight = if (focus >= 0.5f) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -656,32 +778,52 @@ fun GlassSectionHeader(
 @Composable
 fun GlassInsetGroup(
     modifier: Modifier = Modifier,
-    fillColor: Color = Color(0xBC0B1220),
-    borderColor: Color = Color.White.copy(alpha = 0.14f),
-    cornerRadius: Dp = 18.dp,
+    fillColor: Color = LiquidGlassColors.GlassBase,
+    borderColor: Color = Color.Transparent,
+    accentColor: Color = LocalGlassAccentColor.current,
+    cornerRadius: Dp = 20.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(cornerRadius)
-    Column(
+    val effectiveAccent = if (borderColor != Color.Transparent) borderColor.copy(alpha = 0.92f) else accentColor
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(fillColor)
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.06f), Color.Transparent)
-                )
+            .shadow(
+                elevation = 8.dp,
+                shape = shape,
+                ambientColor = effectiveAccent.copy(alpha = 0.16f),
+                spotColor = Color.Black.copy(alpha = 0.42f)
             )
+            .clip(shape)
             .drawWithContent {
                 drawContent()
-                drawRoundRect(
-                    color = borderColor,
-                    cornerRadius = CornerRadius(cornerRadius.toPx()),
-                    style = Stroke(0.8.dp.toPx())
+                drawSpecularMeniscus(
+                    cornerRadiusPx = cornerRadius.toPx(),
+                    accentColor = effectiveAccent,
+                    highlighted = borderColor != Color.Transparent,
+                    strokeWidthPx = 0.85.dp.toPx(),
+                    topHighlightAlpha = 0.24f,
+                    rimTopLeftAlpha = 0.38f,
+                    rimMidAlpha = 0.04f,
+                    rimBottomRightAlpha = if (borderColor != Color.Transparent) 0.42f else 0.22f
                 )
-            },
-        content = content
-    )
+            }
+    ) {
+        LiquidGlassBackgroundLayer(
+            cornerRadius = cornerRadius,
+            accentColor = effectiveAccent,
+            fillColor = fillColor,
+            blurRadius = 16.dp,
+            refractionStrength = 0.95f,
+            enablePostBlurRefraction = false,
+            modifier = Modifier.matchParentSize()
+        )
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            content = content
+        )
+    }
 }
 
 @Composable
@@ -743,6 +885,7 @@ fun GlassMenuRow(
     trailing: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null
 ) {
+    val rowInteraction = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -750,11 +893,13 @@ fun GlassMenuRow(
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .then(
                 if (onClick != null) {
-                    Modifier.clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = ripple(color = iconTint),
-                        onClick = onClick
-                    )
+                    Modifier
+                        .liquidPressBounce(rowInteraction, pressedScale = LiquidPhysics.ROW_PRESS_SCALE)
+                        .clickable(
+                            interactionSource = rowInteraction,
+                            indication = ripple(color = iconTint),
+                            onClick = onClick
+                        )
                 } else Modifier
             )
             .padding(horizontal = 14.dp, vertical = if (subtitle.isNullOrBlank()) 6.dp else 8.dp),
@@ -820,158 +965,14 @@ fun GlassCompactSwitch(
     hapticEnabled: Boolean = true,
     contentDescriptionText: String? = null
 ) {
-    val haptic = LocalHapticFeedback.current
-    val thumbOffset by animateDpAsState(
-        targetValue = if (checked) 20.dp else 2.5.dp,
-        animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMedium),
-        label = "compactSwitchThumb"
+    LiquidGlassSwitch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
+        accentColor = accentColor,
+        hapticEnabled = hapticEnabled,
+        contentDescriptionText = contentDescriptionText
     )
-    val trackFill by animateColorAsState(
-        targetValue = if (checked) accentColor.copy(alpha = 0.78f) else Color(0x6627354A),
-        animationSpec = tween(180),
-        label = "compactSwitchTrack"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (checked) accentColor else Color.White.copy(alpha = 0.20f),
-        animationSpec = tween(180),
-        label = "compactSwitchBorder"
-    )
-
-    Box(
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .semantics {
-                role = Role.Switch
-                if (contentDescriptionText != null) contentDescription = contentDescriptionText
-            }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = ripple(bounded = false, radius = 22.dp, color = accentColor)
-            ) {
-                if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onCheckedChange(!checked)
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .width(44.dp)
-                .height(26.dp)
-                .clip(CircleShape)
-                .background(trackFill)
-                .drawWithContent {
-                    drawContent()
-                    drawRoundRect(
-                        color = borderColor,
-                        cornerRadius = CornerRadius(size.height / 2f),
-                        style = Stroke(0.75.dp.toPx())
-                    )
-                },
-            contentAlignment = Alignment.CenterStart
-        ) {
-            Box(
-                modifier = Modifier
-                    .offset(x = thumbOffset)
-                    .size(21.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(Color.White, Color(0xFFE2E8F0)),
-                            center = Offset(6f, 5f),
-                            radius = 24f
-                        )
-                    )
-            )
-        }
-    }
-}
-
-/**
- * Compact 38.dp visual quick-action button that still preserves a 48.dp minimum touch target.
- */
-@Composable
-fun GlassCompactActionButton(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    accentColor: Color = LiquidGlassColors.DnsPrimary,
-    filled: Boolean = false,
-    enabled: Boolean = true,
-    icon: ImageVector? = null,
-    isLoading: Boolean = false,
-    testTag: String? = null
-) {
-    val bgColor = when {
-        !enabled -> Color(0x441E293B)
-        filled -> accentColor
-        else -> Color(0xCC0D1727)
-    }
-    val contentColor = when {
-        !enabled -> LiquidGlassColors.TextMuted
-        filled -> Color(0xFF03120D)
-        else -> LiquidGlassColors.TextPrimary
-    }
-    val borderBrush = if (filled) {
-        Brush.linearGradient(listOf(Color.White.copy(alpha = 0.45f), accentColor))
-    } else {
-        Brush.linearGradient(listOf(Color.White.copy(alpha = 0.24f), accentColor.copy(alpha = 0.30f)))
-    }
-
-    Box(
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .height(38.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(bgColor)
-            .drawWithContent {
-                drawContent()
-                drawRoundRect(
-                    brush = borderBrush,
-                    cornerRadius = CornerRadius(14.dp.toPx()),
-                    style = Stroke(0.85.dp.toPx())
-                )
-            }
-            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
-            .semantics { role = Role.Button }
-            .clickable(
-                enabled = enabled && !isLoading,
-                interactionSource = remember { MutableInteractionSource() },
-                indication = ripple(color = if (filled) Color.White else accentColor),
-                onClick = onClick
-            )
-            .padding(horizontal = 10.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            if (isLoading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(14.dp),
-                    strokeWidth = 1.8.dp,
-                    color = contentColor
-                )
-                Spacer(Modifier.width(5.dp))
-            } else if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (filled || !enabled) contentColor else accentColor,
-                    modifier = Modifier.size(15.dp)
-                )
-                Spacer(Modifier.width(4.dp))
-            }
-            Text(
-                text = text,
-                color = contentColor,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
 }
 
 /**

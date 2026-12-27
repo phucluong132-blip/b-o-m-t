@@ -1,11 +1,9 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,19 +12,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import com.example.ui.components.GlassActionButton
+import com.example.ui.components.GlassCard
+import com.example.ui.components.GlassChipPill
+import com.example.ui.components.GlassCompactActionButton
+import com.example.ui.components.LiquidGlassDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,8 +54,6 @@ import com.example.ui.theme.AccentDns
 import com.example.ui.theme.AccentError
 import com.example.ui.theme.AccentGame
 import com.example.ui.theme.AccentWireGuard
-import com.example.ui.theme.DeepSlateSurface
-import com.example.ui.theme.ElevatedNavySurface
 import com.example.ui.theme.SubtleBorderNavy
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
@@ -221,9 +216,9 @@ fun ConfirmDestructiveDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
+    LiquidGlassDialog(
         onDismissRequest = onDismiss,
-        containerColor = DeepSlateSurface,
+        accentColor = AccentError,
         title = { Text(title, color = Color(0xFFFCA5A5), fontWeight = FontWeight.Bold) },
         text = { Text(message, style = MaterialTheme.typography.bodySmall, color = TextSecondary) },
         dismissButton = {
@@ -232,17 +227,13 @@ fun ConfirmDestructiveDialog(
             }
         },
         confirmButton = {
-            Button(
+            GlassActionButton(
+                text = confirmLabel,
+                filled = true,
+                accentColor = AccentError,
                 onClick = { onConfirm(); onDismiss() },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = AccentError.copy(alpha = 0.25f),
-                    contentColor = Color(0xFFFCA5A5)
-                ),
-                border = BorderStroke(1.dp, AccentError.copy(alpha = 0.7f)),
-                modifier = Modifier.height(48.dp).testTag("confirm_destructive_button")
-            ) {
-                Text(confirmLabel, fontWeight = FontWeight.SemiBold)
-            }
+                testTag = "confirm_destructive_button"
+            )
         }
     )
 }
@@ -261,9 +252,9 @@ fun PinPromptDialog(
     var confirmPin by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    AlertDialog(
+    LiquidGlassDialog(
         onDismissRequest = onDismiss,
-        containerColor = DeepSlateSurface,
+        accentColor = AccentDns,
         title = { Text(title, color = TextPrimary, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -275,6 +266,7 @@ fun PinPromptDialog(
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     singleLine = true,
+                    colors = glassTextFieldColors(AccentDns),
                     modifier = Modifier.fillMaxWidth().testTag("pin_input_field")
                 )
                 if (isSetupMode) {
@@ -285,6 +277,7 @@ fun PinPromptDialog(
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         singleLine = true,
+                        colors = glassTextFieldColors(AccentDns),
                         modifier = Modifier.fillMaxWidth().testTag("pin_confirm_field")
                     )
                     Text(
@@ -340,9 +333,9 @@ fun BulkPasteDialog(
     var rawText by remember { mutableStateOf("") }
     val preview = remember(rawText) { DomainFilterEngine.parseBulkPasteReport(rawText) }
 
-    AlertDialog(
+    LiquidGlassDialog(
         onDismissRequest = onDismiss,
-        containerColor = DeepSlateSurface,
+        accentColor = AccentDns,
         title = {
             Text(
                 text = if (isAllowlist) "Dán hàng loạt (Luôn cho phép)" else "Dán hàng loạt (Luôn chặn)",
@@ -357,6 +350,7 @@ fun BulkPasteDialog(
                     minLines = 5,
                     maxLines = 10,
                     placeholder = { Text("Mỗi dòng 1 tên miền (bỏ qua dòng trống & #)") },
+                    colors = glassTextFieldColors(AccentDns),
                     modifier = Modifier.fillMaxWidth().testTag("bulk_paste_input")
                 )
                 Text(
@@ -392,9 +386,9 @@ fun DomainTraceDialog(
 ) {
     var query by remember { mutableStateOf("") }
 
-    AlertDialog(
+    LiquidGlassDialog(
         onDismissRequest = onDismiss,
-        containerColor = DeepSlateSurface,
+        accentColor = AccentDns,
         title = { Text("Kiểm tra & truy vết tên miền", color = TextPrimary, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -404,27 +398,28 @@ fun DomainTraceDialog(
                         onValueChange = { query = it },
                         placeholder = { Text("vd: example.com") },
                         singleLine = true,
+                        colors = glassTextFieldColors(AccentDns),
                         modifier = Modifier.weight(1f).testTag("trace_domain_input")
                     )
-                    Button(
-                        onClick = { onTrace(query) },
+                    GlassActionButton(
+                        text = "Dò",
+                        filled = true,
+                        accentColor = AccentDns,
                         enabled = !isTracing && query.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentDns.copy(alpha = 0.2f), contentColor = AccentDns),
-                        border = BorderStroke(1.dp, AccentDns.copy(alpha = 0.65f)),
-                        modifier = Modifier.height(48.dp).testTag("trace_domain_run_button")
-                    ) {
-                        if (isTracing) CircularProgressIndicator(color = AccentDns, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                        else Text("Dò")
-                    }
+                        isLoading = isTracing,
+                        onClick = { onTrace(query) },
+                        testTag = "trace_domain_run_button"
+                    )
                 }
                 result?.let { r ->
-                    Surface(
-                        color = ElevatedNavySurface,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, if (r.blocked) AccentError.copy(alpha = 0.6f) else AccentDns.copy(alpha = 0.5f)),
+                    GlassCard(
+                        cornerRadius = 14.dp,
+                        accentColor = if (r.blocked) AccentError else AccentDns,
+                        highlighted = true,
+                        contentPadding = PaddingValues(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
                                 text = r.matchedRuleVi,
                                 color = if (r.blocked) Color(0xFFFCA5A5) else AccentDns,
@@ -472,9 +467,9 @@ fun SplitTunnelCheckerDialog(
         if (q.isEmpty()) null else apps.firstOrNull { it.label.lowercase().contains(q) || it.packageName.lowercase() == q }
     }
 
-    AlertDialog(
+    LiquidGlassDialog(
         onDismissRequest = { onClear(); onDismiss() },
-        containerColor = DeepSlateSurface,
+        accentColor = AccentWireGuard,
         title = { Text("Kiểm tra định tuyến (Split-Tunnel)", color = TextPrimary, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -488,37 +483,36 @@ fun SplitTunnelCheckerDialog(
                     onValueChange = { input = it },
                     placeholder = { Text("vd: 192.168.1.1 hoặc tên app") },
                     singleLine = true,
+                    colors = glassTextFieldColors(AccentWireGuard),
                     modifier = Modifier.fillMaxWidth().testTag("split_tunnel_input")
                 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { onCheckTarget(input) },
+                    GlassCompactActionButton(
+                        text = "Kiểm tra IP/Miền",
+                        filled = true,
+                        accentColor = AccentWireGuard,
                         enabled = input.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentWireGuard.copy(alpha = 0.2f), contentColor = AccentWireGuard),
-                        border = BorderStroke(1.dp, AccentWireGuard.copy(alpha = 0.65f)),
-                        modifier = Modifier.weight(1f).height(48.dp)
-                    ) {
-                        Text("Kiểm tra IP/Tên miền", fontSize = 11.sp, maxLines = 1)
-                    }
+                        onClick = { onCheckTarget(input) },
+                        modifier = Modifier.weight(1f)
+                    )
                     if (matchingApp != null) {
-                        Button(
+                        GlassCompactActionButton(
+                            text = "App: ${matchingApp.label}",
+                            accentColor = AccentDns,
                             onClick = { onCheckApp(matchingApp) },
-                            colors = ButtonDefaults.buttonColors(containerColor = AccentDns.copy(alpha = 0.2f), contentColor = AccentDns),
-                            border = BorderStroke(1.dp, AccentDns.copy(alpha = 0.65f)),
-                            modifier = Modifier.weight(1f).height(48.dp)
-                        ) {
-                            Text("App: ${matchingApp.label}", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
                 verdict?.let { v ->
-                    Surface(
-                        color = ElevatedNavySurface,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, if (v.throughWireGuard) AccentWireGuard else AccentGame),
+                    GlassCard(
+                        cornerRadius = 14.dp,
+                        accentColor = if (v.throughWireGuard) AccentWireGuard else AccentGame,
+                        highlighted = true,
+                        contentPadding = PaddingValues(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(v.titleVi, color = if (v.throughWireGuard) AccentWireGuard else AccentGame, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                             Text(v.reasonVi, color = TextSecondary, style = MaterialTheme.typography.labelSmall)
                         }
@@ -546,16 +540,16 @@ fun CustomDnsEditorDialog(
     var dotHost by remember(existing) { mutableStateOf(existing?.dotHost.orEmpty()) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    AlertDialog(
+    LiquidGlassDialog(
         onDismissRequest = onDismiss,
-        containerColor = DeepSlateSurface,
+        accentColor = AccentDns,
         title = { Text(if (existing == null) "Thêm DNS riêng" else "Sửa DNS riêng", color = TextPrimary, fontWeight = FontWeight.Bold) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it; errorMsg = null }, label = { Text("Tên gợi nhớ") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = ipv4, onValueChange = { ipv4 = it; errorMsg = null }, label = { Text("Địa chỉ IPv4 (bắt buộc)") }, placeholder = { Text("vd: 9.9.9.9") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = dohUrl, onValueChange = { dohUrl = it; errorMsg = null }, label = { Text("DoH HTTPS URL (tùy chọn)") }, placeholder = { Text("https://...") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = dotHost, onValueChange = { dotHost = it; errorMsg = null }, label = { Text("DoT hostname (tùy chọn)") }, placeholder = { Text("dns.example.com") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = name, onValueChange = { name = it; errorMsg = null }, label = { Text("Tên gợi nhớ") }, singleLine = true, colors = glassTextFieldColors(AccentDns), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = ipv4, onValueChange = { ipv4 = it; errorMsg = null }, label = { Text("Địa chỉ IPv4 (bắt buộc)") }, placeholder = { Text("vd: 9.9.9.9") }, singleLine = true, colors = glassTextFieldColors(AccentDns), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = dohUrl, onValueChange = { dohUrl = it; errorMsg = null }, label = { Text("DoH HTTPS URL (tùy chọn)") }, placeholder = { Text("https://...") }, singleLine = true, colors = glassTextFieldColors(AccentDns), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = dotHost, onValueChange = { dotHost = it; errorMsg = null }, label = { Text("DoT hostname (tùy chọn)") }, placeholder = { Text("dns.example.com") }, singleLine = true, colors = glassTextFieldColors(AccentDns), modifier = Modifier.fillMaxWidth())
                 errorMsg?.let { Text(it, color = Color(0xFFFCA5A5), style = MaterialTheme.typography.labelSmall) }
             }
         },
@@ -606,13 +600,13 @@ fun FocusScheduleEditorDialog(
         )
     }
 
-    AlertDialog(
+    LiquidGlassDialog(
         onDismissRequest = onDismiss,
-        containerColor = DeepSlateSurface,
+        accentColor = AccentDns,
         title = { Text(if (existing == null) "Thêm khung giờ tập trung" else "Sửa khung giờ", color = TextPrimary, fontWeight = FontWeight.Bold) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Tên lịch") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Tên lịch") }, singleLine = true, colors = glassTextFieldColors(AccentDns), modifier = Modifier.fillMaxWidth())
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Bắt đầu: ${String.format(java.util.Locale.US, "%02d:00", startHour)}", color = TextPrimary, style = MaterialTheme.typography.bodySmall)
                     Row {
@@ -630,21 +624,16 @@ fun FocusScheduleEditorDialog(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     dayLabels.forEach { (calDay, lbl) ->
                         val on = calDay in selectedDays
-                        Surface(
-                            color = if (on) AccentDns.copy(alpha = 0.2f) else ElevatedNavySurface,
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, if (on) AccentDns else SubtleBorderNavy),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .clickable {
-                                    selectedDays = if (on) selectedDays - calDay else selectedDays + calDay
-                                }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(lbl, fontSize = 10.sp, color = if (on) AccentDns else TextSecondary)
-                            }
-                        }
+                        GlassChipPill(
+                            label = lbl,
+                            selected = on,
+                            accentColor = AccentDns,
+                            onClick = {
+                                selectedDays = if (on) selectedDays - calDay else selectedDays + calDay
+                            },
+                            minHeight = 38.dp,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
                 HorizontalDivider(color = SubtleBorderNavy)
@@ -665,6 +654,7 @@ fun FocusScheduleEditorDialog(
                     label = { Text("Tên miền chặn thêm (mỗi dòng 1)") },
                     minLines = 2,
                     maxLines = 4,
+                    colors = glassTextFieldColors(AccentDns),
                     modifier = Modifier.fillMaxWidth()
                 )
                 errorMsg?.let { Text(it, color = Color(0xFFFCA5A5), style = MaterialTheme.typography.labelSmall) }

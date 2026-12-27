@@ -310,4 +310,36 @@ class VpnAuditUnitTest {
         assertTrue("Oversized backup payload must be rejected before JSONObject parsing", res.isFailure)
         assertTrue(res.exceptionOrNull()?.message?.contains("2 MB") == true)
     }
+
+    @Test
+    fun liquidEffectLevel_andDropletPhysicsHelpers_areBoundedAndNanSafe() {
+        assertEquals(
+            com.example.data.preferences.LiquidEffectLevel.BALANCED,
+            com.example.data.preferences.LiquidEffectLevel.fromStored(null)
+        )
+        assertEquals(
+            com.example.data.preferences.LiquidEffectLevel.BALANCED,
+            com.example.data.preferences.LiquidEffectLevel.fromStored("UNKNOWN")
+        )
+        assertEquals(
+            com.example.data.preferences.LiquidEffectLevel.MINIMAL,
+            com.example.data.preferences.LiquidEffectLevel.fromStored("MINIMAL")
+        )
+        assertEquals(
+            com.example.data.preferences.LiquidEffectLevel.VIVID,
+            com.example.data.preferences.LiquidEffectLevel.fromStored("VIVID")
+        )
+
+        assertEquals(1f to 1f, com.example.ui.components.computeDropletSquash(Float.NaN))
+        assertEquals(1f to 1f, com.example.ui.components.computeDropletSquash(0f))
+        val (fastX, fastY) = com.example.ui.components.computeDropletSquash(9999f, maxStretch = 0.18f)
+        assertTrue("Fast horizontal drag must elongate X ($fastX)", fastX > 1.15f && fastX <= 1.19f)
+        assertTrue("Fast horizontal drag must gently squash Y ($fastY)", fastY in 0.89f..0.96f)
+
+        assertEquals(0f, com.example.ui.components.computeMetaballNeckFactor(Float.NaN), 0.001f)
+        assertEquals(0f, com.example.ui.components.computeMetaballNeckFactor(0f), 0.001f)
+        assertEquals(0f, com.example.ui.components.computeMetaballNeckFactor(1f), 0.001f)
+        assertTrue(com.example.ui.components.computeMetaballNeckFactor(0.5f) > 0.99f)
+    }
 }
+

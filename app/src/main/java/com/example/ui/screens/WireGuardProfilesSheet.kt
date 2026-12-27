@@ -1,6 +1,6 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,14 +26,12 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,6 +52,7 @@ import com.example.data.preferences.WireGuardProfile
 import com.example.data.preferences.WireGuardProfilesState
 import com.example.ui.components.GlassActionButton
 import com.example.ui.components.GlassCard
+import com.example.ui.components.LiquidGlassDialog
 import com.example.ui.theme.LiquidGlassColors
 import com.example.vpn.WireGuardConfigParser
 
@@ -104,7 +103,7 @@ fun WireGuardProfilesList(
         if (profilesState.profiles.isEmpty()) {
             GlassCard(
                 cornerRadius = 16.dp,
-                fillColor = Color(0x55060C16),
+                accentColor = LiquidGlassColors.WgPrimary,
                 contentPadding = PaddingValues(12.dp)
             ) {
                 Text(
@@ -127,7 +126,7 @@ fun WireGuardProfilesList(
                     cornerRadius = 16.dp,
                     accentColor = LiquidGlassColors.WgPrimary,
                     highlighted = isActive,
-                    fillColor = if (isActive) LiquidGlassColors.WgPrimary.copy(alpha = 0.14f) else Color(0x55060C16),
+                    fillColor = if (isActive) LiquidGlassColors.WgPrimary.copy(alpha = 0.16f) else LiquidGlassColors.GlassBase,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -160,17 +159,19 @@ fun WireGuardProfilesList(
                                 )
                             }
                             if (profile.regionTag.isNotBlank()) {
-                                Surface(
-                                    color = LiquidGlassColors.WgPrimary.copy(alpha = 0.16f),
-                                    shape = RoundedCornerShape(8.dp),
-                                    border = BorderStroke(1.dp, LiquidGlassColors.WgPrimary.copy(alpha = 0.35f))
+                                Box(
+                                    modifier = Modifier
+                                        .background(
+                                            color = LiquidGlassColors.WgPrimary.copy(alpha = 0.20f),
+                                            shape = RoundedCornerShape(999.dp)
+                                        )
+                                        .padding(horizontal = 9.dp, vertical = 2.dp)
                                 ) {
                                     Text(
                                         text = profile.regionTag,
                                         color = LiquidGlassColors.WgGlow,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium
                                     )
                                 }
                             }
@@ -272,9 +273,9 @@ fun WireGuardProfileEditorDialog(
 
     val smartWarnings = remember(text) { WireGuardConfigParser.buildConfigWarnings(text) }
 
-    AlertDialog(
+    LiquidGlassDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xF00C1422),
+        accentColor = LiquidGlassColors.WgPrimary,
         title = {
             Text(
                 text = if (existing == null) "Thêm hồ sơ WireGuard" else "Chỉnh sửa hồ sơ",
