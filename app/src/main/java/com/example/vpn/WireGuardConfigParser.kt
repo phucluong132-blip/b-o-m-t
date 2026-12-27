@@ -224,7 +224,41 @@ object WireGuardConfigParser {
     fun computeSpeedBps(prevBytes: Long, currentBytes: Long, elapsedMs: Long): Long {
         if (elapsedMs <= 0L || currentBytes < prevBytes) return 0L
         val delta = currentBytes - prevBytes
-        return ((delta * 1000.0) / elapsedMs).toLong().coerceAtLeast(0L)
+        val raw = (delta.toDouble() * 1000.0) / elapsedMs.toDouble()
+        return if (raw.isFinite() && raw >= 0.0) raw.toLong() else 0L
+    }
+
+    /** Returns true if [host] is a domain name (DDNS) rather than an IPv4/IPv6 literal. */
+    fun isDomainEndpoint(host: String): Boolean {
+        val h = host.trim().trim('[', ']')
+        if (h.isEmpty()) return false
+        if (h.contains(':')) return false // IPv6 literal
+        val parts = h.split('.')
+        val isIpv4 = parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }
+        return !isIpv4
+    }
+
+    /** Formats handshake age in concise Vietnamese; never returns negative durations. */
+    fun formatHandshakeAgeVi(latestHandshakeMs: Long, nowMs: Long): String {
+        if (latestHandshakeMs <= 0L) return "Đang chờ"
+        val ageSec = ((nowMs - latestHandshakeMs) / 1000L).coerceAtLeast(0L)
+        return when {
+            ageSec < 5L -> "Vừa xong"
+            ageSec < 60L -> "${ageSec}s trước"
+            ageSec < 3600L -> "${ageSec / 60L}p ${ageSec % 60L}s"
+            else -> ">${ageSec / 3600L}g trước"
+        }
+    }
+
+    /** Normalizes throughput samples into [0f, 1f] safely (no NaN, no negative, no div-by-zero). */
+    fun computeSparklineNormalized(samples: List<Long>): List<Float> {
+        if (samples.isEmpty()) return emptyList()
+        val safe = samples.map { it.coerceAtLeast(0L) }
+        val maxVal = safe.maxOrNull()?.coerceAtLeast(1L) ?: 1L
+        return safe.map { v ->
+            val ratio = (v.toFloat() / maxVal.toFloat())
+            if (ratio.isFinite()) ratio.coerceIn(0f, 1f) else 0f
+        }
     }
 
     /** Pure Base64 32-byte WireGuard key check (uses java.util.Base64 via coreLibraryDesugaring on API 21+). */

@@ -573,43 +573,51 @@ fun LiquidGlassBackgroundLayer(
 }
 
 /**
- * Slim pinned translucent refractive header bar used consistently on all 3 tabs.
+ * Slim pinned translucent refractive header bar with scroll-reactive frosted backdrop & 0.5dp hairline.
  */
 @Composable
 fun GlassHeaderBar(
     modifier: Modifier = Modifier,
     accentColor: Color = LocalGlassAccentColor.current,
-    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 7.dp),
+    isScrolled: Boolean = false,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 9.dp),
     content: @Composable RowScope.() -> Unit
 ) {
     val secondary = LocalGlassSecondaryColor.current
+    val scrollAlpha by animateFloatAsState(
+        targetValue = if (isScrolled) 1f else 0f,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "headerScrollAlpha"
+    )
     Box(
         modifier = modifier
             .fillMaxWidth()
             .drawWithContent {
                 drawContent()
-                drawLine(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color.White.copy(alpha = 0.14f),
-                            accentColor.copy(alpha = 0.22f),
-                            Color.Transparent
-                        )
-                    ),
-                    start = Offset(0f, size.height - 0.5.dp.toPx()),
-                    end = Offset(size.width, size.height - 0.5.dp.toPx()),
-                    strokeWidth = 0.7.dp.toPx()
-                )
+                if (scrollAlpha > 0.01f) {
+                    drawLine(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.04f * scrollAlpha),
+                                Color.White.copy(alpha = 0.14f * scrollAlpha),
+                                accentColor.copy(alpha = 0.22f * scrollAlpha),
+                                Color.White.copy(alpha = 0.04f * scrollAlpha)
+                            )
+                        ),
+                        start = Offset(0f, size.height - 0.5.dp.toPx()),
+                        end = Offset(size.width, size.height - 0.5.dp.toPx()),
+                        strokeWidth = 0.5.dp.toPx()
+                    )
+                }
             }
     ) {
         LiquidGlassBackgroundLayer(
             cornerRadius = 0.dp,
-            accentColor = accentColor,
+            accentColor = accentColor.copy(alpha = (0.30f + 0.70f * scrollAlpha).coerceIn(0f, 1f)),
             secondaryColor = secondary,
-            fillColor = Color(0x360C182B),
-            blurRadius = 18.dp,
-            refractionStrength = 0.75f,
+            fillColor = Color(0xFF0A1424).copy(alpha = 0.08f + 0.54f * scrollAlpha),
+            blurRadius = if (isScrolled) 20.dp else 10.dp,
+            refractionStrength = 0.45f + 0.35f * scrollAlpha,
             enablePostBlurRefraction = false,
             modifier = Modifier.matchParentSize()
         )
@@ -719,10 +727,10 @@ fun AmbientLiquidBackdrop(
     val isConnecting = status == VpnStatus.CONNECTING
 
     val targetOrbAlpha = when {
-        status == VpnStatus.ERROR -> 0.46f
-        isConnected -> if (effectLevel == LiquidEffectLevel.VIVID) 0.56f else 0.46f
-        isConnecting -> 0.44f
-        else -> if (effectLevel == LiquidEffectLevel.MINIMAL) 0.24f else 0.34f
+        status == VpnStatus.ERROR -> 0.42f
+        isConnected -> if (effectLevel == LiquidEffectLevel.VIVID) 0.52f else 0.42f
+        isConnecting -> 0.40f
+        else -> if (effectLevel == LiquidEffectLevel.MINIMAL) 0.20f else 0.28f
     }
 
     val targetPrimary = when (status) {

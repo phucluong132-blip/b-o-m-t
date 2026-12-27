@@ -63,6 +63,7 @@ class AegisVpnService : VpnService() {
     private var loopJob: Job? = null
     private var autoStopJob: Job? = null
     private var dnsPauseJob: Job? = null
+    private var gamePauseJob: Job? = null
     private var networkLostAlertJob: Job? = null
     private var dangerousFlushJob: Job? = null
     private var zeroDnsWatchdogJob: Job? = null
@@ -76,6 +77,9 @@ class AegisVpnService : VpnService() {
 
     private val dnsPauseTimer = PauseTimerController { SystemClock.elapsedRealtime() }
     private val gameFocusTimer = PauseTimerController { SystemClock.elapsedRealtime() }
+    private val gamePauseTimer = PauseTimerController { SystemClock.elapsedRealtime() }
+    @Volatile private var savedGameSessionPackage: String? = null
+    @Volatile private var savedGameRemainingMin: Int? = null
     private val dangerousPendingCount = AtomicLong(0L)
     private val lastDangerousBatchSentMs = AtomicLong(0L)
     private val lastNetworkLostAlertMs = AtomicLong(0L)
@@ -281,6 +285,8 @@ class AegisVpnService : VpnService() {
             }
             ACTION_RESUME_DNS -> { resumeDnsFromPause(notifyAutoResume = false); return START_NOT_STICKY }
             ACTION_EXTEND_GAME_30M -> { extendGameFocusTimer(30); return START_NOT_STICKY }
+            ACTION_PAUSE_GAME_5M -> { startGameFocusPause(5); return START_NOT_STICKY }
+            ACTION_RESUME_GAME_NOW -> { resumeGameFocusFromPause(notifyAutoResume = false); return START_NOT_STICKY }
             ACTION_RECONNECT_WG -> {
                 appOrNull()?.let { app -> app.appScope.launch { app.reconnectWireGuard() } }
                 return START_NOT_STICKY
@@ -579,8 +585,95 @@ class AegisVpnService : VpnService() {
             title = "LDP VPN • Tập trung Game",
             body = "Đã gia hạn +${minutes}p — còn ${PauseTimerController.formatMmSs(rem)}",
             hasGameTimer = true,
+            isGamePaused = gamePauseTimer.isActive,
             force = true
         )
+    }
+
+    /**
+     * Temporarily releases the blocking Game Focus tunnel for [minutes] so background apps
+     * can sync/update, keeping the session app list and remaining Game Focus timer intact,
+     * then automatically re-locks Game Focus when the pause timer expires.
+     */
+    private fun startGameFocusPause(minutes: Int) {
+        val app = appOrNull() ?: return
+        if (!running.get() || activeMode != VpnMode.GAME_FOCUS) return
+        if (gamePauseTimer.isActive) return
+        val remGameSec = if (gameFocusTimer.isActive) gameFocusTimer.remainingSeconds() else null
+        savedGameRemainingMin = remGameSec?.let { ((it + 59) / 60).coerceAtLeast(1) }
+
+        // Close blocking tun0 PFD only (do NOT clear session state / savedGameSessionPackage / foreground service)
+        loopJob?.cancel(); loopJob = null
+        autoStopJob?.cancel(); autoStopJob = null
+        val pfd = vpnInterface
+        vpnInterface = null
+        runCatching { pfd?.close() }
+
+        gamePauseTimer.startMinutes(minutes)
+        val initialSec = gamePauseTimer.remainingSeconds()
+        app.vpnStateHolder.setGamePausedState(paused = true, remainingSec = initialSec)
+        app.vpnStateHolder.recordTechEvent("GAME_FOCUS_PAUSE_${minutes}M")
+        updateStatusNotification(
+            mode = VpnMode.GAME_FOCUS,
+            title = "LDP VPN • Tạm nghỉ ${minutes}p",
+            body = "Đang mở lại mạng nền tạm thời — tự khóa lại sau ${PauseTimerController.formatMmSs(initialSec)}",
+            hasGameTimer = savedGameRemainingMin != null,
+            isGamePaused = true,
+            force = true
+        )
+
+        gamePauseJob?.cancel()
+        val gen = sessionGeneration.get()
+        gamePauseJob = serviceScope.launch {
+            while (isActive && running.get() && gen == sessionGeneration.get() && gamePauseTimer.isActive) {
+                delay(1000L)
+                if (!gamePauseTimer.isActive) break
+                val rem = gamePauseTimer.remainingSeconds()
+                app.vpnStateHolder.setGamePausedState(paused = true, remainingSec = rem)
+                if (rem <= 0 || gamePauseTimer.isExpired()) {
+                    resumeGameFocusFromPause(notifyAutoResume = true)
+                    break
+                }
+                if (LdpNotificationHelper.isScreenInteractive(this@AegisVpnService)) {
+                    updateStatusNotification(
+                        mode = VpnMode.GAME_FOCUS,
+                        title = "LDP VPN • Tạm nghỉ",
+                        body = "Tự khóa lại Tập trung Game sau ${PauseTimerController.formatMmSs(rem)}",
+                        hasGameTimer = savedGameRemainingMin != null,
+                        isGamePaused = true,
+                        force = false
+                    )
+                }
+            }
+        }
+    }
+
+    private fun resumeGameFocusFromPause(notifyAutoResume: Boolean) {
+        val app = appOrNull() ?: return
+        gamePauseJob?.cancel(); gamePauseJob = null
+        gamePauseTimer.cancel()
+        app.vpnStateHolder.setGamePausedState(paused = false, remainingSec = null)
+        if (activeMode != VpnMode.GAME_FOCUS) return
+        val resumeMin = savedGameRemainingMin
+        val savedPkg = savedGameSessionPackage
+        val gen = sessionGeneration.incrementAndGet()
+        serviceScope.launch {
+            lifecycleMutex.withLock {
+                if (gen != sessionGeneration.get()) return@withLock
+                val prefs = app.preferencesRepository.getSnapshot()
+                val ok = startGameFocusTunnel(app, prefs, gen, savedPkg, resumeMin)
+                if (!ok) {
+                    rollbackAndStopSelf(notifyDisconnected = true)
+                } else if (notifyAutoResume) {
+                    LdpNotificationHelper.postAlertNotification(
+                        context = this@AegisVpnService,
+                        title = "Đã khóa lại Tập trung Game",
+                        body = "Hết 5 phút tạm nghỉ — chế độ Tập trung Game đã tự động bật lại.",
+                        alertsEnabled = prefs.notifAlertsEnabled
+                    )
+                }
+            }
+        }
     }
 
     private fun startGameFocusTunnel(
@@ -642,9 +735,10 @@ class AegisVpnService : VpnService() {
 
         vpnInterface = pfd
         running.set(true)
+        savedGameSessionPackage = sessionGamePackage
         bindCurrentUnderlyingNetworkIfAvailable()
 
-        val effectiveMinutes = overrideDurationMin ?: prefs.gameFocusDuration.minutes
+        val effectiveMinutes = overrideDurationMin ?: prefs.effectiveGameFocusMinutes
         val durationSec = if (effectiveMinutes > 0) effectiveMinutes * 60 else null
         app.vpnStateHolder.setGameFocusConnected(plan.userSelectedInstalled.size, durationSec)
         val timerText = if (effectiveMinutes > 0) " • Tự tắt sau ${effectiveMinutes}p" else ""
@@ -785,8 +879,8 @@ class AegisVpnService : VpnService() {
             app.vpnStateHolder.recordQuery(cacheHit = false)
             app.vpnStateHolder.recordBlocked(decision.category)
             app.dailyStatsStore.recordDns(queriesDelta = 1L, blockedDelta = 1L)
-            val nx = DnsPacketProcessor.buildNxDomainResponse(query)
-            writePacket(output, DnsPacketProcessor.buildUdpResponsePacket(query, nx), gen)
+            val blockedResp = DnsPacketProcessor.buildBlockedResponse(query)
+            writePacket(output, DnsPacketProcessor.buildUdpResponsePacket(query, blockedResp), gen)
             val isCustomBlock = decision.category == BlockCategory.CUSTOM
             app.dnsQueryLogBuffer.record(
                 domain = query.domain,
@@ -804,7 +898,9 @@ class AegisVpnService : VpnService() {
             return
         }
 
-        if (prefs.blockIpv6DnsLeak && query.qType == QTYPE_AAAA) {
+        if (prefs.blockIpv6DnsLeak && DnsPacketProcessor.isIpv6OrHttpsHintQuery(query.qType) &&
+            query.qType == DnsPacketProcessor.QTYPE_AAAA
+        ) {
             app.vpnStateHolder.recordQuery(cacheHit = true)
             app.dailyStatsStore.recordDns(queriesDelta = 1L, blockedDelta = 0L)
             val noData = DnsPacketProcessor.buildNoDataResponse(query)
@@ -1132,14 +1228,19 @@ class AegisVpnService : VpnService() {
         running.set(false)
         autoStopJob?.cancel(); autoStopJob = null
         dnsPauseJob?.cancel(); dnsPauseJob = null
+        gamePauseJob?.cancel(); gamePauseJob = null
         dnsPauseTimer.cancel()
         gameFocusTimer.cancel()
+        gamePauseTimer.cancel()
+        savedGameSessionPackage = null
+        savedGameRemainingMin = null
         networkLostAlertJob?.cancel(); networkLostAlertJob = null
         dangerousFlushJob?.cancel(); dangerousFlushJob = null
         zeroDnsWatchdogJob?.cancel(); zeroDnsWatchdogJob = null
         dangerousPendingCount.set(0L)
         privateDnsAlertSentThisSession.set(false)
         appOrNull()?.vpnStateHolder?.setDnsPausedState(false, null)
+        appOrNull()?.vpnStateHolder?.setGamePausedState(false, null)
         appOrNull()?.vpnStateHolder?.setZeroDnsPacketWarning(false)
         loopJob?.cancel(); loopJob = null
         val pfd = vpnInterface
@@ -1173,6 +1274,7 @@ class AegisVpnService : VpnService() {
         body: String,
         isDnsPaused: Boolean = false,
         hasGameTimer: Boolean = false,
+        isGamePaused: Boolean = false,
         force: Boolean = false
     ) {
         val now = System.currentTimeMillis()
@@ -1181,14 +1283,15 @@ class AegisVpnService : VpnService() {
         lastStatusNotifUpdateMs.set(now)
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         val prefs = appOrNull()?.latestPreferences
-        val displayBody = if (prefs?.notifShowLiveStats == false && !isDnsPaused) "Đang bảo vệ thiết bị" else body
+        val displayBody = if (prefs?.notifShowLiveStats == false && !isDnsPaused && !isGamePaused) "Đang bảo vệ thiết bị" else body
         val notif = LdpNotificationHelper.buildStatusNotification(
             context = this,
             mode = mode,
             title = title,
             body = displayBody,
             isDnsPaused = isDnsPaused,
-            hasGameTimer = hasGameTimer
+            hasGameTimer = hasGameTimer,
+            isGamePaused = isGamePaused
         )
         runCatching { nm.notify(LdpNotificationHelper.NOTIFICATION_ID_STATUS, notif) }
     }
@@ -1205,6 +1308,8 @@ class AegisVpnService : VpnService() {
         const val ACTION_PAUSE_DNS_30M = "com.example.vpn.ACTION_PAUSE_DNS_30M"
         const val ACTION_RESUME_DNS = "com.example.vpn.ACTION_RESUME_DNS"
         const val ACTION_EXTEND_GAME_30M = "com.example.vpn.ACTION_EXTEND_GAME_30M"
+        const val ACTION_PAUSE_GAME_5M = "com.example.vpn.ACTION_PAUSE_GAME_5M"
+        const val ACTION_RESUME_GAME_NOW = "com.example.vpn.ACTION_RESUME_GAME_NOW"
         const val ACTION_RECONNECT_WG = "com.example.vpn.ACTION_RECONNECT_WG"
         const val ACTION_STOP = "com.example.vpn.ACTION_STOP"
         const val EXTRA_SESSION_GAME_PACKAGE = "extra_session_game_package"
@@ -1327,6 +1432,14 @@ class AegisVpnService : VpnService() {
 
         fun extendGameFocus30m(context: Context) {
             runCatching { context.startService(Intent(context, AegisVpnService::class.java).apply { action = ACTION_EXTEND_GAME_30M }) }
+        }
+
+        fun pauseGameFocus5m(context: Context) {
+            runCatching { context.startService(Intent(context, AegisVpnService::class.java).apply { action = ACTION_PAUSE_GAME_5M }) }
+        }
+
+        fun resumeGameFocusNow(context: Context) {
+            runCatching { context.startService(Intent(context, AegisVpnService::class.java).apply { action = ACTION_RESUME_GAME_NOW }) }
         }
 
         fun clearCache(context: Context) {

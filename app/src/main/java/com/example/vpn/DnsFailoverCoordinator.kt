@@ -11,7 +11,11 @@ import java.util.concurrent.atomic.AtomicInteger
  * Pure, unit-testable DNS server selection, consecutive-failure failover, and Strict Fail-Closed policy.
  */
 class DnsFailoverCoordinator(
-    private val failureThreshold: Int = DEFAULT_FAILURE_THRESHOLD
+    private val failureThreshold: Int = DEFAULT_FAILURE_THRESHOLD,
+    private val retryPrimaryCooldownMs: Long = DEFAULT_RETRY_PRIMARY_COOLDOWN_MS,
+    private val nowElapsedMs: () -> Long = {
+        runCatching { android.os.SystemClock.elapsedRealtime() }.getOrElse { System.nanoTime() / 1_000_000L }
+    }
 ) {
     private val consecutivePrimaryFailures = AtomicInteger(0)
 
@@ -19,27 +23,49 @@ class DnsFailoverCoordinator(
     var isUsingBackup: Boolean = false
         private set
 
+    @Volatile
+    private var backupSinceElapsedMs: Long = 0L
+
+    @Volatile
+    private var lastPrimaryRetryElapsedMs: Long = 0L
+
     fun recordPrimarySuccess() {
         consecutivePrimaryFailures.set(0)
         isUsingBackup = false
+        backupSinceElapsedMs = 0L
+        lastPrimaryRetryElapsedMs = 0L
     }
 
     fun recordPrimaryFailure(): Boolean {
         val count = consecutivePrimaryFailures.incrementAndGet()
         if (count >= failureThreshold) {
+            val now = nowElapsedMs()
+            if (!isUsingBackup) {
+                backupSinceElapsedMs = now
+            }
+            lastPrimaryRetryElapsedMs = now
             isUsingBackup = true
         }
         return isUsingBackup
     }
 
+    fun shouldRetryPrimaryNow(): Boolean {
+        if (!isUsingBackup) return false
+        val reference = maxOf(backupSinceElapsedMs, lastPrimaryRetryElapsedMs)
+        if (reference <= 0L) return true
+        return (nowElapsedMs() - reference) >= retryPrimaryCooldownMs
+    }
+
     fun reset() {
         consecutivePrimaryFailures.set(0)
         isUsingBackup = false
+        backupSinceElapsedMs = 0L
+        lastPrimaryRetryElapsedMs = 0L
     }
 
     /**
      * Resolves active (protocol, primary, backup) for the current [NetworkKind]
-     * respecting Wi-Fi vs 4G/5G overrides and Custom DNS selections.
+     * respecting Wi-Fi vs 4G/5G overrides, Custom DNS selections, and primary retry cooldown.
      */
     fun resolvePlan(
         prefs: AppPreferences,
@@ -70,12 +96,14 @@ class DnsFailoverCoordinator(
             DnsServerTarget.fromProvider(p)
         }?.takeIf { it.primaryIp != primaryTarget.primaryIp }
 
-        val ordered = if (isUsingBackup && backupTarget != null) {
-            listOf(backupTarget, primaryTarget)
-        } else if (backupTarget != null) {
-            listOf(primaryTarget, backupTarget)
-        } else {
-            listOf(primaryTarget)
+        val retryPrimary = shouldRetryPrimaryNow()
+        val ordered = when {
+            isUsingBackup && backupTarget != null && !retryPrimary ->
+                listOf(backupTarget, primaryTarget)
+            backupTarget != null ->
+                listOf(primaryTarget, backupTarget)
+            else ->
+                listOf(primaryTarget)
         }
 
         return selectedProtocol to ordered
@@ -83,6 +111,7 @@ class DnsFailoverCoordinator(
 
     companion object {
         const val DEFAULT_FAILURE_THRESHOLD = 2
+        const val DEFAULT_RETRY_PRIMARY_COOLDOWN_MS = 90_000L
 
         fun resolveConfiguredPrimary(
             prefs: AppPreferences,

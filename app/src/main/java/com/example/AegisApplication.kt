@@ -11,6 +11,7 @@ import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.preferences.VpnMode
 import com.example.data.preferences.WireGuardProfileStore
 import com.example.system.AppHealthHelper
+import com.example.system.AppUpdater
 import com.example.system.PinLockManager
 import com.example.vpn.AegisVpnService
 import com.example.vpn.DailyStatsStore
@@ -54,6 +55,8 @@ class AegisApplication : Application() {
         private set
     lateinit var diagnosticHistoryStore: DiagnosticHistoryStore
         private set
+    lateinit var appUpdater: AppUpdater
+        private set
     lateinit var vpnStateHolder: VpnStateHolder
         private set
     lateinit var domainFilterEngine: DomainFilterEngine
@@ -81,6 +84,7 @@ class AegisApplication : Application() {
         dailyStatsStore = DailyStatsStore(this)
         pinLockManager = PinLockManager(this)
         diagnosticHistoryStore = DiagnosticHistoryStore(this)
+        appUpdater = AppUpdater(this)
         vpnStateHolder = VpnStateHolder()
         domainFilterEngine = DomainFilterEngine().also {
             it.attachDynamicBlocklistMatcher { domain -> dynamicBlocklistManager.matches(domain) }
@@ -126,6 +130,7 @@ class AegisApplication : Application() {
             var legacyMigrated = false
             preferencesRepository.preferencesFlow.collectLatest { prefs ->
                 latestPreferences = prefs
+                wireGuardTunnelManager.autoReconnectOnNetworkSwitch = prefs.wgAutoReconnectOnNetworkSwitch
                 if (!legacyMigrated) {
                     legacyMigrated = true
                     wireGuardProfileStore.migrateLegacyIfNeeded(
@@ -168,6 +173,9 @@ class AegisApplication : Application() {
         }
         appScope.launch {
             domainFilterEngine.loadAssetsIfNeeded(this@AegisApplication)
+        }
+        appScope.launch {
+            appUpdater.cleanupStaleApks(this@AegisApplication, BuildConfig.VERSION_CODE)
         }
         refreshSystemVpnState()
     }
@@ -289,10 +297,13 @@ class AegisApplication : Application() {
                 if (!plan.allowedToEstablish) {
                     plan.errorMessage ?: AegisVpnService.GAME_FOCUS_EMPTY_ERROR
                 } else {
+                    val durationMin = if (profile.defaultDuration == com.example.data.preferences.GameFocusDuration.CUSTOM) {
+                        prefs.effectiveGameFocusMinutes
+                    } else profile.defaultDuration.minutes
                     startPreferredVpnMode(
                         overrideMode = VpnMode.GAME_FOCUS,
                         sessionGamePackage = profile.packageName,
-                        overrideGameDurationMin = profile.defaultDuration.minutes
+                        overrideGameDurationMin = durationMin
                     )
                     null
                 }
@@ -331,6 +342,7 @@ class AegisApplication : Application() {
             dailyStatsStore.flush()
             dnsQueryLogBuffer.clear()
             vpnStateHolder.setDnsPausedState(false, null)
+            vpnStateHolder.setGamePausedState(false, null)
             vpnStateHolder.setWaitingForNetwork(false)
             vpnStateHolder.setDisconnected()
             delay(250L)
@@ -347,6 +359,7 @@ class AegisApplication : Application() {
             dailyStatsStore.flush()
             dnsQueryLogBuffer.clear()
             vpnStateHolder.setDnsPausedState(false, null)
+            vpnStateHolder.setGamePausedState(false, null)
             vpnStateHolder.setPrivateDnsConflict(false, "")
             vpnStateHolder.setCaptivePortalDetected(false)
             vpnStateHolder.setWaitingForNetwork(false)

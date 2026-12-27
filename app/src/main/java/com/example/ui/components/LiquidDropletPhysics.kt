@@ -294,8 +294,9 @@ fun DrawScope.drawLiquidDropletMetaball(
 
     val fillBrush = Brush.verticalGradient(
         colors = listOf(
-            accentColor.copy(alpha = if (isActive) 0.44f else 0.28f),
-            accentColor.copy(alpha = if (isActive) 0.24f else 0.14f)
+            Color.White.copy(alpha = if (isActive) 0.16f else 0.10f),
+            accentColor.copy(alpha = if (isActive) 0.28f else 0.18f),
+            accentColor.copy(alpha = if (isActive) 0.16f else 0.10f)
         ),
         startY = topY,
         endY = botY
@@ -382,12 +383,20 @@ fun DrawScope.drawLiquidDropletMetaball(
         center = glintPos
     )
 
-    // Diagonal specular rim
+    // Diagonal specular rim + subtle inner shadow contour
+    drawRoundRect(
+        color = Color.Black.copy(alpha = if (isActive) 0.16f else 0.08f),
+        topLeft = Offset(leadingCenter.x - safeRadiusX + 1.dp.toPx(), topY + 1.dp.toPx()),
+        size = Size((safeRadiusX * 2f - 2.dp.toPx()).coerceAtLeast(2f), (safeRadiusY * 2f - 2.dp.toPx()).coerceAtLeast(2f)),
+        cornerRadius = CornerRadius(safeRadiusY, safeRadiusY),
+        style = Stroke(width = 0.7.dp.toPx())
+    )
     drawRoundRect(
         brush = Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = if (isActive) 0.72f else 0.42f),
-                accentColor.copy(alpha = if (isActive) 0.88f else 0.58f)
+            colorStops = arrayOf(
+                0f to Color.White.copy(alpha = if (isActive) 0.56f else 0.36f),
+                0.48f to Color.White.copy(alpha = 0.10f),
+                1f to accentColor.copy(alpha = if (isActive) 0.52f else 0.32f)
             ),
             start = Offset(leadingCenter.x - safeRadiusX, topY),
             end = Offset(leadingCenter.x + safeRadiusX, botY)
@@ -395,7 +404,7 @@ fun DrawScope.drawLiquidDropletMetaball(
         topLeft = Offset(leadingCenter.x - safeRadiusX, topY),
         size = Size(safeRadiusX * 2f, safeRadiusY * 2f),
         cornerRadius = CornerRadius(safeRadiusY, safeRadiusY),
-        style = Stroke(width = if (isActive) 1.25.dp.toPx() else 0.9.dp.toPx())
+        style = Stroke(width = if (isActive) 0.9.dp.toPx() else 0.75.dp.toPx())
     )
 }
 
@@ -724,12 +733,12 @@ fun LiquidSheetDragHandle(
 ) {
     var isTouched by remember { mutableStateOf(false) }
     val widthDp by animateDpAsState(
-        targetValue = if (isTouched) 60.dp else 40.dp,
+        targetValue = if (isTouched) 56.dp else 36.dp,
         animationSpec = LiquidPhysics.springSpec(),
         label = "sheetHandleW"
     )
     val heightDp by animateDpAsState(
-        targetValue = if (isTouched) 3.8.dp else 5.dp,
+        targetValue = if (isTouched) 3.4.dp else 4.dp,
         animationSpec = LiquidPhysics.springSpec(),
         label = "sheetHandleH"
     )
@@ -801,8 +810,8 @@ fun LiquidGlassSwitch(
         }
     }
 
-    val trackW = 50.dp
-    val trackH = 28.dp
+    val trackW = 46.dp
+    val trackH = 27.dp
 
     Box(
         modifier = modifier
@@ -890,18 +899,18 @@ fun LiquidGlassSwitch(
             val h = size.height
             val w = size.width
             val cr = h / 2f
-            val pad = 3.dp.toPx()
-            val thumbR = (h - pad * 2f) / 2f
+            val pad = 2.dp.toPx()
+            val thumbR = (h - pad * 2f) / 2f // ~23dp visual thumb diameter inside 27dp track
             val minCx = pad + thumbR
             val maxCx = w - pad - thumbR
             val p = progress.value.coerceIn(0f, 1f)
             val cx = minCx + (maxCx - minCx) * p
             val cy = h / 2f
 
-            val trackFill = lerp(Color(0x6E1F2E44), accentColor.copy(alpha = 0.66f), p)
-            val borderColor = lerp(Color.White.copy(alpha = 0.24f), accentColor.copy(alpha = 0.92f), p)
+            val trackFill = lerp(Color(0x521E293B), accentColor.copy(alpha = 0.54f), p)
+            val borderColor = lerp(Color.White.copy(alpha = 0.22f), accentColor.copy(alpha = 0.72f), p)
 
-            // Track background
+            // Track background (translucent glass)
             drawRoundRect(
                 color = trackFill,
                 cornerRadius = CornerRadius(cr, cr)
@@ -909,17 +918,17 @@ fun LiquidGlassSwitch(
             // Subtle inner meniscus highlight on track
             drawRoundRect(
                 brush = Brush.verticalGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
+                    colors = listOf(Color.White.copy(alpha = 0.18f), Color.Transparent),
                     startY = 0f,
-                    endY = h * 0.55f
+                    endY = h * 0.50f
                 ),
                 cornerRadius = CornerRadius(cr, cr)
             )
-            // Track border
+            // Crisp 0.6dp rim
             drawRoundRect(
                 color = borderColor,
                 cornerRadius = CornerRadius(cr, cr),
-                style = Stroke(0.9.dp.toPx())
+                style = Stroke(0.6.dp.toPx())
             )
 
             // Sticky metaball neck during mid-transition
@@ -943,27 +952,42 @@ fun LiquidGlassSwitch(
                 )
             }
 
-            // Main glossy droplet thumb
-            val stretchW = thumbR * (1f + neck * 0.22f)
+            // Main glossy droplet thumb with soft drop shadow & curved top sheen
+            val stretchW = thumbR * (1f + neck * 0.20f)
+            drawOval(
+                color = Color.Black.copy(alpha = 0.26f),
+                topLeft = Offset(cx - stretchW, cy - thumbR + 1.2.dp.toPx()),
+                size = Size(stretchW * 2f, thumbR * 2f)
+            )
             drawOval(
                 brush = Brush.radialGradient(
                     colors = if (p >= 0.5f) {
-                        listOf(Color.White, Color(0xFFE2E8F0))
+                        listOf(Color.White, Color(0xFFE8EEF5))
                     } else {
-                        listOf(Color(0xFFF8FAFC), Color(0xFF94A3B8))
+                        listOf(Color(0xFFF8FAFC), Color(0xFFB8C4D4))
                     },
-                    center = Offset(cx - thumbR * 0.28f, cy - thumbR * 0.28f),
-                    radius = thumbR * 1.4f
+                    center = Offset(cx - thumbR * 0.26f, cy - thumbR * 0.28f),
+                    radius = thumbR * 1.45f
                 ),
                 topLeft = Offset(cx - stretchW, cy - thumbR),
                 size = Size(stretchW * 2f, thumbR * 2f)
             )
+            // Curved top specular highlight arc
+            drawOval(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.72f), Color.Transparent),
+                    startY = cy - thumbR * 0.88f,
+                    endY = cy - thumbR * 0.10f
+                ),
+                topLeft = Offset(cx - stretchW * 0.62f, cy - thumbR * 0.86f),
+                size = Size(stretchW * 1.24f, thumbR * 0.72f)
+            )
             // Specular glint on thumb (parallax opposite drag velocity)
             val velNorm = (dragVelocityState.floatValue / 1800f).coerceIn(-1f, 1f)
             drawCircle(
-                color = Color.White.copy(alpha = 0.90f),
-                radius = 2.2.dp.toPx(),
-                center = Offset(cx - thumbR * 0.28f - velNorm * 2.dp.toPx(), cy - thumbR * 0.30f)
+                color = Color.White.copy(alpha = 0.94f),
+                radius = 1.9.dp.toPx(),
+                center = Offset(cx - thumbR * 0.26f - velNorm * 1.8.dp.toPx(), cy - thumbR * 0.30f)
             )
         }
     }

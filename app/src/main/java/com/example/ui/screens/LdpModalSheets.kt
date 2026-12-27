@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -59,6 +60,7 @@ import com.example.ui.components.LocalGlassAccentColor
 import com.example.ui.theme.LiquidGlassColors
 import com.example.ui.theme.tabularTextStyle
 import com.example.ui.viewmodel.InstalledAppItem
+import com.example.vpn.BlocklistUpdateStatus
 import com.example.vpn.DynamicBlocklistSnapshot
 import com.example.vpn.SelfTestReport
 
@@ -190,6 +192,20 @@ internal fun UpdateBlocklistsSheet(
                 Text("Cập nhật lần cuối", color = LiquidGlassColors.TextSecondary, fontSize = 13.5.sp)
                 Text(lastUpdatedText, color = LiquidGlassColors.TextPrimary, fontSize = 13.5.sp)
             }
+            GlassInsetDivider(indentStart = 14.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Trạng thái nguồn", color = LiquidGlassColors.TextSecondary, fontSize = 13.5.sp)
+                Text(
+                    snap.buildStatusSummaryVi(),
+                    color = LiquidGlassColors.InfoCyan,
+                    fontSize = 12.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         GlassActionButton(
             text = if (isUpdating) "Đang tải danh sách..." else "Cập nhật ngay",
@@ -244,9 +260,20 @@ internal fun CustomSourcesSheet(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(src.name, color = LiquidGlassColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            val statusColor = when (src.lastStatus) {
+                                BlocklistUpdateStatus.UPDATED -> LiquidGlassColors.DnsPrimary
+                                BlocklistUpdateStatus.NOT_MODIFIED -> LiquidGlassColors.InfoCyan
+                                BlocklistUpdateStatus.ERROR -> LiquidGlassColors.ErrorCoral
+                                BlocklistUpdateStatus.NEVER -> LiquidGlassColors.TextMuted
+                            }
+                            val statusLine = if (src.lastError != null) {
+                                "${src.lastStatus.labelVi}: ${src.lastError}"
+                            } else {
+                                "${src.domainCount} domain · ${src.lastStatus.labelVi}"
+                            }
                             Text(
-                                text = src.lastError ?: "${src.domainCount} domain",
-                                color = if (src.lastError != null) LiquidGlassColors.ErrorCoral else LiquidGlassColors.TextMuted,
+                                text = statusLine,
+                                color = statusColor,
                                 fontSize = 12.sp,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
@@ -345,8 +372,11 @@ internal fun CustomRulesSheet(
 ) {
     var ruleModeAllow by rememberSaveable { mutableStateOf(true) }
     var newRuleText by remember { mutableStateOf("") }
-    val currentList = remember(ruleModeAllow, allowList, blockList) {
-        (if (ruleModeAllow) allowList else blockList).sorted()
+    var ruleSearchQuery by remember { mutableStateOf("") }
+    val currentList = remember(ruleModeAllow, allowList, blockList, ruleSearchQuery) {
+        val base = (if (ruleModeAllow) allowList else blockList).sorted()
+        val q = ruleSearchQuery.trim().lowercase()
+        if (q.isEmpty()) base else base.filter { it.lowercase().contains(q) }
     }
 
     GlassModalSheet(
@@ -387,8 +417,23 @@ internal fun CustomRulesSheet(
         ruleError?.let {
             Text(it, color = LiquidGlassColors.ErrorCoral, fontSize = 12.5.sp)
         }
+        if ((if (ruleModeAllow) allowList else blockList).isNotEmpty()) {
+            OutlinedTextField(
+                value = ruleSearchQuery,
+                onValueChange = { ruleSearchQuery = it },
+                placeholder = { Text("Tìm nhanh quy tắc...", fontSize = 13.sp) },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = "Tìm quy tắc", tint = LiquidGlassColors.TextMuted) },
+                singleLine = true,
+                colors = glassTextFieldColors(LiquidGlassColors.InfoCyan),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
         if (currentList.isEmpty()) {
-            Text("Chưa có tên miền nào.", color = LiquidGlassColors.TextMuted, fontSize = 13.sp)
+            Text(
+                text = if (ruleSearchQuery.isBlank()) "Chưa có tên miền nào." else "Không tìm thấy quy tắc khớp \"$ruleSearchQuery\".",
+                color = LiquidGlassColors.TextMuted,
+                fontSize = 13.sp
+            )
         } else {
             GlassInsetGroup(cornerRadius = 16.dp) {
                 currentList.take(40).forEachIndexed { idx, domain ->
@@ -518,12 +563,16 @@ internal fun GameProfilesSheet(
     profiles: List<GameProfile>,
     games: List<InstalledAppItem>,
     selectedDuration: GameFocusDuration,
+    customMinutes: Int,
     onSelectGameFocusDuration: (GameFocusDuration) -> Unit,
+    onSetCustomGameFocusMinutes: (Int) -> Unit,
     onUpsertGameProfile: (InstalledAppItem, GameLaunchMode, String?, GameFocusDuration) -> Unit,
     onRemoveGameProfile: (String) -> Unit,
     onLaunchGame: (GameProfile) -> Unit,
     onDismiss: () -> Unit
 ) {
+    var customMinutesInput by remember(customMinutes) { mutableStateOf(customMinutes.toString()) }
+
     GlassModalSheet(
         title = "Hồ sơ Game & Hẹn giờ",
         subtitle = "${profiles.size} hồ sơ đã lưu",
@@ -536,10 +585,11 @@ internal fun GameProfilesSheet(
                 GameFocusDuration.MIN_30,
                 GameFocusDuration.MIN_60,
                 GameFocusDuration.MIN_90,
+                GameFocusDuration.CUSTOM,
                 GameFocusDuration.UNLIMITED
             )
         }
-        val durationLabels = remember { listOf("30p", "60p", "90p", "Vô hạn") }
+        val durationLabels = remember { listOf("30p", "60p", "90p", "Tự chỉnh", "Vô hạn") }
         LiquidGlassSlider(
             valueIndex = durations.indexOf(selectedDuration).coerceAtLeast(0),
             stepLabels = durationLabels,
@@ -549,6 +599,35 @@ internal fun GameProfilesSheet(
             accentColor = LiquidGlassColors.GamePrimary,
             testTagPrefix = "game_focus_duration_slider"
         )
+        if (selectedDuration == GameFocusDuration.CUSTOM) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = customMinutesInput,
+                    onValueChange = { raw ->
+                        customMinutesInput = raw.filter { it.isDigit() }.take(3)
+                    },
+                    label = { Text("Số phút (5–360)", fontSize = 13.sp) },
+                    singleLine = true,
+                    colors = glassTextFieldColors(LiquidGlassColors.GamePrimary),
+                    modifier = Modifier.weight(1f)
+                )
+                GlassActionButton(
+                    text = "Áp dụng",
+                    filled = true,
+                    accentColor = LiquidGlassColors.GamePrimary,
+                    onClick = {
+                        val parsed = customMinutesInput.toIntOrNull()?.coerceIn(5, 360) ?: 45
+                        customMinutesInput = parsed.toString()
+                        onSetCustomGameFocusMinutes(parsed)
+                    },
+                    modifier = Modifier.heightIn(min = 52.dp)
+                )
+            }
+        }
         if (profiles.isNotEmpty()) {
             Text("Hồ sơ đã lưu", color = LiquidGlassColors.TextSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
             GlassInsetGroup(cornerRadius = 16.dp) {

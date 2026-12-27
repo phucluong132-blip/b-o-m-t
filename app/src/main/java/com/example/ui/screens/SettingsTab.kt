@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.BatterySaver
@@ -24,13 +25,19 @@ import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.ToggleOn
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.VpnKey
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +52,8 @@ import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.data.preferences.WireGuardProfile
 import com.example.system.AppHealthHelper
+import com.example.system.UpdateCheckResult
+import com.example.ui.components.FLOATING_TAB_BAR_CLEARANCE
 import com.example.ui.components.GlassActionButton
 import com.example.ui.components.GlassCompactSwitch
 import com.example.ui.components.GlassHeaderBar
@@ -67,6 +76,7 @@ private enum class SettingsSheetType {
     NETWORK_TOOLS,
     BACKUP_RESET,
     APP_HEALTH,
+    APP_UPDATE,
     ABOUT_APK
 }
 
@@ -109,6 +119,10 @@ fun SettingsTab(
     ) "Đạt" else "Cần kiểm tra"
 
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val listState = rememberLazyListState()
+    val isScrolled by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8 }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -118,26 +132,28 @@ fun SettingsTab(
                 .align(Alignment.TopCenter)
         ) {
             GlassHeaderBar(
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 7.dp)
+                isScrolled = isScrolled,
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp)
             ) {
                 Text(
                     text = "Cài đặt",
                     color = LiquidGlassColors.TextPrimary,
-                    fontSize = 17.sp,
+                    fontSize = 21.sp,
                     fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.2).sp
+                    letterSpacing = (-0.3).sp
                 )
             }
 
             LazyColumn(
+                state = listState,
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
-                    top = 8.dp,
-                    bottom = 96.dp + navBarBottom
+                    top = 6.dp,
+                    bottom = FLOATING_TAB_BAR_CLEARANCE + navBarBottom
                 ),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
 
             // Group 1: KẾT NỐI & CHẾ ĐỘ
@@ -297,6 +313,38 @@ fun SettingsTab(
                             }
                         )
                         GlassInsetDivider()
+                        val hasUpdateAvailable = state.cachedUpdateAvailable != null ||
+                            state.updateCheckResult is UpdateCheckResult.UpdateAvailable
+                        GlassMenuRow(
+                            title = "Kiểm tra cập nhật",
+                            value = if (hasUpdateAvailable) "Có bản mới" else "v${BuildConfig.VERSION_NAME} (b${BuildConfig.VERSION_CODE})",
+                            valueColor = if (hasUpdateAvailable) LiquidGlassColors.DnsPrimary else LiquidGlassColors.TextSecondary,
+                            icon = Icons.Rounded.SystemUpdate,
+                            iconTint = if (hasUpdateAvailable) LiquidGlassColors.DnsPrimary else LiquidGlassColors.InfoCyan,
+                            testTag = "settings_menu_update",
+                            trailing = if (hasUpdateAvailable) {
+                                {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .background(LiquidGlassColors.DnsPrimary, CircleShape)
+                                        )
+                                        Text(
+                                            text = "Có bản mới",
+                                            color = LiquidGlassColors.DnsPrimary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            } else null,
+                            onClick = { activeSheet = SettingsSheetType.APP_UPDATE }
+                        )
+                        GlassInsetDivider()
                         GlassMenuRow(
                             title = "Giới thiệu & Chữ ký APK",
                             value = "v${BuildConfig.VERSION_NAME}",
@@ -309,18 +357,18 @@ fun SettingsTab(
                 }
             }
 
-            // Separate coral-tinted liquid glass emergency stop row (2-step confirmation)
+            // Separate refined ruby-tinted liquid glass emergency stop card (2-step confirmation)
             item(key = "emergency_stop_row") {
                 GlassInsetGroup(
-                    fillColor = LiquidGlassColors.ErrorCoral.copy(alpha = 0.14f),
-                    borderColor = LiquidGlassColors.ErrorCoral.copy(alpha = 0.55f),
+                    fillColor = LiquidGlassColors.ErrorCoral.copy(alpha = 0.11f),
+                    borderColor = LiquidGlassColors.ErrorCoral.copy(alpha = 0.36f),
                     accentColor = LiquidGlassColors.ErrorCoral
                 ) {
                     GlassMenuRow(
                         title = "Ngắt khẩn cấp & Xóa cache",
                         icon = Icons.Rounded.Emergency,
                         iconTint = LiquidGlassColors.ErrorCoral,
-                        titleColor = Color(0xFFFFB4B4),
+                        titleColor = Color(0xFFFFC1C1),
                         showChevron = false,
                         testTag = "btn_emergency_stop",
                         onClick = { showEmergencyConfirm = true }
@@ -341,6 +389,7 @@ fun SettingsTab(
             onSelectCustomDns = actions.onSelectCustomDns,
             onSaveCustomDns = actions.onSaveCustomDns,
             onDeleteCustomDns = actions.onDeleteCustomDns,
+            onBenchmarkFastestDns = actions.onBenchmarkFastestDns,
             onToggleStrictFailClosed = actions.onToggleStrictFailClosed,
             onToggleBlockIpv6Leak = actions.onToggleBlockIpv6Leak,
             onToggleNetworkOverride = actions.onToggleNetworkOverride,
@@ -353,10 +402,13 @@ fun SettingsTab(
             onAddProfile = { editingWgProfile = null; showWgEditor = true },
             onEditProfile = { editingWgProfile = it; showWgEditor = true },
             onDuplicateWgProfile = actions.onDuplicateWgProfile,
+            onRenameWgProfile = actions.onRenameWgProfile,
+            onExportWgConfig = actions.onExportWgConfig,
             onDeleteWgProfile = actions.onDeleteWgProfile,
             onQuickProbeWg = actions.onQuickProbeWg,
             onToggleWgFilterDns = actions.onToggleWgFilterDns,
             onToggleWgKeepAlive = actions.onToggleWgKeepAlive,
+            onToggleWgAutoReconnect = actions.onToggleWgAutoReconnect,
             onSelectWgMtu = actions.onSelectWgMtu,
             onDismiss = { activeSheet = null }
         )
@@ -386,6 +438,7 @@ fun SettingsTab(
             state = state,
             onCheckLeak = actions.onCheckLeak,
             onRaceDnsNow = actions.onRaceDnsNow,
+            onBenchmarkFastestDns = actions.onBenchmarkFastestDns,
             onMeasureNetwork = actions.onMeasureNetwork,
             onDismiss = { activeSheet = null }
         )
@@ -403,6 +456,24 @@ fun SettingsTab(
         SettingsSheetType.APP_HEALTH -> AppHealthSheet(
             state = state,
             onExportDiagnosticReport = actions.onExportDiagnosticReport,
+            onDismiss = { activeSheet = null }
+        )
+        SettingsSheetType.APP_UPDATE -> AppUpdateSheet(
+            isChecking = state.isCheckingUpdate,
+            result = state.updateCheckResult,
+            downloadState = state.updateDownloadState,
+            needsInstallPermission = state.needsInstallPermission,
+            lastCheckedMs = state.lastUpdateCheckMs,
+            autoCheck24h = state.autoCheckUpdate24h,
+            hapticEnabled = state.prefs.hapticEnabled,
+            onCheckNow = actions.onCheckForUpdates,
+            onDownloadAndInstall = actions.onDownloadAndInstallUpdate,
+            onCancelDownload = actions.onCancelUpdateDownload,
+            onRetryInstall = actions.onRetryInstallApk,
+            onOpenUnknownSources = actions.onOpenUnknownSourcesSettings,
+            onOpenBackupJson = { activeSheet = SettingsSheetType.BACKUP_RESET },
+            onToggleAutoCheck24h = actions.onToggleAutoCheckUpdate24h,
+            onOpenAboutSignatures = { activeSheet = SettingsSheetType.ABOUT_APK },
             onDismiss = { activeSheet = null }
         )
         SettingsSheetType.ABOUT_APK -> AboutApkSheet(

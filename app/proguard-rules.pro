@@ -32,4 +32,4 @@
 # App Android entry points
 -keep class com.example.vpn.VeloQuickSettingsTileService { *; }
 -keep class com.example.vpn.AegisVpnService { *; }
-
+-keep class com.example.system.UpdateReleaseInfo { *; }

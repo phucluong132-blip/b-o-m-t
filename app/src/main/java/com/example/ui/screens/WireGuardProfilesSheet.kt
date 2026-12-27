@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -71,10 +72,13 @@ fun WireGuardProfilesList(
     onImportFile: () -> Unit,
     onEditProfile: (WireGuardProfile) -> Unit,
     onDuplicateProfile: (String) -> Unit,
+    onRenameProfile: (String, String) -> Unit = { _, _ -> },
+    onExportProfile: (String) -> Unit = {},
     onDeleteProfile: (String) -> Unit,
     onQuickProbe: (String) -> Unit = {}
 ) {
     var pendingDeleteProfile by remember { mutableStateOf<WireGuardProfile?>(null) }
+    var pendingRenameProfile by remember { mutableStateOf<WireGuardProfile?>(null) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -217,16 +221,22 @@ fun WireGuardProfilesList(
                                 }
                             }
                             IconButton(
+                                onClick = { onExportProfile(profile.id) },
+                                modifier = Modifier.testTag("wg_export_${profile.id}")
+                            ) {
+                                Icon(Icons.Rounded.FileUpload, contentDescription = "Xuất tệp .conf", tint = LiquidGlassColors.InfoCyan, modifier = Modifier.size(19.dp))
+                            }
+                            IconButton(
                                 onClick = { onDuplicateProfile(profile.id) },
                                 modifier = Modifier.testTag("wg_duplicate_${profile.id}")
                             ) {
                                 Icon(Icons.Rounded.ContentCopy, contentDescription = "Nhân bản hồ sơ", tint = LiquidGlassColors.TextSecondary, modifier = Modifier.size(19.dp))
                             }
                             IconButton(
-                                onClick = { onEditProfile(profile) },
-                                modifier = Modifier.testTag("wg_edit_${profile.id}")
+                                onClick = { pendingRenameProfile = profile },
+                                modifier = Modifier.testTag("wg_rename_${profile.id}")
                             ) {
-                                Icon(Icons.Rounded.Edit, contentDescription = "Sửa / Đổi tên hồ sơ", tint = LiquidGlassColors.WgPrimary, modifier = Modifier.size(19.dp))
+                                Icon(Icons.Rounded.Edit, contentDescription = "Đổi tên hồ sơ", tint = LiquidGlassColors.WgPrimary, modifier = Modifier.size(19.dp))
                             }
                             IconButton(
                                 onClick = { pendingDeleteProfile = profile },
@@ -239,6 +249,57 @@ fun WireGuardProfilesList(
                 }
             }
         }
+    }
+
+    pendingRenameProfile?.let { target ->
+        var newName by remember(target.id) { mutableStateOf(target.name) }
+        LiquidGlassDialog(
+            onDismissRequest = { pendingRenameProfile = null },
+            accentColor = LiquidGlassColors.WgPrimary,
+            title = {
+                Text("Đổi tên hồ sơ WireGuard", color = LiquidGlassColors.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        label = { Text("Tên hồ sơ mới", fontSize = 13.sp) },
+                        singleLine = true,
+                        colors = glassTextFieldColors(LiquidGlassColors.WgPrimary),
+                        modifier = Modifier.fillMaxWidth().testTag("wg_rename_input")
+                    )
+                    TextButton(
+                        onClick = {
+                            pendingRenameProfile = null
+                            onEditProfile(target)
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("Chỉnh sửa đầy đủ nội dung .conf", color = LiquidGlassColors.WgGlow, fontSize = 12.5.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                GlassActionButton(
+                    text = "Lưu tên",
+                    filled = true,
+                    accentColor = LiquidGlassColors.WgPrimary,
+                    onClick = {
+                        val trimmed = newName.trim()
+                        if (trimmed.isNotEmpty()) {
+                            onRenameProfile(target.id, trimmed)
+                            pendingRenameProfile = null
+                        }
+                    }
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRenameProfile = null }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Hủy", color = LiquidGlassColors.TextSecondary, fontSize = 14.sp)
+                }
+            }
+        )
     }
 
     pendingDeleteProfile?.let { target ->

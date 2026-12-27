@@ -115,12 +115,12 @@ class VpnDot2UnitTest {
         val dnsPaused = LdpNotificationHelper.buildActionSpecs(VpnMode.DNS_FILTER, isDnsPaused = true, hasGameTimer = false)
         assertEquals(listOf(AegisVpnService.ACTION_RESUME_DNS, AegisVpnService.ACTION_STOP), dnsPaused.map { it.action })
 
-        // Game Focus with/without timer
+        // Game Focus with/without timer (now includes Tạm nghỉ 5p)
         val gameNoTimer = LdpNotificationHelper.buildActionSpecs(VpnMode.GAME_FOCUS, isDnsPaused = false, hasGameTimer = false)
-        assertEquals(listOf(AegisVpnService.ACTION_STOP), gameNoTimer.map { it.action })
+        assertEquals(listOf(AegisVpnService.ACTION_PAUSE_GAME_5M, AegisVpnService.ACTION_STOP), gameNoTimer.map { it.action })
 
         val gameWithTimer = LdpNotificationHelper.buildActionSpecs(VpnMode.GAME_FOCUS, isDnsPaused = false, hasGameTimer = true)
-        assertEquals(listOf(AegisVpnService.ACTION_STOP, AegisVpnService.ACTION_EXTEND_GAME_30M), gameWithTimer.map { it.action })
+        assertEquals(listOf(AegisVpnService.ACTION_PAUSE_GAME_5M, AegisVpnService.ACTION_EXTEND_GAME_30M, AegisVpnService.ACTION_STOP), gameWithTimer.map { it.action })
 
         // WireGuard actions
         val wgActions = LdpNotificationHelper.buildActionSpecs(VpnMode.WIREGUARD, isDnsPaused = false, hasGameTimer = false)

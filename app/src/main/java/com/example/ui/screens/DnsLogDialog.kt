@@ -310,11 +310,17 @@ private fun DnsLogEntryRow(
         SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(entry.timestampMs))
     }
 
+    var expanded by remember(entry.id) { mutableStateOf(false) }
+
     GlassCard(
         cornerRadius = 14.dp,
         accentColor = badgeColor,
+        highlighted = expanded,
         contentPadding = PaddingValues(10.dp),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { expanded = !expanded }
+            .testTag("dns_log_row_${entry.id}")
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
@@ -322,7 +328,7 @@ private fun DnsLogEntryRow(
                 color = LiquidGlassColors.TextPrimary,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
-                maxLines = 1,
+                maxLines = if (expanded) 2 else 1,
                 overflow = TextOverflow.Ellipsis
             )
             Row(
@@ -332,7 +338,7 @@ private fun DnsLogEntryRow(
             ) {
                 Text(
                     text = "$timeText · ${entry.qTypeName} · ${entry.latencyMs}ms",
-                    style = tabularTextStyle(MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp)),
+                    style = tabularTextStyle(MaterialTheme.typography.bodyMedium.copy(fontSize = 12.5.sp)),
                     color = LiquidGlassColors.TextMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -342,27 +348,35 @@ private fun DnsLogEntryRow(
                 Text(
                     text = entry.detailVi,
                     color = badgeColor,
-                    fontSize = 13.sp,
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                GlassActionButton(
-                    text = "Cho phép",
-                    icon = Icons.Rounded.Add,
-                    accentColor = LiquidGlassColors.DnsPrimary,
-                    onClick = onQuickAllow,
-                    modifier = Modifier.weight(1f)
-                )
-                GlassActionButton(
-                    text = "Chặn",
-                    icon = Icons.Rounded.Block,
-                    accentColor = LiquidGlassColors.ErrorCoral,
-                    onClick = onQuickBlock,
-                    modifier = Modifier.weight(1f)
-                )
+            if (expanded) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    GlassActionButton(
+                        text = "Cho phép",
+                        icon = Icons.Rounded.Add,
+                        accentColor = LiquidGlassColors.DnsPrimary,
+                        onClick = {
+                            onQuickAllow()
+                            expanded = false
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    GlassActionButton(
+                        text = "Chặn",
+                        icon = Icons.Rounded.Block,
+                        accentColor = LiquidGlassColors.ErrorCoral,
+                        onClick = {
+                            onQuickBlock()
+                            expanded = false
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
     }

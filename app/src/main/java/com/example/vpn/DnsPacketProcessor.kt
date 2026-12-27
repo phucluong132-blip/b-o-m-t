@@ -37,6 +37,8 @@ object DnsPacketProcessor {
     const val QTYPE_A = 1
     const val QTYPE_CNAME = 5
     const val QTYPE_AAAA = 28
+    const val QTYPE_SVCB = 64
+    const val QTYPE_HTTPS = 65
 
     fun parseUdpDnsQuery(packet: ByteArray, length: Int): ParsedDnsQuery? {
         if (length < 28) return null
@@ -393,6 +395,25 @@ object DnsPacketProcessor {
         out[10] = 0x00; out[11] = 0x00
         return out
     }
+
+    /**
+     * Builds the clean synthetic DNS response when a domain is blocked by [DomainFilterEngine].
+     * Returns NXDOMAIN for A/AAAA/HTTPS/SVCB/other queries so modern browsers do not bypass
+     * via ECH/alpn=h3/ipv4hint or stall waiting on a timeout.
+     */
+    fun buildBlockedResponse(query: ParsedDnsQuery): ByteArray {
+        return when (query.qType) {
+            QTYPE_HTTPS, QTYPE_SVCB, QTYPE_AAAA, QTYPE_A -> buildNxDomainResponse(query)
+            else -> buildNxDomainResponse(query)
+        }
+    }
+
+    /**
+     * Returns true when a query type may carry alternate IPv6/ECH/HTTPS routing hints
+     * that should be suppressed under IPv6 DNS leak protection.
+     */
+    fun isIpv6OrHttpsHintQuery(qType: Int): Boolean =
+        qType == QTYPE_AAAA || qType == QTYPE_HTTPS || qType == QTYPE_SVCB
 
     fun buildUdpResponsePacket(query: ParsedDnsQuery, dnsResponse: ByteArray): ByteArray {
         return if (query.isIpv6) {

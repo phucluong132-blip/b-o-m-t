@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -42,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,7 +54,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -65,6 +74,7 @@ import com.example.data.preferences.VpnMode
 import com.example.data.preferences.WireGuardProfile
 import com.example.ui.components.BannerTone
 import com.example.ui.components.DraggableGlassSegmentedBar
+import com.example.ui.components.FLOATING_TAB_BAR_CLEARANCE
 import com.example.ui.components.GlassActionButton
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GlassCompactActionButton
@@ -83,6 +93,7 @@ import com.example.ui.viewmodel.MainUiState
 import com.example.vpn.AegisVpnService
 import com.example.vpn.SelfTestReport
 import com.example.vpn.VpnStatus
+import com.example.vpn.WireGuardConfigParser
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -197,6 +208,10 @@ fun VpnHomeTab(
     }
 
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val homeListState = rememberLazyListState()
+    val isHomeScrolled by remember {
+        derivedStateOf { homeListState.firstVisibleItemIndex > 0 || homeListState.firstVisibleItemScrollOffset > 8 }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -208,14 +223,15 @@ fun VpnHomeTab(
             // 1. Pinned slim 1-line Glass Header (always clearly below status bar clock)
             GlassHeaderBar(
                 accentColor = accent,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                isScrolled = isHomeScrolled,
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 7.dp)
             ) {
                 Text(
                     text = "LDP VPN",
                     color = LiquidGlassColors.TextPrimary,
-                    fontSize = 17.sp,
+                    fontSize = 19.sp,
                     fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.2).sp
+                    letterSpacing = (-0.3).sp
                 )
                 GlassStatusPill(
                     label = statusPill.first,
@@ -226,12 +242,13 @@ fun VpnHomeTab(
             }
 
             LazyColumn(
+                state = homeListState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
                     top = 6.dp,
-                    bottom = 96.dp + navBarBottom
+                    bottom = FLOATING_TAB_BAR_CLEARANCE + navBarBottom
                 ),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -327,11 +344,16 @@ fun VpnHomeTab(
                     )
                     VpnMode.GAME_FOCUS -> GameKpiGlassCard(
                         droppedPackets = runtime.droppedBackgroundPackets,
+                        droppedPerMin = runtime.droppedBgPerMin,
                         bypassedCount = state.prefs.vpnBypassApps.size,
                         remainingSec = runtime.gameFocusRemainingSec,
+                        isPaused = runtime.isGamePaused,
+                        pausedRemainingSec = runtime.gamePausedRemainingSec,
                         isRunning = isConnected && activeMode == VpnMode.GAME_FOCUS,
                         accent = LiquidGlassColors.GamePrimary,
                         onPickApps = actions.onOpenBypassApps,
+                        onPause5m = actions.onPauseGame5m,
+                        onResumeNow = actions.onResumeGameNow,
                         onExtendOrStop = {
                             if (isConnected && activeMode == VpnMode.GAME_FOCUS) actions.onExtendGameFocus30m()
                             else actions.onTogglePower()
@@ -341,8 +363,12 @@ fun VpnHomeTab(
                     VpnMode.WIREGUARD -> WireGuardKpiGlassCard(
                         rxBytes = runtime.wgRxBytes,
                         txBytes = runtime.wgTxBytes,
+                        rxSpeedBps = runtime.wgRxSpeedBps,
+                        txSpeedBps = runtime.wgTxSpeedBps,
                         peakRxBps = runtime.wgPeakRxSpeedBps,
+                        speedHistoryRx = runtime.wgSpeedHistoryRx,
                         latestHandshakeMs = runtime.wgLatestHandshakeMs,
+                        nowMs = nowMs,
                         handshakeWarning = runtime.wgHandshakeWarning,
                         hasProfile = state.wgProfiles.activeProfile != null || state.prefs.wireGuardConfigText.isNotBlank(),
                         isConnectedWg = isConnected && activeMode == VpnMode.WIREGUARD,
@@ -580,6 +606,8 @@ fun VpnHomeTab(
                     showWgEditor = true
                 },
                 onDuplicateProfile = actions.onDuplicateWgProfile,
+                onRenameProfile = actions.onRenameWgProfile,
+                onExportProfile = actions.onExportWgConfig,
                 onDeleteProfile = actions.onDeleteWgProfile,
                 onQuickProbe = actions.onQuickProbeWg
             )
@@ -750,31 +778,63 @@ private fun DnsKpiGlassCard(
 @Composable
 private fun GameKpiGlassCard(
     droppedPackets: Long,
+    droppedPerMin: Int,
     bypassedCount: Int,
     remainingSec: Int?,
+    isPaused: Boolean,
+    pausedRemainingSec: Int?,
     isRunning: Boolean,
     accent: Color,
     onPickApps: () -> Unit,
+    onPause5m: () -> Unit,
+    onResumeNow: () -> Unit,
     onExtendOrStop: () -> Unit,
     onStop: () -> Unit
 ) {
     val hairline = Color.White.copy(alpha = 0.08f)
     val timerLabel = when {
+        isPaused && pausedRemainingSec != null -> "Nghỉ ${formatUptime(pausedRemainingSec.toLong())}"
         remainingSec != null && remainingSec > 0 -> formatUptime(remainingSec.toLong())
         isRunning -> "Vô hạn"
         else -> "--:--"
     }
     GlassInsetGroup(
-        accentColor = accent,
-        borderColor = if (isRunning) accent.copy(alpha = 0.44f) else Color.Transparent,
+        accentColor = if (isPaused) LiquidGlassColors.WarningAmber else accent,
+        borderColor = when {
+            isPaused -> LiquidGlassColors.WarningAmber.copy(alpha = 0.50f)
+            isRunning -> accent.copy(alpha = 0.44f)
+            else -> Color.Transparent
+        },
         cornerRadius = 20.dp
     ) {
         BentoRow(hairline = hairline) {
-            BentoCell("Gói nền chặn", droppedPackets.toString(), accent, Modifier.weight(1.15f), primary = true)
+            BentoCell(
+                label = if (isRunning) "${droppedPerMin} gói nền/p" else "Gói nền chặn",
+                value = droppedPackets.toString(),
+                valueColor = accent,
+                modifier = Modifier.weight(1.15f),
+                primary = true
+            )
             BentoVerticalDivider(hairline)
-            BentoCell("App bỏ qua", bypassedCount.toString(), LiquidGlassColors.TextPrimary, Modifier.weight(1f), primary = true)
+            BentoCell("App bỏ qua", bypassedCount.toString(), LiquidGlassColors.TextPrimary, Modifier.weight(0.9f), primary = true)
             BentoVerticalDivider(hairline)
-            BentoCell("Hẹn giờ", timerLabel, LiquidGlassColors.GameGlow, Modifier.weight(1f), primary = true)
+            BentoCell(
+                if (isPaused) "Tạm nghỉ" else "Hẹn giờ",
+                timerLabel,
+                if (isPaused) LiquidGlassColors.WarningAmber else LiquidGlassColors.GameGlow,
+                Modifier.weight(1.1f),
+                primary = true
+            )
+        }
+        if (bypassedCount == 1) {
+            HorizontalDivider(thickness = 0.5.dp, color = hairline)
+            Text(
+                text = "Gợi ý: Bạn chỉ mới bỏ qua 1 app. Thêm Discord, Zalo hoặc Messenger để không mất liên lạc khi chơi.",
+                color = LiquidGlassColors.WarningAmber,
+                fontSize = 11.sp,
+                lineHeight = 14.5.sp,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            )
         }
         HorizontalDivider(thickness = 0.5.dp, color = hairline)
         Row(
@@ -783,19 +843,31 @@ private fun GameKpiGlassCard(
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            GlassCompactActionButton(
-                text = "Chọn app",
-                icon = Icons.Rounded.Apps,
-                accentColor = accent,
-                onClick = onPickApps,
-                modifier = Modifier.weight(1f)
-            )
+            if (isRunning) {
+                GlassCompactActionButton(
+                    text = if (isPaused) "Khóa lại" else "Tạm nghỉ 5p",
+                    icon = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                    accentColor = if (isPaused) accent else LiquidGlassColors.WarningAmber,
+                    filled = isPaused,
+                    onClick = if (isPaused) onResumeNow else onPause5m,
+                    modifier = Modifier.weight(1.05f),
+                    testTag = "btn_game_pause_resume"
+                )
+            } else {
+                GlassCompactActionButton(
+                    text = "Chọn app",
+                    icon = Icons.Rounded.Apps,
+                    accentColor = accent,
+                    onClick = onPickApps,
+                    modifier = Modifier.weight(1f)
+                )
+            }
             GlassCompactActionButton(
                 text = if (isRunning && remainingSec != null) "+30p" else if (isRunning) "Kết thúc" else "Bắt đầu",
                 icon = if (isRunning && remainingSec != null) Icons.Rounded.Timer else Icons.Rounded.PlayArrow,
                 accentColor = if (isRunning && remainingSec == null) LiquidGlassColors.ErrorCoral else accent,
                 onClick = if (isRunning && remainingSec == null) onStop else onExtendOrStop,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(0.95f)
             )
         }
     }
@@ -805,8 +877,12 @@ private fun GameKpiGlassCard(
 private fun WireGuardKpiGlassCard(
     rxBytes: Long,
     txBytes: Long,
+    rxSpeedBps: Long,
+    txSpeedBps: Long,
     peakRxBps: Long,
+    speedHistoryRx: List<Long>,
     latestHandshakeMs: Long,
+    nowMs: Long,
     handshakeWarning: Boolean,
     hasProfile: Boolean,
     isConnectedWg: Boolean,
@@ -815,28 +891,70 @@ private fun WireGuardKpiGlassCard(
     onReconnect: () -> Unit
 ) {
     val hairline = Color.White.copy(alpha = 0.08f)
-    val hsText = when {
-        !isConnectedWg -> "Chưa nối"
-        latestHandshakeMs > 0L -> "Đã bắt tay"
-        else -> "Đang chờ"
+    val hsText = if (!isConnectedWg) {
+        "Chưa nối"
+    } else {
+        WireGuardConfigParser.formatHandshakeAgeVi(latestHandshakeMs, nowMs)
     }
     GlassInsetGroup(
-        accentColor = accent,
-        borderColor = if (isConnectedWg) accent.copy(alpha = 0.44f) else Color.Transparent,
+        accentColor = if (handshakeWarning && isConnectedWg) LiquidGlassColors.WarningAmber else accent,
+        borderColor = when {
+            handshakeWarning && isConnectedWg -> LiquidGlassColors.WarningAmber.copy(alpha = 0.50f)
+            isConnectedWg -> accent.copy(alpha = 0.44f)
+            else -> Color.Transparent
+        },
         cornerRadius = 20.dp
     ) {
         BentoRow(hairline = hairline) {
             BentoCell("Rx / Tx", "${formatBytesCompact(rxBytes)}/${formatBytesCompact(txBytes)}", accent, Modifier.weight(1.25f), primary = true)
             BentoVerticalDivider(hairline)
-            BentoCell("Peak", "${formatBytesCompact(peakRxBps)}/s", LiquidGlassColors.WgGlow, Modifier.weight(1f), primary = true)
+            BentoCell("Peak", "${formatBytesCompact(peakRxBps)}/s", LiquidGlassColors.WgGlow, Modifier.weight(0.95f), primary = true)
             BentoVerticalDivider(hairline)
             BentoCell(
-                "Handshake",
+                "Bắt tay",
                 hsText,
-                if (handshakeWarning) LiquidGlassColors.WarningAmber else LiquidGlassColors.TextPrimary,
-                Modifier.weight(1f),
+                if (handshakeWarning && isConnectedWg) LiquidGlassColors.WarningAmber else LiquidGlassColors.TextPrimary,
+                Modifier.weight(1.05f),
                 primary = true
             )
+        }
+        if (isConnectedWg) {
+            HorizontalDivider(thickness = 0.5.dp, color = hairline)
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "↓ ${formatBytesCompact(rxSpeedBps)}/s  ·  ↑ ${formatBytesCompact(txSpeedBps)}/s",
+                        style = tabularTextStyle(MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Medium)),
+                        color = LiquidGlassColors.TextSecondary
+                    )
+                    if (handshakeWarning) {
+                        Box(
+                            modifier = Modifier
+                                .background(LiquidGlassColors.WarningAmber.copy(alpha = 0.22f), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "Mất bắt tay >3p",
+                                color = LiquidGlassColors.WarningAmber,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+                WgMiniSparkline(
+                    samples = speedHistoryRx,
+                    accent = if (handshakeWarning) LiquidGlassColors.WarningAmber else accent,
+                    modifier = Modifier.fillMaxWidth().height(26.dp)
+                )
+            }
         }
         if (!hasProfile) {
             HorizontalDivider(thickness = 0.5.dp, color = hairline)
@@ -865,12 +983,67 @@ private fun WireGuardKpiGlassCard(
             GlassCompactActionButton(
                 text = "Kết nối lại",
                 icon = Icons.Rounded.Refresh,
-                accentColor = accent,
+                accentColor = if (handshakeWarning && isConnectedWg) LiquidGlassColors.WarningAmber else accent,
+                filled = handshakeWarning && isConnectedWg,
                 enabled = isConnectedWg,
                 onClick = onReconnect,
                 modifier = Modifier.weight(1f)
             )
         }
+    }
+}
+
+@Composable
+private fun WgMiniSparkline(
+    samples: List<Long>,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    val norm = remember(samples) { WireGuardConfigParser.computeSparklineNormalized(samples) }
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+        val padY = 2.dp.toPx()
+        val usableH = (h - padY * 2f).coerceAtLeast(1f)
+        if (norm.size < 2) {
+            drawLine(
+                color = accent.copy(alpha = 0.30f),
+                start = Offset(0f, h - padY),
+                end = Offset(w, h - padY),
+                strokeWidth = 1.5.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+            return@Canvas
+        }
+        val stepX = w / (norm.size - 1).toFloat()
+        val linePath = Path()
+        val fillPath = Path()
+        norm.forEachIndexed { idx, v ->
+            val x = idx * stepX
+            val y = h - padY - (v.coerceIn(0f, 1f) * usableH)
+            if (idx == 0) {
+                linePath.moveTo(x, y)
+                fillPath.moveTo(x, h)
+                fillPath.lineTo(x, y)
+            } else {
+                linePath.lineTo(x, y)
+                fillPath.lineTo(x, y)
+            }
+        }
+        fillPath.lineTo(w, h)
+        fillPath.close()
+        drawPath(
+            path = fillPath,
+            brush = Brush.verticalGradient(
+                colors = listOf(accent.copy(alpha = 0.34f), accent.copy(alpha = 0.02f))
+            )
+        )
+        drawPath(
+            path = linePath,
+            color = accent.copy(alpha = 0.92f),
+            style = Stroke(width = 1.75.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
     }
 }
 

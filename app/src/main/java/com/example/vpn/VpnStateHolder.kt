@@ -59,8 +59,12 @@ data class VpnRuntimeState(
     val wgPeakRxSpeedBps: Long = 0L,
     val wgPeakTxSpeedBps: Long = 0L,
     val wgHandshakeWarning: Boolean = false,
+    val wgSpeedHistoryRx: List<Long> = emptyList(),
+    val wgSpeedHistoryTx: List<Long> = emptyList(),
     val bypassedAppsCount: Int = 0,
     val gameFocusRemainingSec: Int? = null,
+    val isGamePaused: Boolean = false,
+    val gamePausedRemainingSec: Int? = null,
     val isDnsPaused: Boolean = false,
     val dnsPausedRemainingSec: Int? = null,
     val privateDnsConflictActive: Boolean = false,
@@ -75,6 +79,7 @@ data class VpnRuntimeState(
     val totalQueries: Long = 0L,
     val receivedDnsPackets: Long = 0L,
     val droppedBackgroundPackets: Long = 0L,
+    val droppedBgPerMin: Int = 0,
     val zeroDnsPacketWarning: Boolean = false,
     val cacheHits: Long = 0L,
     val networkQuality: NetworkQualityResult? = null,
@@ -209,8 +214,12 @@ class VpnStateHolder {
                 wgPeakRxSpeedBps = 0L,
                 wgPeakTxSpeedBps = 0L,
                 wgHandshakeWarning = false,
+                wgSpeedHistoryRx = emptyList(),
+                wgSpeedHistoryTx = emptyList(),
                 bypassedAppsCount = bypassedCount,
                 gameFocusRemainingSec = remainingSec,
+                isGamePaused = false,
+                gamePausedRemainingSec = null,
                 isDnsPaused = false,
                 dnsPausedRemainingSec = null,
                 connectedSinceMs = System.currentTimeMillis(),
@@ -222,6 +231,15 @@ class VpnStateHolder {
 
     fun setGameFocusRemainingSec(remainingSec: Int?) {
         _state.update { it.copy(gameFocusRemainingSec = remainingSec) }
+    }
+
+    fun setGamePausedState(paused: Boolean, remainingSec: Int?) {
+        _state.update {
+            it.copy(
+                isGamePaused = paused,
+                gamePausedRemainingSec = if (paused) remainingSec else null
+            )
+        }
     }
 
     fun setDnsPausedState(paused: Boolean, remainingSec: Int?) {
@@ -296,8 +314,12 @@ class VpnStateHolder {
                 wgPeakRxSpeedBps = 0L,
                 wgPeakTxSpeedBps = 0L,
                 wgHandshakeWarning = false,
+                wgSpeedHistoryRx = emptyList(),
+                wgSpeedHistoryTx = emptyList(),
                 bypassedAppsCount = bypassedCount,
                 gameFocusRemainingSec = null,
+                isGamePaused = false,
+                gamePausedRemainingSec = null,
                 isDnsPaused = false,
                 dnsPausedRemainingSec = null,
                 connectedSinceMs = System.currentTimeMillis(),
@@ -343,7 +365,9 @@ class VpnStateHolder {
                 wgTxSpeedBps = safeTx,
                 wgPeakRxSpeedBps = maxOf(it.wgPeakRxSpeedBps, safeRx),
                 wgPeakTxSpeedBps = maxOf(it.wgPeakTxSpeedBps, safeTx),
-                wgHandshakeWarning = handshakeWarning
+                wgHandshakeWarning = handshakeWarning,
+                wgSpeedHistoryRx = (it.wgSpeedHistoryRx + safeRx).takeLast(MAX_SPARKLINE_SAMPLES),
+                wgSpeedHistoryTx = (it.wgSpeedHistoryTx + safeTx).takeLast(MAX_SPARKLINE_SAMPLES)
             )
         }
     }
@@ -358,7 +382,11 @@ class VpnStateHolder {
     fun recordBackgroundPacketDropped() {
         val count = droppedBgCounter.incrementAndGet()
         if (count <= 20L || count % 10L == 0L) {
-            _state.update { it.copy(droppedBackgroundPackets = count) }
+            val nowElapsed = safeElapsedRealtimeMs()
+            _state.update { cur ->
+                val rate = computeDropsPerMinute(count, cur.sessionStartElapsedMs, nowElapsed)
+                cur.copy(droppedBackgroundPackets = count, droppedBgPerMin = rate)
+            }
         }
     }
 
@@ -474,8 +502,12 @@ class VpnStateHolder {
                 wgPeakRxSpeedBps = 0L,
                 wgPeakTxSpeedBps = 0L,
                 wgHandshakeWarning = false,
+                wgSpeedHistoryRx = emptyList(),
+                wgSpeedHistoryTx = emptyList(),
                 bypassedAppsCount = 0,
                 gameFocusRemainingSec = null,
+                isGamePaused = false,
+                gamePausedRemainingSec = null,
                 isDnsPaused = false,
                 dnsPausedRemainingSec = null,
                 isWaitingForNetwork = false,
@@ -526,6 +558,7 @@ class VpnStateHolder {
                 totalQueries = 0L,
                 receivedDnsPackets = 0L,
                 droppedBackgroundPackets = 0L,
+                droppedBgPerMin = 0,
                 zeroDnsPacketWarning = false,
                 cacheHits = 0L
             )
@@ -534,5 +567,18 @@ class VpnStateHolder {
 
     companion object {
         private const val MAX_TECH_EVENTS = 10
+        const val MAX_SPARKLINE_SAMPLES = 24
+
+        /** Safe monotonic drop-rate calculator (packets/min). Never returns NaN or negative values. */
+        fun computeDropsPerMinute(
+            droppedPackets: Long,
+            sessionStartElapsedMs: Long,
+            nowElapsedMs: Long
+        ): Int {
+            if (droppedPackets <= 0L || sessionStartElapsedMs <= 0L) return 0
+            val elapsedMs = (nowElapsedMs - sessionStartElapsedMs).coerceAtLeast(1000L)
+            val rate = (droppedPackets.toDouble() * 60_000.0) / elapsedMs.toDouble()
+            return if (rate.isFinite() && rate >= 0.0) rate.toInt().coerceAtMost(999_999) else 0
+        }
     }
 }

@@ -20,11 +20,11 @@ object LiquidGlassColors {
     val GlassSheet = Color(0x940D1A2F)       // ~58% alpha modal sheet/dialog glass with inner bloom
     val GlassInput = Color(0x420A1527)       // subtle inset field glass
     val GlassScrim = Color(0x52020610)       // airy modal scrim keeping backdrop visibly alive
-    val GlassHairline = Color(0x18FFFFFF)    // delicate 0.5dp inner divider
+    val GlassHairline = Color(0x14FFFFFF)    // delicate 0.5dp inner divider (alpha ~0.08)
 
-    val TextPrimary = Color(0xFFF8FAFC)
-    val TextSecondary = Color(0xFFCBD5E1)
-    val TextMuted = Color(0xFF9FB0C7)
+    val TextPrimary = Color(0xF5F1F5F9)      // #F1F5F9 @ 0.96 alpha
+    val TextSecondary = Color(0xFFA8B8CA)    // #A8B8CA secondary values
+    val TextMuted = Color(0xFF94A3B8)        // #94A3B8 muted section headers
 
     val WarningAmber = Color(0xFFFBBF24)
     val InfoCyan = Color(0xFF38BDF8)

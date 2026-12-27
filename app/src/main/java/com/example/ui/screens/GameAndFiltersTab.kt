@@ -17,8 +17,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ListAlt
 import androidx.compose.material.icons.automirrored.rounded.Rule
@@ -39,6 +43,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.components.DraggableGlassSegmentedBar
+import com.example.ui.components.FLOATING_TAB_BAR_CLEARANCE
 import com.example.ui.components.GlassCollapsibleCard
 import com.example.ui.components.GlassCompactSwitch
 import com.example.ui.components.GlassHeaderBar
@@ -133,6 +139,14 @@ fun GameAndFiltersTab(
     }
 
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val filtersListState = rememberLazyListState()
+    val appsListState = rememberLazyListState()
+    val isHeaderScrolled by remember(subTab) {
+        derivedStateOf {
+            val st = if (subTab == 0) filtersListState else appsListState
+            st.firstVisibleItemIndex > 0 || st.firstVisibleItemScrollOffset > 8
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -143,14 +157,15 @@ fun GameAndFiltersTab(
         ) {
             // Slim 1-line frosted Glass Header + draggable segmented bar
             GlassHeaderBar(
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 7.dp)
+                isScrolled = isHeaderScrolled,
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp)
             ) {
                 Text(
                     text = "Lọc & App",
                     color = LiquidGlassColors.TextPrimary,
-                    fontSize = 17.sp,
+                    fontSize = 21.sp,
                     fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.2).sp
+                    letterSpacing = (-0.3).sp
                 )
             }
             Column(
@@ -192,14 +207,15 @@ fun GameAndFiltersTab(
             ) { tabIdx ->
                 if (tabIdx == 0) {
                     LazyColumn(
+                        state = filtersListState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             start = 16.dp,
                             end = 16.dp,
                             top = 4.dp,
-                            bottom = 96.dp + navBarBottom
+                            bottom = FLOATING_TAB_BAR_CLEARANCE + navBarBottom
                         ),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         // Group 1: BẢO VỆ MẶC ĐỊNH
                         item(key = "group_default_protection") {
@@ -331,20 +347,22 @@ fun GameAndFiltersTab(
                     }
                 } else {
                     LazyColumn(
+                        state = appsListState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             start = 16.dp,
                             end = 16.dp,
                             top = 4.dp,
-                            bottom = 96.dp + navBarBottom
+                            bottom = FLOATING_TAB_BAR_CLEARANCE + navBarBottom
                         ),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         // Group 1: Hồ sơ Game & Hẹn giờ (1 crisp inset row)
                         item(key = "group_game_focus") {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 GlassInsetGroup {
-                                    val durText = if (state.prefs.gameFocusDuration.minutes == 0) "Vô hạn" else "${state.prefs.gameFocusDuration.minutes}p"
+                                    val effMin = state.prefs.effectiveGameFocusMinutes
+                                    val durText = if (effMin == 0) "Vô hạn" else "${effMin}p"
                                     GlassMenuRow(
                                         title = "Hồ sơ Game & Hẹn giờ",
                                         subtitle = "Mặc định: $durText",
@@ -359,11 +377,11 @@ fun GameAndFiltersTab(
                                     value = searchQuery,
                                     onValueChange = { searchQuery = it },
                                     placeholder = { Text("Tìm ứng dụng hoặc game...", fontSize = 13.5.sp) },
-                                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = LiquidGlassColors.TextSecondary) },
+                                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = LiquidGlassColors.TextSecondary, modifier = Modifier.size(18.dp)) },
                                     singleLine = true,
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = CircleShape,
                                     colors = glassTextFieldColors(LiquidGlassColors.GamePrimary),
-                                    modifier = Modifier.fillMaxWidth().testTag("apps_search_input")
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp).testTag("apps_search_input")
                                 )
                                 val chipItems = listOf(AppFilterChip.ALL, AppFilterChip.BYPASSED, AppFilterChip.GAME)
                                 DraggableGlassSegmentedBar(
@@ -409,7 +427,7 @@ fun GameAndFiltersTab(
                                             )
                                         } else {
                                             filteredApps.forEachIndexed { idx, item ->
-                                                if (idx > 0) GlassInsetDivider(indentStart = 14.dp)
+                                                if (idx > 0) GlassInsetDivider(indentStart = 55.dp)
                                                 val bypassed = state.prefs.vpnBypassApps.contains(item.packageName)
                                                 BypassAppRow(
                                                     item = item,
@@ -477,7 +495,9 @@ fun GameAndFiltersTab(
             profiles = state.prefs.gameProfiles,
             games = games,
             selectedDuration = state.prefs.gameFocusDuration,
+            customMinutes = state.prefs.customGameFocusMinutes,
             onSelectGameFocusDuration = actions.onSelectGameFocusDuration,
+            onSetCustomGameFocusMinutes = actions.onSetCustomGameFocusMinutes,
             onUpsertGameProfile = actions.onUpsertGameProfile,
             onRemoveGameProfile = actions.onRemoveGameProfile,
             onLaunchGame = actions.onLaunchGame,
@@ -538,12 +558,39 @@ private fun BypassAppRow(
             .fillMaxWidth()
             .heightIn(min = 52.dp)
             .clickable(onClick = onToggle)
-            .padding(start = 14.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)
+            .padding(start = 14.dp, end = 10.dp, top = 6.dp, bottom = 6.dp)
             .testTag("app_bypass_row_${item.packageName}"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+        Box(modifier = Modifier.size(29.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        if (item.isGame) LiquidGlassColors.GamePrimary.copy(alpha = 0.18f)
+                        else Color.White.copy(alpha = 0.10f),
+                        RoundedCornerShape(9.dp)
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = item.label.take(1).uppercase(),
+                    color = if (item.isGame) LiquidGlassColors.GameGlow else LiquidGlassColors.TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            if (bypassed) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .align(Alignment.TopEnd)
+                        .background(LiquidGlassColors.GamePrimary, CircleShape)
+                )
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = item.label,

@@ -122,7 +122,8 @@ enum class GameFocusDuration(val labelVi: String, val minutes: Int) {
     UNLIMITED("Không giới hạn", 0),
     MIN_30("30 phút", 30),
     MIN_60("60 phút", 60),
-    MIN_90("90 phút", 90)
+    MIN_90("90 phút", 90),
+    CUSTOM("Tự chỉnh", -1)
 }
 
 enum class GameLaunchMode(val labelVi: String, val shortLabel: String) {
@@ -181,6 +182,7 @@ data class AppPreferences(
     val customWhitelist: Set<String> = emptySet(),
     val customBlacklist: Set<String> = emptySet(),
     val gameFocusDuration: GameFocusDuration = GameFocusDuration.MIN_60,
+    val customGameFocusMinutes: Int = 45,
     val vpnBypassApps: Set<String> = emptySet(),
     val wireGuardConfigText: String = "",
     val wireGuardProfileName: String = "",
@@ -188,6 +190,7 @@ data class AppPreferences(
     val wgFilterDnsProvider: DnsProvider = DnsProvider.ADGUARD_FAMILY,
     val wgKeepAlive25s: Boolean = true,
     val wgMtuMode: WgMtuMode = WgMtuMode.KEEP_CONF,
+    val wgAutoReconnectOnNetworkSwitch: Boolean = true,
     val gameProfiles: List<GameProfile> = emptyList(),
     val notifShowLiveStats: Boolean = true,
     val notifAlertsEnabled: Boolean = true,
@@ -196,7 +199,14 @@ data class AppPreferences(
     val liquidEffectLevel: LiquidEffectLevel = LiquidEffectLevel.BALANCED,
     val onboardingDone: Boolean = false,
     val themeMode: AppThemeMode = AppThemeMode.DARK
-)
+) {
+    val effectiveGameFocusMinutes: Int
+        get() = if (gameFocusDuration == GameFocusDuration.CUSTOM) {
+            customGameFocusMinutes.coerceIn(5, 360)
+        } else {
+            gameFocusDuration.minutes
+        }
+}
 
 class UserPreferencesRepository(private val context: Context) {
 
@@ -227,6 +237,7 @@ class UserPreferencesRepository(private val context: Context) {
         val CUSTOM_WHITELIST = stringSetPreferencesKey("custom_whitelist")
         val CUSTOM_BLACKLIST = stringSetPreferencesKey("custom_blacklist")
         val GAME_FOCUS_DURATION = intPreferencesKey("game_focus_duration_min")
+        val GAME_FOCUS_CUSTOM_MIN = intPreferencesKey("game_focus_custom_min")
         val VPN_BYPASS_APPS = stringSetPreferencesKey("vpn_bypass_apps")
         val WG_CONFIG_TEXT = stringPreferencesKey("wg_config_text")
         val WG_PROFILE_NAME = stringPreferencesKey("wg_profile_name")
@@ -234,6 +245,7 @@ class UserPreferencesRepository(private val context: Context) {
         val WG_FILTER_DNS_PROVIDER = stringPreferencesKey("wg_filter_dns_provider")
         val WG_KEEP_ALIVE_25S = booleanPreferencesKey("wg_keep_alive_25s")
         val WG_MTU_MODE = stringPreferencesKey("wg_mtu_mode")
+        val WG_AUTO_RECONNECT_NET_SWITCH = booleanPreferencesKey("wg_auto_reconnect_net_switch")
         val GAME_PROFILES = stringSetPreferencesKey("game_profiles_v1")
         val NOTIF_SHOW_LIVE_STATS = booleanPreferencesKey("notif_show_live_stats")
         val NOTIF_ALERTS_ENABLED = booleanPreferencesKey("notif_alerts_enabled")
@@ -297,6 +309,7 @@ class UserPreferencesRepository(private val context: Context) {
             customWhitelist = p[Keys.CUSTOM_WHITELIST] ?: emptySet(),
             customBlacklist = p[Keys.CUSTOM_BLACKLIST] ?: emptySet(),
             gameFocusDuration = duration,
+            customGameFocusMinutes = (p[Keys.GAME_FOCUS_CUSTOM_MIN] ?: 45).coerceIn(5, 360),
             vpnBypassApps = p[Keys.VPN_BYPASS_APPS] ?: emptySet(),
             wireGuardConfigText = p[Keys.WG_CONFIG_TEXT].orEmpty(),
             wireGuardProfileName = p[Keys.WG_PROFILE_NAME].orEmpty(),
@@ -304,6 +317,7 @@ class UserPreferencesRepository(private val context: Context) {
             wgFilterDnsProvider = wgDns,
             wgKeepAlive25s = p[Keys.WG_KEEP_ALIVE_25S] ?: true,
             wgMtuMode = wgMtu,
+            wgAutoReconnectOnNetworkSwitch = p[Keys.WG_AUTO_RECONNECT_NET_SWITCH] ?: true,
             gameProfiles = parseGameProfiles(p[Keys.GAME_PROFILES] ?: emptySet()),
             notifShowLiveStats = p[Keys.NOTIF_SHOW_LIVE_STATS] ?: true,
             notifAlertsEnabled = p[Keys.NOTIF_ALERTS_ENABLED] ?: true,
@@ -546,6 +560,13 @@ class UserPreferencesRepository(private val context: Context) {
         context.ldpDataStore.edit { it[Keys.GAME_FOCUS_DURATION] = duration.minutes }
     }
 
+    suspend fun setCustomGameFocusMinutes(minutes: Int) {
+        context.ldpDataStore.edit { p ->
+            p[Keys.GAME_FOCUS_CUSTOM_MIN] = minutes.coerceIn(5, 360)
+            p[Keys.GAME_FOCUS_DURATION] = GameFocusDuration.CUSTOM.minutes
+        }
+    }
+
     suspend fun toggleVpnBypassApp(pkg: String) {
         context.ldpDataStore.edit { p ->
             val current = p[Keys.VPN_BYPASS_APPS]?.toMutableSet() ?: mutableSetOf()
@@ -577,6 +598,9 @@ class UserPreferencesRepository(private val context: Context) {
     }
     suspend fun setWgKeepAlive25s(enabled: Boolean) { context.ldpDataStore.edit { it[Keys.WG_KEEP_ALIVE_25S] = enabled } }
     suspend fun setWgMtuMode(mode: WgMtuMode) { context.ldpDataStore.edit { it[Keys.WG_MTU_MODE] = mode.name } }
+    suspend fun setWgAutoReconnectOnNetworkSwitch(enabled: Boolean) {
+        context.ldpDataStore.edit { it[Keys.WG_AUTO_RECONNECT_NET_SWITCH] = enabled }
+    }
 
     suspend fun upsertGameProfile(profile: GameProfile) {
         context.ldpDataStore.edit { p ->

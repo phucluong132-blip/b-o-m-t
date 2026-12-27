@@ -54,6 +54,7 @@ internal fun DnsSettingsSheet(
     onSelectCustomDns: (String?) -> Unit,
     onSaveCustomDns: (String?, String, String, String, String) -> String?,
     onDeleteCustomDns: (String) -> Unit,
+    onBenchmarkFastestDns: () -> Unit,
     onToggleStrictFailClosed: (Boolean) -> Unit,
     onToggleBlockIpv6Leak: (Boolean) -> Unit,
     onToggleNetworkOverride: (Boolean) -> Unit,
@@ -78,11 +79,26 @@ internal fun DnsSettingsSheet(
             onSelect = { onSelectDnsProtocol(DnsProtocol.entries[it]) }
         )
 
-        Text("Máy chủ DNS chính", color = LiquidGlassColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Máy chủ DNS chính", color = LiquidGlassColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            GlassCompactActionButton(
+                text = if (state.isBenchmarkingDnsProtocol) "Đang đo..." else "Chọn nhanh nhất",
+                icon = Icons.Rounded.Speed,
+                accentColor = LiquidGlassColors.DnsPrimary,
+                isLoading = state.isBenchmarkingDnsProtocol,
+                onClick = onBenchmarkFastestDns,
+                testTag = "btn_select_fastest_dns"
+            )
+        }
         GlassInsetGroup(cornerRadius = 16.dp) {
             DnsProvider.entries.forEachIndexed { idx, provider ->
                 if (idx > 0) GlassInsetDivider(indentStart = 14.dp)
                 val selected = state.prefs.activeCustomDnsId == null && state.prefs.dnsProvider == provider
+                val rttMs = state.protocolBenchmarkMs[provider]
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -96,8 +112,20 @@ internal fun DnsSettingsSheet(
                         Text(provider.label, color = LiquidGlassColors.TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
                         Text("${provider.primaryIp} · ${provider.noteVi}", color = LiquidGlassColors.TextMuted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    if (selected) {
-                        Icon(Icons.Rounded.CheckCircle, contentDescription = "Đang chọn", tint = LiquidGlassColors.DnsPrimary)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (state.protocolBenchmarkMs.containsKey(provider)) {
+                            Text(
+                                text = rttMs?.let { "${it}ms" } ?: "Lỗi",
+                                style = tabularTextStyle(MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)),
+                                color = if (rttMs != null) LiquidGlassColors.DnsPrimary else LiquidGlassColors.ErrorCoral
+                            )
+                        }
+                        if (selected) {
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = "Đang chọn", tint = LiquidGlassColors.DnsPrimary)
+                        }
                     }
                 }
             }
@@ -203,10 +231,13 @@ internal fun WireGuardSettingsSheet(
     onAddProfile: () -> Unit,
     onEditProfile: (WireGuardProfile) -> Unit,
     onDuplicateWgProfile: (String) -> Unit,
+    onRenameWgProfile: (String, String) -> Unit,
+    onExportWgConfig: (String) -> Unit,
     onDeleteWgProfile: (String) -> Unit,
     onQuickProbeWg: (String) -> Unit,
     onToggleWgFilterDns: (Boolean) -> Unit,
     onToggleWgKeepAlive: (Boolean) -> Unit,
+    onToggleWgAutoReconnect: (Boolean) -> Unit,
     onSelectWgMtu: (WgMtuMode) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -226,6 +257,8 @@ internal fun WireGuardSettingsSheet(
             onImportFile = onImportWgFile,
             onEditProfile = onEditProfile,
             onDuplicateProfile = onDuplicateWgProfile,
+            onRenameProfile = onRenameWgProfile,
+            onExportProfile = onExportWgConfig,
             onDeleteProfile = onDeleteWgProfile,
             onQuickProbe = onQuickProbeWg
         )
@@ -238,6 +271,15 @@ internal fun WireGuardSettingsSheet(
             hapticEnabled = state.prefs.hapticEnabled,
             testTag = "toggle_wg_keepalive_25s",
             onCheckedChange = onToggleWgKeepAlive
+        )
+        ToggleSettingRow(
+            title = "Tự kết nối lại khi đổi mạng",
+            subtitle = "Phân giải lại DDNS khi chuyển Wi-Fi ↔ 4G/5G",
+            checked = state.prefs.wgAutoReconnectOnNetworkSwitch,
+            accentColor = LiquidGlassColors.WgPrimary,
+            hapticEnabled = state.prefs.hapticEnabled,
+            testTag = "toggle_wg_auto_reconnect",
+            onCheckedChange = onToggleWgAutoReconnect
         )
         ToggleSettingRow(
             title = "Ép DNS lọc trong WireGuard",
@@ -428,6 +470,7 @@ internal fun NetworkToolsSheet(
     state: MainUiState,
     onCheckLeak: () -> Unit,
     onRaceDnsNow: () -> Unit,
+    onBenchmarkFastestDns: () -> Unit,
     onMeasureNetwork: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -446,21 +489,29 @@ internal fun NetworkToolsSheet(
                 modifier = Modifier.weight(1f)
             )
             GlassActionButton(
-                text = if (state.runtime.isRacingDns) "Đang đua..." else "Đua DNS",
+                text = if (state.isBenchmarkingDnsProtocol) "Đang đo..." else "Chọn nhanh nhất",
                 icon = Icons.Rounded.Speed,
                 accentColor = LiquidGlassColors.DnsPrimary,
-                isLoading = state.runtime.isRacingDns,
-                onClick = onRaceDnsNow,
+                isLoading = state.isBenchmarkingDnsProtocol,
+                onClick = onBenchmarkFastestDns,
                 modifier = Modifier.weight(1f),
                 testTag = "btn_race_dns"
             )
         }
-        GlassActionButton(
-            text = if (state.runtime.isMeasuringNetwork) "Đang đo mạng..." else "Đo mạng đa tầng",
-            isLoading = state.runtime.isMeasuringNetwork,
-            onClick = onMeasureNetwork,
-            modifier = Modifier.fillMaxWidth()
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            GlassActionButton(
+                text = if (state.runtime.isRacingDns) "Đang đua..." else "Đua UDP nhanh",
+                isLoading = state.runtime.isRacingDns,
+                onClick = onRaceDnsNow,
+                modifier = Modifier.weight(1f)
+            )
+            GlassActionButton(
+                text = if (state.runtime.isMeasuringNetwork) "Đang đo..." else "Đo mạng đa tầng",
+                isLoading = state.runtime.isMeasuringNetwork,
+                onClick = onMeasureNetwork,
+                modifier = Modifier.weight(1f)
+            )
+        }
         state.runtime.lastDnsRaceSummary?.let {
             Text("Đua DNS: $it", color = LiquidGlassColors.TextSecondary, fontSize = 13.sp)
         }

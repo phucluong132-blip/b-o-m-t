@@ -41,10 +41,26 @@ class WireGuardTunnelManager(
     private val mutex = Mutex()
 
     private var statsJob: Job? = null
+    private var wgNetMonitor: VpnNetworkMonitor? = null
     @Volatile private var activeTunnel: LdpWgTunnel? = null
+    @Volatile private var activeSession: ActiveWgSession? = null
+    @Volatile private var lastNetworkKey: String? = null
     @Volatile private var suppressDownCallback = false
     @Volatile private var lastHandshakeAlertMs = 0L
     @Volatile var isUiForeground: Boolean = false
+    @Volatile var autoReconnectOnNetworkSwitch: Boolean = true
+
+    private data class ActiveWgSession(
+        val rawConfig: String,
+        val profileName: String,
+        val excludedPackages: Set<String>,
+        val forceFilterDns: Boolean,
+        val filterDnsProvider: DnsProvider,
+        val mtuMode: WgMtuMode,
+        val ensureKeepAlive25s: Boolean,
+        val profileId: String,
+        val endpointHost: String
+    )
 
     val isTunnelRunning: Boolean
         get() {
@@ -120,6 +136,17 @@ class WireGuardTunnelManager(
 
                 backend.setState(tunnel, Tunnel.State.UP, wgConfig)
                 activeTunnel = tunnel
+                activeSession = ActiveWgSession(
+                    rawConfig = parsed.rawConfig,
+                    profileName = profileName,
+                    excludedPackages = excludedPackages,
+                    forceFilterDns = forceFilterDns,
+                    filterDnsProvider = filterDnsProvider,
+                    mtuMode = mtuMode,
+                    ensureKeepAlive25s = ensureKeepAlive25s,
+                    profileId = profileId,
+                    endpointHost = parsed.host
+                )
                 val dnsShown = overrideDns ?: parsed.dnsServer
                 val userBypassCount = installedExcluded.count { it != context.packageName }
                 stateHolder.setWireGuardConnected(
@@ -130,6 +157,7 @@ class WireGuardTunnelManager(
                     profileName = profileName.ifBlank { "WireGuard" }
                 )
                 lastHandshakeAlertMs = 0L
+                startNetworkSwitchWatcher()
                 startStatsPolling(tunnel, System.currentTimeMillis(), profileName.ifBlank { "WireGuard" })
                 Result.success(Unit)
             } catch (ce: CancellationException) {
@@ -159,9 +187,54 @@ class WireGuardTunnelManager(
         }
     }
 
+    private fun startNetworkSwitchWatcher() {
+        stopNetworkSwitchWatcher()
+        wgNetMonitor = VpnNetworkMonitor(
+            context = context,
+            requireNonVpnRequest = true,
+            debounceMs = VpnNetworkMonitor.DEFAULT_DEBOUNCE_MS,
+            onNetworkEvent = { net, kind, hasInternet ->
+                val newKey = net?.toString()
+                val prev = lastNetworkKey
+                if (hasInternet && newKey != null && prev != null && newKey != prev) {
+                    lastNetworkKey = newKey
+                    val session = activeSession
+                    if (session != null && autoReconnectOnNetworkSwitch && activeTunnel != null) {
+                        stateHolder.recordTechEvent("WG_NET_SWITCH_${kind.name}")
+                        if (WireGuardConfigParser.isDomainEndpoint(session.endpointHost)) {
+                            runCatching { java.net.InetAddress.getByName(session.endpointHost) }
+                        }
+                        scope.launch {
+                            connect(
+                                rawConfig = session.rawConfig,
+                                profileName = session.profileName,
+                                excludedPackages = session.excludedPackages,
+                                forceFilterDns = session.forceFilterDns,
+                                filterDnsProvider = session.filterDnsProvider,
+                                mtuMode = session.mtuMode,
+                                ensureKeepAlive25s = session.ensureKeepAlive25s,
+                                profileId = session.profileId
+                            )
+                        }
+                    }
+                } else if (newKey != null) {
+                    lastNetworkKey = newKey
+                }
+            }
+        ).also { it.start() }
+    }
+
+    private fun stopNetworkSwitchWatcher() {
+        wgNetMonitor?.stop()
+        wgNetMonitor = null
+        lastNetworkKey = null
+    }
+
     private suspend fun disconnectInternal(): Boolean {
+        stopNetworkSwitchWatcher()
         statsJob?.cancel()
         statsJob = null
+        activeSession = null
         val current = activeTunnel
         activeTunnel = null
         if (current != null) {

@@ -104,7 +104,8 @@ object LdpNotificationHelper {
     fun buildActionSpecs(
         mode: VpnMode,
         isDnsPaused: Boolean,
-        hasGameTimer: Boolean
+        hasGameTimer: Boolean,
+        isGamePaused: Boolean = false
     ): List<NotificationActionSpec> = when (mode) {
         VpnMode.DNS_FILTER -> if (isDnsPaused) {
             listOf(
@@ -117,10 +118,18 @@ object LdpNotificationHelper {
                 NotificationActionSpec("Ngắt", AegisVpnService.ACTION_STOP)
             )
         }
-        VpnMode.GAME_FOCUS -> buildList {
-            add(NotificationActionSpec("Kết thúc game — Mở lại mạng", AegisVpnService.ACTION_STOP))
-            if (hasGameTimer) {
-                add(NotificationActionSpec("+30p", AegisVpnService.ACTION_EXTEND_GAME_30M))
+        VpnMode.GAME_FOCUS -> if (isGamePaused) {
+            listOf(
+                NotificationActionSpec("Khóa lại ngay", AegisVpnService.ACTION_RESUME_GAME_NOW),
+                NotificationActionSpec("Kết thúc", AegisVpnService.ACTION_STOP)
+            )
+        } else {
+            buildList {
+                add(NotificationActionSpec("Tạm nghỉ 5p", AegisVpnService.ACTION_PAUSE_GAME_5M))
+                if (hasGameTimer) {
+                    add(NotificationActionSpec("+30p", AegisVpnService.ACTION_EXTEND_GAME_30M))
+                }
+                add(NotificationActionSpec("Kết thúc", AegisVpnService.ACTION_STOP))
             }
         }
         VpnMode.WIREGUARD -> listOf(
@@ -149,7 +158,8 @@ object LdpNotificationHelper {
         title: String,
         body: String,
         isDnsPaused: Boolean = false,
-        hasGameTimer: Boolean = false
+        hasGameTimer: Boolean = false,
+        isGamePaused: Boolean = false
     ): Notification {
         ensureChannels(context)
         val piFlags = pendingIntentImmutableFlags()
@@ -178,7 +188,7 @@ object LdpNotificationHelper {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(contentPi)
 
-        val specs = buildActionSpecs(mode, isDnsPaused, hasGameTimer)
+        val specs = buildActionSpecs(mode, isDnsPaused, hasGameTimer, isGamePaused)
         specs.forEachIndexed { index, spec ->
             val actionIntent = Intent(context, AegisVpnService::class.java).apply {
                 action = spec.action

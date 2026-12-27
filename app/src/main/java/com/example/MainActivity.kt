@@ -13,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.pager.HorizontalPager
@@ -20,6 +21,8 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -50,11 +53,15 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.preferences.AppThemeMode
@@ -171,8 +178,19 @@ private fun LdpMainShell(
     }
     var openAppsSubTabSignal by rememberSaveable { mutableIntStateOf(0) }
     var pendingExportRulesAllowlist by rememberSaveable { mutableStateOf(true) }
+    var pendingExportWgProfileId by rememberSaveable { mutableStateOf<String?>(null) }
     var onboardingDismissedInMemory by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner, vm) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                vm.onResumeCheckPendingInstall()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val vpnPrepareLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) vm.toggleVpn()
@@ -277,6 +295,19 @@ private fun LdpMainShell(
         writeUriText(uri, vm.buildAnonymousDiagnosticReport(), "Đã xuất báo cáo chẩn đoán ẩn danh (.txt).", "Không thể xuất báo cáo chẩn đoán.")
     }
 
+    val exportWgConfigLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        val profileId = pendingExportWgProfileId
+        pendingExportWgProfileId = null
+        if (uri != null && profileId != null) {
+            val content = vm.getExportWgConfigText(profileId)
+            if (content != null) {
+                writeUriText(uri, content, "Đã xuất tệp WireGuard (.conf).", "Không thể xuất tệp WireGuard.")
+            } else {
+                vm.notifyMessage("Không tìm thấy hồ sơ WireGuard để xuất.")
+            }
+        }
+    }
+
     LaunchedEffect(Unit) { vm.refreshSystemVpnState() }
     LaunchedEffect(openDnsLogSignal) { if (openDnsLogSignal > 0) navigateToTab(0) }
     LaunchedEffect(state.openBypassAppsSignal) {
@@ -339,6 +370,8 @@ private fun LdpMainShell(
             onPauseDns = vm::pauseDns,
             onResumeDns = vm::resumeDnsNow,
             onExtendGameFocus30m = vm::extendGameFocus30m,
+            onPauseGame5m = vm::pauseGameFocus5m,
+            onResumeGameNow = vm::resumeGameFocusNow,
             onSelectDnsProvider = vm::selectDnsProvider,
             onSelectCustomDns = vm::selectCustomDns,
             onSaveCustomDns = vm::saveCustomDnsEntry,
@@ -356,6 +389,14 @@ private fun LdpMainShell(
             onSaveWgProfile = vm::saveWgProfile,
             onSelectWgProfile = vm::selectWgProfile,
             onDuplicateWgProfile = vm::duplicateWgProfile,
+            onRenameWgProfile = vm::renameWgProfile,
+            onExportWgConfig = { profileId ->
+                pendingExportWgProfileId = profileId
+                val name = vm.uiState.value.wgProfiles.profiles.firstOrNull { it.id == profileId }?.name
+                    ?.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                    ?.ifBlank { "wireguard" } ?: "wireguard"
+                exportWgConfigLauncher.launch("$name.conf")
+            },
             onDeleteWgProfile = vm::deleteWgProfile,
             onQuickProbeWg = vm::quickProbeWgProfile,
             onReconnectWg = vm::reconnectWireGuard,
@@ -398,6 +439,7 @@ private fun LdpMainShell(
             onDownloadBigBlocklists = vm::downloadBigBlocklistsNow,
             onClearBlocklistCache = vm::clearBlocklistCache,
             onSelectGameFocusDuration = vm::setGameFocusDuration,
+            onSetCustomGameFocusMinutes = vm::setCustomGameFocusMinutes,
             onToggleBypassApp = vm::toggleVpnBypassApp,
             onClearBypassApps = vm::clearVpnBypassApps,
             onUpsertGameProfile = vm::upsertGameProfile,
@@ -426,11 +468,21 @@ private fun LdpMainShell(
             onImportWgFile = { wgFilePicker.launch(arrayOf("*/*")) },
             onSaveWgProfile = vm::saveWgProfile,
             onSelectWgProfile = vm::selectWgProfile,
+            onBenchmarkFastestDns = vm::benchmarkAndSelectFastestDns,
             onDuplicateWgProfile = vm::duplicateWgProfile,
+            onRenameWgProfile = vm::renameWgProfile,
+            onExportWgConfig = { profileId ->
+                pendingExportWgProfileId = profileId
+                val name = vm.uiState.value.wgProfiles.profiles.firstOrNull { it.id == profileId }?.name
+                    ?.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                    ?.ifBlank { "wireguard" } ?: "wireguard"
+                exportWgConfigLauncher.launch("$name.conf")
+            },
             onDeleteWgProfile = vm::deleteWgProfile,
             onQuickProbeWg = vm::quickProbeWgProfile,
             onToggleWgFilterDns = vm::setWgForceFilterDns,
             onToggleWgKeepAlive = vm::setWgKeepAlive25s,
+            onToggleWgAutoReconnect = vm::setWgAutoReconnectOnNetworkSwitch,
             onSelectWgMtu = vm::setWgMtuMode,
             onOpenPrivateDnsSettings = vm::openPrivateDnsSettings,
             onOpenDndSettings = vm::openDndSettings,
@@ -470,6 +522,12 @@ private fun LdpMainShell(
             onClearBlocklistCacheOnly = vm::clearBlocklistCache,
             onRefreshHealth = vm::refreshAppHealth,
             onExportDiagnosticReport = { exportDiagReportLauncher.launch("ldp-vpn-diagnostic.txt") },
+            onCheckForUpdates = { vm.checkForAppUpdates(silent = false) },
+            onDownloadAndInstallUpdate = vm::downloadAndInstallUpdate,
+            onCancelUpdateDownload = vm::cancelUpdateDownload,
+            onRetryInstallApk = vm::retryInstallDownloadedApk,
+            onOpenUnknownSourcesSettings = vm::openUnknownSourcesSettings,
+            onToggleAutoCheckUpdate24h = vm::setAutoCheckUpdate24h,
             onEmergencyStopAndClear = vm::emergencyStopVpn
         )
     }
@@ -565,6 +623,22 @@ private fun LdpMainShell(
                         }
 
                         if (!useRail) {
+                            // 96dp bottom scroll fade scrim so scrolled rows melt cleanly behind the floating tab bar
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(96.dp)
+                                    .align(Alignment.BottomCenter)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(
+                                                Color.Transparent,
+                                                LiquidGlassColors.CosmicBlack.copy(alpha = 0.52f),
+                                                LiquidGlassColors.CosmicBlack.copy(alpha = 0.88f)
+                                            )
+                                        )
+                                    )
+                            )
                             LiquidGlassLensTabBar(
                                 items = MAIN_TABS,
                                 selectedIndex = selectedTab,

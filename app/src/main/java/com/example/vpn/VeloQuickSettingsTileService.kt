@@ -39,6 +39,10 @@ class VeloQuickSettingsTileService : TileService() {
                 tile.label = "LDP VPN"
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     tile.subtitle = when {
+                        runtime.status == VpnStatus.CONNECTED && runtime.isGamePaused -> {
+                            val sec = runtime.gamePausedRemainingSec ?: 0
+                            "Tạm nghỉ ${PauseTimerController.formatMmSs(sec)}"
+                        }
                         runtime.status == VpnStatus.CONNECTED && runtime.isDnsPaused -> {
                             val sec = runtime.dnsPausedRemainingSec ?: 0
                             "Tạm dừng ${PauseTimerController.formatMmSs(sec)}"

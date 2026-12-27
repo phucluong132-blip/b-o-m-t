@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -9,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -81,6 +83,9 @@ import com.example.ui.theme.LiquidGlassColors
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+/** Unified clearance reserving floating tab bar height + comfortable bottom breath above rows. */
+val FLOATING_TAB_BAR_CLEARANCE: Dp = 136.dp
 
 /**
  * Floating Liquid Glass lens navigation bar with tap + fluid horizontal drag gestures,
@@ -732,7 +737,7 @@ fun GlassSectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 2.dp),
+            .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -741,7 +746,7 @@ fun GlassSectionHeader(
             color = LiquidGlassColors.TextMuted,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.7.sp,
+            letterSpacing = 0.6.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
@@ -827,7 +832,7 @@ fun GlassInsetGroup(
 }
 
 @Composable
-fun GlassInsetDivider(indentStart: Dp = 54.dp) {
+fun GlassInsetDivider(indentStart: Dp = 55.dp) {
     HorizontalDivider(
         modifier = Modifier.padding(start = indentStart),
         thickness = 0.5.dp,
@@ -840,18 +845,32 @@ fun GlassIconBadge(
     icon: ImageVector,
     tint: Color,
     modifier: Modifier = Modifier,
-    size: Dp = 28.dp
+    size: Dp = 29.dp
 ) {
+    val cr = 9.dp
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(8.dp))
-            .background(tint.copy(alpha = 0.18f))
+            .clip(RoundedCornerShape(cr))
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        tint.copy(alpha = 0.22f),
+                        tint.copy(alpha = 0.14f)
+                    )
+                )
+            )
             .drawWithContent {
                 drawContent()
                 drawRoundRect(
-                    color = tint.copy(alpha = 0.34f),
-                    cornerRadius = CornerRadius(8.dp.toPx()),
+                    brush = Brush.linearGradient(
+                        colorStops = arrayOf(
+                            0f to Color.White.copy(alpha = 0.44f),
+                            0.5f to tint.copy(alpha = 0.18f),
+                            1f to tint.copy(alpha = 0.36f)
+                        )
+                    ),
+                    cornerRadius = CornerRadius(cr.toPx()),
                     style = Stroke(0.6.dp.toPx())
                 )
             },
@@ -886,10 +905,17 @@ fun GlassMenuRow(
     onClick: (() -> Unit)? = null
 ) {
     val rowInteraction = remember { MutableInteractionSource() }
+    val isPressed by rowInteraction.collectIsPressedAsState()
+    val pressAlpha by animateFloatAsState(
+        targetValue = if (isPressed && onClick != null) 0.05f else 0f,
+        animationSpec = tween(110),
+        label = "rowPressBg"
+    )
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = if (subtitle.isNullOrBlank()) 48.dp else 54.dp)
+            .background(Color.White.copy(alpha = pressAlpha))
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .then(
                 if (onClick != null) {
@@ -897,7 +923,7 @@ fun GlassMenuRow(
                         .liquidPressBounce(rowInteraction, pressedScale = LiquidPhysics.ROW_PRESS_SCALE)
                         .clickable(
                             interactionSource = rowInteraction,
-                            indication = ripple(color = iconTint),
+                            indication = ripple(color = Color.White.copy(alpha = 0.25f)),
                             onClick = onClick
                         )
                 } else Modifier
@@ -935,8 +961,10 @@ fun GlassMenuRow(
             if (!value.isNullOrBlank()) {
                 Text(
                     text = value,
-                    color = valueColor,
+                    color = if (valueColor == LiquidGlassColors.TextMuted) LiquidGlassColors.TextSecondary else valueColor,
                     fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Normal,
+                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -945,8 +973,8 @@ fun GlassMenuRow(
                 Icon(
                     imageVector = Icons.Rounded.ChevronRight,
                     contentDescription = null,
-                    tint = LiquidGlassColors.TextMuted.copy(alpha = 0.72f),
-                    modifier = Modifier.size(18.dp)
+                    tint = Color.White.copy(alpha = 0.42f),
+                    modifier = Modifier.size(14.dp)
                 )
             }
         }

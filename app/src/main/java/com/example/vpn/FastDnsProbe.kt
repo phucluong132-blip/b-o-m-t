@@ -236,6 +236,85 @@ object FastDnsProbe {
     }
 
     /**
+     * Measures real RTT (ms) for every built-in [DnsProvider] using the currently selected [protocol]
+     * (DoH HTTPS POST, DoT TLS/853, or plain UDP/53). Never falls back to UDP/53 when measuring DoH/DoT.
+     */
+    suspend fun benchmarkProvidersForProtocol(
+        protocol: com.example.data.preferences.DnsProtocol,
+        networkKind: NetworkKind,
+        timeoutMs: Int = 2200,
+        protectUdpSocket: (DatagramSocket) -> Boolean = { true },
+        protectTcpSocket: (java.net.Socket) -> Boolean = { true }
+    ): DnsRaceOutcome = withContext(Dispatchers.IO) {
+        if (protocol == com.example.data.preferences.DnsProtocol.UDP) {
+            return@withContext raceAllProviders(
+                networkKind = networkKind,
+                timeoutMs = timeoutMs.coerceIn(400, MAX_RACE_TIMEOUT_MS),
+                protectSocket = protectUdpSocket
+            )
+        }
+        val bounded = timeoutMs.coerceIn(800, 3500)
+        val results = ConcurrentHashMap<DnsProvider, Int>()
+        val latch = java.util.concurrent.CountDownLatch(DnsProvider.entries.size)
+        val dohClient = if (protocol == com.example.data.preferences.DnsProtocol.DOH) {
+            DohClient(protectSocket = protectTcpSocket, timeoutMs = bounded.toLong())
+        } else null
+        val dotClient = if (protocol == com.example.data.preferences.DnsProtocol.DOT) {
+            DnsTransportClient()
+        } else null
+
+        try {
+            for (provider in DnsProvider.entries) {
+                raceExecutor.execute {
+                    try {
+                        val txId = txSeq.incrementAndGet() and 0xFFFF
+                        val query = buildProbeQueryPacket(txId, "one.one.one.one")
+                        val startNs = System.nanoTime()
+                        val reply = when (protocol) {
+                            com.example.data.preferences.DnsProtocol.DOH ->
+                                dohClient?.resolve(provider.dohUrl, query, txId)
+                            com.example.data.preferences.DnsProtocol.DOT ->
+                                dotClient?.queryDot(
+                                    serverIp = provider.primaryIp,
+                                    dotHost = provider.dotHost,
+                                    dnsPayload = query,
+                                    expectedTxId = txId,
+                                    protectSocket = protectTcpSocket,
+                                    timeoutMs = bounded
+                                )
+                            com.example.data.preferences.DnsProtocol.UDP -> null
+                        }
+                        if (reply != null) {
+                            val ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs).toInt().coerceAtLeast(1)
+                            results[provider] = ms
+                        }
+                    } finally {
+                        latch.countDown()
+                    }
+                }
+            }
+            runCatching { latch.await(bounded + 500L, TimeUnit.MILLISECONDS) }
+        } finally {
+            runCatching { dotClient?.resetDotConnections() }
+            runCatching { dohClient?.close() }
+        }
+
+        val latencyMap = LinkedHashMap<DnsProvider, Int?>()
+        for (provider in DnsProvider.entries) {
+            latencyMap[provider] = results[provider]
+        }
+        val winner = results.entries.minByOrNull { it.value }?.key
+        if (winner != null) {
+            rememberFastest(networkKind, winner.primaryIp)
+        }
+        DnsRaceOutcome(
+            winner = winner,
+            latencyByProviderMs = latencyMap,
+            networkKind = networkKind
+        )
+    }
+
+    /**
      * Runs a short burst of real UDP DNS queries (default 6 probes, <= 1.5s each)
      * and computes true avg latency (ms), jitter (ms), packet loss (%), and verdict.
      */

@@ -38,6 +38,10 @@ import com.example.system.OemBatteryHelper
 import com.example.system.PinLockManager
 import com.example.system.PrivateDnsAuditHelper
 import com.example.system.PrivateDnsStatusSnapshot
+import com.example.system.AppUpdater
+import com.example.system.UpdateCheckResult
+import com.example.system.UpdateDownloadState
+import com.example.system.UpdateReleaseInfo
 import com.example.vpn.AegisVpnService
 import com.example.vpn.BulkPasteReport
 import com.example.vpn.DailyStatEntry
@@ -142,6 +146,15 @@ data class MainUiState(
     val dnsSelfTestResult: SelfTestReport? = null,
     val openBypassAppsSignal: Int = 0,
     val openWgEditorSignal: Int = 0,
+    val isCheckingUpdate: Boolean = false,
+    val updateCheckResult: UpdateCheckResult? = null,
+    val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle,
+    val needsInstallPermission: Boolean = false,
+    val cachedUpdateAvailable: UpdateReleaseInfo? = null,
+    val autoCheckUpdate24h: Boolean = false,
+    val lastUpdateCheckMs: Long = 0L,
+    val protocolBenchmarkMs: Map<DnsProvider, Int?> = emptyMap(),
+    val isBenchmarkingDnsProtocol: Boolean = false,
     val messageBanner: String? = null
 )
 
@@ -157,6 +170,9 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     private var dnsLogPollingJob: Job? = null
     private var diagnosticsJob: Job? = null
     private var livePingJob: Job? = null
+    private var updateDownloadJob: Job? = null
+    @Volatile
+    private var pendingInstallAfterPermission: Boolean = false
     @Volatile
     private var hasLoadedApps: Boolean = false
 
@@ -191,7 +207,12 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
-        viewModelScope.launch(Dispatchers.IO) { refreshDot3Stores() }
+        viewModelScope.launch(Dispatchers.IO) {
+            refreshDot3Stores()
+            if (app.appUpdater.shouldRunAutoCheckNow()) {
+                checkForAppUpdates(silent = true)
+            }
+        }
         viewModelScope.launch(Dispatchers.IO) { refreshSystemChecks() }
     }
 
@@ -206,6 +227,12 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         val pinOn = app.pinLockManager.isPinEnabled()
         val pinLockSec = app.pinLockManager.getLockoutRemainingSec()
         val reducedMotion = AppHealthHelper.isReducedMotionEnabled(app)
+        val autoUpdate = app.appUpdater.isAutoCheck24hEnabled()
+        val lastCheckMs = app.appUpdater.getLastCheckedMs()
+        val cachedUpdate = app.appUpdater.getCachedUpdateIfNewer(
+            currentVersionCode = BuildConfig.VERSION_CODE,
+            currentVersionName = BuildConfig.VERSION_NAME
+        )
         _uiState.update {
             it.copy(
                 customDnsEntries = customDns,
@@ -217,7 +244,12 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
                 dailyStats30 = stats30,
                 isPinEnabled = pinOn,
                 pinLockoutRemainingSec = pinLockSec,
-                isReducedMotion = reducedMotion
+                isReducedMotion = reducedMotion,
+                autoCheckUpdate24h = autoUpdate,
+                lastUpdateCheckMs = lastCheckMs,
+                cachedUpdateAvailable = cachedUpdate,
+                updateCheckResult = it.updateCheckResult
+                    ?: cachedUpdate?.let { rel -> UpdateCheckResult.UpdateAvailable(rel) }
             )
         }
     }
@@ -452,6 +484,16 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     fun extendGameFocus30m() {
         AegisVpnService.extendGameFocus30m(app)
         setBanner("Đã cộng thêm 30 phút Tập trung Game.")
+    }
+
+    fun pauseGameFocus5m() {
+        AegisVpnService.pauseGameFocus5m(app)
+        setBanner("Tạm nghỉ Tập trung Game 5 phút — tự khóa lại khi hết giờ.")
+    }
+
+    fun resumeGameFocusNow() {
+        AegisVpnService.resumeGameFocusNow(app)
+        setBanner("Đã khóa lại mạng nền cho Tập trung Game.")
     }
 
     fun reconnectWireGuard() {
@@ -754,7 +796,8 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(isUpdatingBlocklists = false, blocklistSnapshot = snap) }
             if (res.isSuccess) {
                 AegisVpnService.clearCache(app)
-                setBanner("Đã cập nhật Blocklist: ${snap.totalDomains} tên miền (${AppHealthHelper.formatBytes(snap.totalDiskBytes)}).")
+                val statusSummary = snap.buildStatusSummaryVi()
+                setBanner("Blocklist: ${snap.totalDomains} tên miền · $statusSummary.")
             } else {
                 setBanner(res.exceptionOrNull()?.message ?: "Cập nhật thất bại — giữ nguyên cache cũ.")
             }
@@ -771,10 +814,8 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(isUpdatingBlocklists = false, blocklistSnapshot = snap) }
             if (res.isSuccess) {
                 AegisVpnService.clearCache(app)
-                val okSources = snap.sources.count { it.enabled && it.domainCount > 0 }
-                val errSources = snap.sources.count { it.enabled && it.lastError != null }
-                val extra = if (errSources > 0) " ($errSources nguồn lỗi)" else ""
-                setBanner("Đã nạp ${snap.totalDomains} tên miền động từ $okSources nguồn$extra.")
+                val statusSummary = snap.buildStatusSummaryVi()
+                setBanner("Đã nạp ${snap.totalDomains} tên miền · $statusSummary.")
             } else {
                 setBanner(res.exceptionOrNull()?.message ?: "Tải danh sách thất bại — kiểm tra mạng và thử lại.")
             }
@@ -1053,6 +1094,14 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prefsRepo.setGameFocusDuration(duration) }
     }
 
+    fun setCustomGameFocusMinutes(minutes: Int) {
+        val clamped = minutes.coerceIn(5, 360)
+        viewModelScope.launch {
+            prefsRepo.setCustomGameFocusMinutes(clamped)
+            prefsRepo.setGameFocusDuration(GameFocusDuration.CUSTOM)
+        }
+    }
+
     fun toggleVpnBypassApp(pkg: String) {
         viewModelScope.launch { prefsRepo.toggleVpnBypassApp(pkg) }
     }
@@ -1151,6 +1200,21 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
         if (copy != null) setBanner("Đã nhân bản hồ sơ: ${copy.name}")
     }
 
+    fun renameWgProfile(profileId: String, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) {
+            setBanner("Tên hồ sơ không được để trống.")
+            return
+        }
+        if (wgStore.renameProfile(profileId, trimmed)) {
+            setBanner("Đã đổi tên hồ sơ WireGuard thành: $trimmed.")
+        }
+    }
+
+    /** Returns raw .conf text solely for user-initiated SAF export. Never log the return value. */
+    fun getExportWgConfigText(profileId: String): String? =
+        wgStore.getSnapshot().profiles.firstOrNull { it.id == profileId }?.configText
+
     fun deleteWgProfile(profileId: String) {
         val wasActiveRunning = _uiState.value.runtime.isActive &&
             _uiState.value.runtime.activeMode == VpnMode.WIREGUARD &&
@@ -1180,6 +1244,127 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
     fun setWgFilterDnsProvider(provider: DnsProvider) { viewModelScope.launch { prefsRepo.setWgFilterDnsProvider(provider) } }
     fun setWgKeepAlive25s(enabled: Boolean) { viewModelScope.launch { prefsRepo.setWgKeepAlive25s(enabled) } }
     fun setWgMtuMode(mode: WgMtuMode) { viewModelScope.launch { prefsRepo.setWgMtuMode(mode) } }
+    fun setWgAutoReconnectOnNetworkSwitch(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setWgAutoReconnectOnNetworkSwitch(enabled) }
+    }
+
+    fun checkForAppUpdates(silent: Boolean = false) {
+        if (_uiState.value.isCheckingUpdate) return
+        _uiState.update { it.copy(isCheckingUpdate = true) }
+        viewModelScope.launch {
+            val result = app.appUpdater.checkForUpdates(
+                currentVersionCode = BuildConfig.VERSION_CODE,
+                currentVersionName = BuildConfig.VERSION_NAME,
+                silentOnError = silent
+            )
+            val lastMs = app.appUpdater.getLastCheckedMs()
+            _uiState.update { current ->
+                current.copy(
+                    isCheckingUpdate = false,
+                    lastUpdateCheckMs = lastMs,
+                    cachedUpdateAvailable = when (result) {
+                        is UpdateCheckResult.UpdateAvailable -> result.release
+                        is UpdateCheckResult.UpToDate -> null
+                        is UpdateCheckResult.Error -> current.cachedUpdateAvailable
+                    },
+                    updateCheckResult = if (silent && result is UpdateCheckResult.Error) {
+                        current.updateCheckResult
+                    } else {
+                        result
+                    }
+                )
+            }
+            if (!silent) {
+                when (result) {
+                    is UpdateCheckResult.UpdateAvailable ->
+                        setBanner("Có bản cập nhật mới: v${result.release.versionName}" + if (result.release.versionCode > 0) " (b${result.release.versionCode})" else "")
+                    is UpdateCheckResult.UpToDate ->
+                        setBanner("Bạn đang dùng bản mới nhất (${result.latestVersionLabel}).")
+                    is UpdateCheckResult.Error ->
+                        setBanner(result.messageVi)
+                }
+            }
+        }
+    }
+
+    fun setAutoCheckUpdate24h(enabled: Boolean) {
+        app.appUpdater.setAutoCheck24hEnabled(enabled)
+        _uiState.update { it.copy(autoCheckUpdate24h = enabled) }
+    }
+
+    fun downloadAndInstallUpdate(release: UpdateReleaseInfo) {
+        if (updateDownloadJob?.isActive == true) return
+        _uiState.update {
+            it.copy(
+                needsInstallPermission = false,
+                updateDownloadState = UpdateDownloadState.Downloading(0L, release.apkSizeBytes, 0L, 0f)
+            )
+        }
+        updateDownloadJob = viewModelScope.launch {
+            val finalState = app.appUpdater.downloadAndVerifyApk(app, release) { progressState ->
+                _uiState.update { it.copy(updateDownloadState = progressState) }
+            }
+            if (finalState is UpdateDownloadState.ReadyToInstall && finalState.signatureMatches) {
+                triggerInstallOrAskPermission(finalState)
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        app.appUpdater.cancelActiveDownload()
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        pendingInstallAfterPermission = false
+        _uiState.update {
+            it.copy(
+                updateDownloadState = UpdateDownloadState.Idle,
+                needsInstallPermission = false
+            )
+        }
+    }
+
+    fun retryInstallDownloadedApk() {
+        val ready = _uiState.value.updateDownloadState as? UpdateDownloadState.ReadyToInstall ?: return
+        triggerInstallOrAskPermission(ready)
+    }
+
+    fun openUnknownSourcesSettings() {
+        pendingInstallAfterPermission = true
+        val opened = AppUpdater.openUnknownAppSourcesSettings(app)
+        if (!opened) {
+            pendingInstallAfterPermission = false
+            setBanner("Không thể mở cài đặt quyền cài đặt ứng dụng không rõ nguồn gốc.")
+        }
+    }
+
+    fun onResumeCheckPendingInstall() {
+        if (!pendingInstallAfterPermission) return
+        if (AppUpdater.canInstallPackages(app)) {
+            pendingInstallAfterPermission = false
+            val ready = _uiState.value.updateDownloadState as? UpdateDownloadState.ReadyToInstall
+            _uiState.update { it.copy(needsInstallPermission = false) }
+            if (ready != null && ready.apkFile.exists()) {
+                val ok = AppUpdater.launchApkInstaller(app, ready.apkFile)
+                if (!ok) {
+                    setBanner("Không mở được trình cài đặt hệ thống. Nhấn Cài đặt ngay để thử lại.")
+                }
+            }
+        }
+    }
+
+    private fun triggerInstallOrAskPermission(ready: UpdateDownloadState.ReadyToInstall) {
+        if (!AppUpdater.canInstallPackages(app)) {
+            pendingInstallAfterPermission = true
+            _uiState.update { it.copy(needsInstallPermission = true) }
+            return
+        }
+        pendingInstallAfterPermission = false
+        _uiState.update { it.copy(needsInstallPermission = false) }
+        val ok = AppUpdater.launchApkInstaller(app, ready.apkFile)
+        if (!ok) {
+            setBanner("Không mở được trình cài đặt hệ thống. Nhấn Cài đặt ngay để thử lại.")
+        }
+    }
 
     // PIN Lock (local SHA-256 + 16B salt, 30s lockout after 5 fails)
     fun setupPin(rawPin: String): String? {
@@ -1341,6 +1526,43 @@ class AegisViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 app.vpnStateHolder.setDnsRaceResult("Không máy chủ DNS nào phản hồi (${networkKind.labelVi}).")
                 setBanner("Không thể đua DNS — kiểm tra kết nối mạng.")
+            }
+        }
+    }
+
+    fun benchmarkAndSelectFastestDns() {
+        if (_uiState.value.isBenchmarkingDnsProtocol) return
+        val protocol = _uiState.value.prefs.dnsProtocol
+        _uiState.update { it.copy(isBenchmarkingDnsProtocol = true) }
+        viewModelScope.launch {
+            val networkKind = withContext(Dispatchers.IO) {
+                VpnNetworkMonitor(app) {}.detectCurrentKind()
+            }
+            val outcome = FastDnsProbe.benchmarkProvidersForProtocol(
+                protocol = protocol,
+                networkKind = networkKind
+            )
+            val detail = outcome.latencyByProviderMs.entries.joinToString(" • ") { (provider, ms) ->
+                val shortName = provider.label.substringBefore(' ')
+                if (ms != null) "$shortName ${ms}ms" else "$shortName lỗi"
+            }
+            val winner = outcome.winner
+            _uiState.update {
+                it.copy(
+                    isBenchmarkingDnsProtocol = false,
+                    protocolBenchmarkMs = outcome.latencyByProviderMs
+                )
+            }
+            if (winner != null) {
+                prefsRepo.setActiveCustomDnsId(null)
+                prefsRepo.setDnsProvider(winner)
+                if (_uiState.value.runtime.isActive) AegisVpnService.clearCache(app)
+                app.vpnStateHolder.setDnsRaceResult(
+                    "Nhanh nhất (${protocol.shortLabel} · ${networkKind.labelVi}): ${winner.label} — $detail"
+                )
+                setBanner("Đã chọn ${winner.label} (${protocol.shortLabel} · ${outcome.latencyByProviderMs[winner]} ms).")
+            } else {
+                setBanner("Không đo được máy chủ ${protocol.shortLabel} nào — kiểm tra mạng và thử lại.")
             }
         }
     }

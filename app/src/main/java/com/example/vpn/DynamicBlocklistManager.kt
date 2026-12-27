@@ -22,6 +22,13 @@ import java.nio.charset.StandardCharsets
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
+enum class BlocklistUpdateStatus(val labelVi: String) {
+    NEVER("Chưa tải"),
+    UPDATED("Đã cập nhật"),
+    NOT_MODIFIED("Không đổi (304)"),
+    ERROR("Lỗi")
+}
+
 data class BlocklistSource(
     val id: String,
     val name: String,
@@ -30,7 +37,10 @@ data class BlocklistSource(
     val domainCount: Int = 0,
     val diskBytes: Long = 0L,
     val lastUpdatedMs: Long = 0L,
-    val lastError: String? = null
+    val lastError: String? = null,
+    val etag: String? = null,
+    val lastModified: String? = null,
+    val lastStatus: BlocklistUpdateStatus = BlocklistUpdateStatus.NEVER
 )
 
 data class DynamicBlocklistSnapshot(
@@ -38,7 +48,19 @@ data class DynamicBlocklistSnapshot(
     val totalDomains: Int = 0,
     val totalDiskBytes: Long = 0L,
     val lastUpdatedMs: Long = 0L
-)
+) {
+    fun buildStatusSummaryVi(): String {
+        val enabled = sources.filter { it.enabled }
+        val updated = enabled.count { it.lastStatus == BlocklistUpdateStatus.UPDATED }
+        val unchanged = enabled.count { it.lastStatus == BlocklistUpdateStatus.NOT_MODIFIED }
+        val failed = enabled.count { it.lastStatus == BlocklistUpdateStatus.ERROR }
+        val parts = mutableListOf<String>()
+        if (updated > 0) parts.add("$updated đã cập nhật")
+        if (unchanged > 0) parts.add("$unchanged không đổi")
+        if (failed > 0) parts.add("$failed lỗi")
+        return parts.joinToString(" · ").ifBlank { "Chưa cập nhật" }
+    }
+}
 
 /**
  * Manual-update HTTPS Blocklist manager (Hosts + Adblock formats, ZERO WorkManager).
@@ -103,7 +125,18 @@ class DynamicBlocklistManager(
                         domainCount = o.optInt("domainCount", 0),
                         diskBytes = o.optLong("diskBytes", 0L),
                         lastUpdatedMs = o.optLong("lastUpdatedMs", 0L),
-                        lastError = o.optString("lastError").takeIf { it.isNotBlank() }
+                        lastError = o.optString("lastError").takeIf { it.isNotBlank() },
+                        etag = o.optString("etag").takeIf { it.isNotBlank() },
+                        lastModified = o.optString("lastModified").takeIf { it.isNotBlank() },
+                        lastStatus = runCatching {
+                            BlocklistUpdateStatus.valueOf(o.optString("lastStatus"))
+                        }.getOrDefault(
+                            when {
+                                o.optString("lastError").isNotBlank() -> BlocklistUpdateStatus.ERROR
+                                o.optLong("lastUpdatedMs", 0L) > 0L -> BlocklistUpdateStatus.UPDATED
+                                else -> BlocklistUpdateStatus.NEVER
+                            }
+                        )
                     )
                 )
             }
@@ -125,6 +158,9 @@ class DynamicBlocklistManager(
                     put("diskBytes", s.diskBytes)
                     put("lastUpdatedMs", s.lastUpdatedMs)
                     put("lastError", s.lastError.orEmpty())
+                    put("etag", s.etag.orEmpty())
+                    put("lastModified", s.lastModified.orEmpty())
+                    put("lastStatus", s.lastStatus.name)
                 }
             )
         }
@@ -184,7 +220,15 @@ class DynamicBlocklistManager(
             }
         }
         val reset = loadSources().map {
-            it.copy(domainCount = 0, diskBytes = 0L, lastUpdatedMs = 0L, lastError = null)
+            it.copy(
+                domainCount = 0,
+                diskBytes = 0L,
+                lastUpdatedMs = 0L,
+                lastError = null,
+                etag = null,
+                lastModified = null,
+                lastStatus = BlocklistUpdateStatus.NEVER
+            )
         }
         saveSources(reset)
     }
@@ -270,7 +314,8 @@ class DynamicBlocklistManager(
             .build()
 
         var bytesDownloadedTotal = 0L
-        var anySuccess = false
+        var anyChanged = false
+        var anyOk = false
         val updatedSources = ArrayList<BlocklistSource>(sources.size)
         val firstError = StringBuilder()
 
@@ -283,34 +328,49 @@ class DynamicBlocklistManager(
                 if (!src.url.startsWith("https://")) {
                     val err = "Chỉ hỗ trợ HTTPS."
                     if (firstError.isEmpty()) firstError.append("${src.name}: $err")
-                    updatedSources.add(src.copy(lastError = err))
+                    updatedSources.add(src.copy(lastError = err, lastStatus = BlocklistUpdateStatus.ERROR))
                     continue
                 }
                 val remainingBudget = (MAX_TOTAL_BYTES - bytesDownloadedTotal).coerceAtLeast(0L)
                 if (remainingBudget <= 0L) {
                     val err = "Đã đạt giới hạn 100 MB."
                     if (firstError.isEmpty()) firstError.append("${src.name}: $err")
-                    updatedSources.add(src.copy(lastError = err))
+                    updatedSources.add(src.copy(lastError = err, lastStatus = BlocklistUpdateStatus.ERROR))
                     continue
                 }
                 val res = downloadSingleSource(client, src, remainingBudget)
                 if (res.isSuccess) {
                     val info = res.getOrThrow()
-                    bytesDownloadedTotal += info.bytesRead
-                    anySuccess = true
-                    updatedSources.add(
-                        src.copy(
-                            domainCount = info.domainCount,
-                            diskBytes = info.diskBytes,
-                            lastUpdatedMs = System.currentTimeMillis(),
-                            lastError = null
+                    anyOk = true
+                    if (info.notModified) {
+                        updatedSources.add(
+                            src.copy(
+                                lastError = null,
+                                etag = info.etag ?: src.etag,
+                                lastModified = info.lastModified ?: src.lastModified,
+                                lastStatus = BlocklistUpdateStatus.NOT_MODIFIED
+                            )
                         )
-                    )
+                    } else {
+                        bytesDownloadedTotal += info.bytesRead
+                        anyChanged = true
+                        updatedSources.add(
+                            src.copy(
+                                domainCount = info.domainCount,
+                                diskBytes = info.diskBytes,
+                                lastUpdatedMs = System.currentTimeMillis(),
+                                lastError = null,
+                                etag = info.etag,
+                                lastModified = info.lastModified,
+                                lastStatus = BlocklistUpdateStatus.UPDATED
+                            )
+                        )
+                    }
                 } else {
                     val msg = res.exceptionOrNull()?.message ?: "Tải thất bại"
                     if (firstError.isEmpty()) firstError.append("${src.name}: $msg")
                     // Keep old cached metrics/file intact
-                    updatedSources.add(src.copy(lastError = msg))
+                    updatedSources.add(src.copy(lastError = msg, lastStatus = BlocklistUpdateStatus.ERROR))
                 }
             }
         } finally {
@@ -319,8 +379,10 @@ class DynamicBlocklistManager(
         }
 
         saveSources(updatedSources)
-        if (anySuccess) {
-            rebuildMergedFromCachedSources(updatedSources)
+        if (anyOk) {
+            if (anyChanged || !indexFile.exists()) {
+                rebuildMergedFromCachedSources(updatedSources)
+            }
             Result.success(getSnapshot())
         } else {
             Result.failure(
@@ -331,10 +393,13 @@ class DynamicBlocklistManager(
         }
     }
 
-    private data class SourceDownloadResult(
+    internal data class SourceDownloadResult(
         val domainCount: Int,
         val bytesRead: Long,
-        val diskBytes: Long
+        val diskBytes: Long,
+        val notModified: Boolean = false,
+        val etag: String? = null,
+        val lastModified: String? = null
     )
 
     private fun downloadSingleSource(
@@ -345,11 +410,26 @@ class DynamicBlocklistManager(
         val targetFile = File(baseDir, "src_${src.id}.bin")
         val tmpFile = File(baseDir, "src_${src.id}.tmp")
         return try {
-            val req = Request.Builder()
+            val reqBuilder = Request.Builder()
                 .url(src.url)
                 .header("User-Agent", "LDP-VPN-Android")
-                .build()
-            client.newCall(req).execute().use { resp ->
+            if (shouldSendConditionalHeaders(targetFile, src.domainCount, src.etag, src.lastModified)) {
+                src.etag?.takeIf { it.isNotBlank() }?.let { reqBuilder.header("If-None-Match", it) }
+                src.lastModified?.takeIf { it.isNotBlank() }?.let { reqBuilder.header("If-Modified-Since", it) }
+            }
+            client.newCall(reqBuilder.build()).execute().use { resp ->
+                if (resp.code == 304 && targetFile.exists() && targetFile.length() >= 8L) {
+                    return Result.success(
+                        SourceDownloadResult(
+                            domainCount = src.domainCount,
+                            bytesRead = 0L,
+                            diskBytes = targetFile.length(),
+                            notModified = true,
+                            etag = resp.header("ETag") ?: src.etag,
+                            lastModified = resp.header("Last-Modified") ?: src.lastModified
+                        )
+                    )
+                }
                 if (!resp.isSuccessful) {
                     return Result.failure(IllegalStateException("Lỗi HTTP ${resp.code} — giữ cache cũ."))
                 }
@@ -384,7 +464,16 @@ class DynamicBlocklistManager(
                     tmpFile.copyTo(targetFile, overwrite = true)
                     tmpFile.delete()
                 }
-                Result.success(SourceDownloadResult(sorted.size, bytesRead, targetFile.length()))
+                Result.success(
+                    SourceDownloadResult(
+                        domainCount = sorted.size,
+                        bytesRead = bytesRead,
+                        diskBytes = targetFile.length(),
+                        notModified = false,
+                        etag = resp.header("ETag"),
+                        lastModified = resp.header("Last-Modified")
+                    )
+                )
             }
         } catch (t: Throwable) {
             runCatching { tmpFile.delete() }
@@ -456,6 +545,27 @@ class DynamicBlocklistManager(
         const val MAX_TOTAL_BYTES = 100L * 1024L * 1024L // 100 MB safety ceiling
         const val MAX_SOURCES = 10
         private const val MAX_RAM_HASH_COUNT = 260_000 // ~2 MB heap max
+
+        fun shouldSendConditionalHeaders(
+            cachedFile: File,
+            cachedDomainCount: Int,
+            etag: String?,
+            lastModified: String?
+        ): Boolean {
+            if (!cachedFile.exists() || cachedFile.length() < 8L || cachedDomainCount <= 0) return false
+            return !etag.isNullOrBlank() || !lastModified.isNullOrBlank()
+        }
+
+        /** Pure helper evaluating HTTP response code with cached state (used in unit tests). */
+        fun evaluateConditionalResponse(
+            httpCode: Int,
+            hasCachedFile: Boolean,
+            cachedDomainCount: Int
+        ): BlocklistUpdateStatus = when {
+            httpCode == 304 && hasCachedFile && cachedDomainCount > 0 -> BlocklistUpdateStatus.NOT_MODIFIED
+            httpCode in 200..299 -> BlocklistUpdateStatus.UPDATED
+            else -> BlocklistUpdateStatus.ERROR
+        }
 
         private const val FNV_OFFSET_BASIS = -3750763034362895579L // 0xcbf29ce484222325
         private const val FNV_PRIME = 1099511628211L               // 0x100000001b3
